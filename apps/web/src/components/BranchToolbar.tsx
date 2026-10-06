@@ -123,6 +123,8 @@ interface BranchToolbarProps {
   startFromOrigin: boolean;
   onStartFromOriginChange: (startFromOrigin: boolean) => void;
   autoEnvironmentLabel?: string | undefined;
+  /** Fork (Owner): why Auto chose this machine and account; the chip's tooltip. */
+  autoEnvironmentDetail?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   envLocked: boolean;
   onCheckoutPullRequestRequest?: (reference: string) => void;
@@ -175,6 +177,7 @@ interface RunContextSelectorProps {
   /** False when the folder has no repository a worktree could come from. */
   offersWorkspaceModes: boolean;
   autoEnvironmentLabel?: string | undefined;
+  autoEnvironmentDetail?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   envLocked: boolean;
   envModeLocked: boolean;
@@ -199,6 +202,7 @@ const RunContextSelector = memo(function RunContextSelector({
   forceNewWorktree: requestedForceNewWorktree,
   offersWorkspaceModes,
   autoEnvironmentLabel,
+  autoEnvironmentDetail,
   onAutoEnvironment,
   envLocked,
   envModeLocked,
@@ -280,7 +284,10 @@ const RunContextSelector = memo(function RunContextSelector({
     </SharedTooltipTrigger>
   );
   const environmentIcon = (
-    <SharedTooltipTrigger render={<span className="inline-flex shrink-0" />} label={machineLabel}>
+    <SharedTooltipTrigger
+      render={<span className="inline-flex shrink-0" />}
+      label={autoEnvironmentDetail ?? machineLabel}
+    >
       {autoEnvironmentLabel ? (
         <ScaleIcon
           className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"}
@@ -699,6 +706,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   startFromOrigin,
   onStartFromOriginChange,
   autoEnvironmentLabel,
+  autoEnvironmentDetail,
   onAutoEnvironment,
   envLocked,
   onCheckoutPullRequestRequest,
@@ -791,6 +799,7 @@ export const BranchToolbar = memo(function BranchToolbar({
     offersWorkspaceModes: showGitControls,
     workspaceRoot: activeProject.workspaceRoot,
     autoEnvironmentLabel,
+    autoEnvironmentDetail,
     onAutoEnvironment,
     envLocked,
     envModeLocked,
@@ -870,6 +879,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             <>
               <BranchToolbarEnvironmentSelector
                 autoEnvironmentLabel={autoEnvironmentLabel}
+                autoEnvironmentDetail={autoEnvironmentDetail}
                 onAutoEnvironment={onAutoEnvironment}
                 envLocked={envLocked}
                 environmentId={environmentId}
