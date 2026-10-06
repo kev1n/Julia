@@ -31,6 +31,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
+import { readForkEnvironmentLabel } from "../fork/environmentLabel.ts";
 
 export class ServerEnvironmentIdPersistenceError extends Schema.TaggedError<ServerEnvironmentIdPersistenceError>()(
   "ServerEnvironmentIdPersistenceError",
@@ -198,7 +199,11 @@ export const make = Effect.gen(function* () {
   // Host label and machine probes spawn OS commands; run them concurrently with startup and join on descriptor reads.
   const hostMetadataFiber = yield* Effect.all(
     {
-      label: resolveServerEnvironmentLabel({ cwdBaseName }),
+      label: readForkEnvironmentLabel(path.dirname(serverConfig.environmentIdPath)).pipe(
+        Effect.flatMap((forkLabel) =>
+          forkLabel === null ? resolveServerEnvironmentLabel({ cwdBaseName }) : Effect.succeed(forkLabel),
+        ),
+      ),
       machine: detectServerEnvironmentMachineKind(),
     },
     { concurrency: "unbounded" },
