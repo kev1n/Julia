@@ -326,13 +326,12 @@ function ProviderLedger({
             className="gap-2 border-t border-border py-3 active:opacity-60"
           >
             <View className="flex-row items-center gap-2">
-              <Text
-                numberOfLines={1}
-                className="min-w-0 flex-1 text-sm font-t3-bold text-foreground"
-              >
-                {names.get(account.key)}
-              </Text>
-              <AccountFlagBadges flag={flags.get(account.key)} now={now} />
+              <View className="min-w-0 flex-1 gap-1 py-1">
+                <Text numberOfLines={1} className="text-sm font-t3-bold text-foreground">
+                  {names.get(account.key)}
+                </Text>
+                <AccountFlagBadges flag={flags.get(account.key)} now={now} />
+              </View>
               {row.ready && <View className="size-1.5 rounded-full bg-emerald-500" />}
               <Text
                 className={
