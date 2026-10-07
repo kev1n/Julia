@@ -34,6 +34,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { AccountFlagBadges, accountFlags, type AccountFlag } from "../../fork/accountFlags";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -142,7 +143,9 @@ function ProviderLedger({
   used,
   reveal,
   clock,
+  flags,
 }: {
+  readonly flags: ReadonlyMap<string, AccountFlag>;
   readonly pool: LimitPool;
   readonly now: number;
   readonly wide: boolean;
@@ -329,6 +332,7 @@ function ProviderLedger({
               >
                 {names.get(account.key)}
               </Text>
+              <AccountFlagBadges flag={flags.get(account.key)} now={now} />
               {row.ready && <View className="size-1.5 rounded-full bg-emerald-500" />}
               <Text
                 className={
@@ -422,8 +426,10 @@ export function UsageLimitsSection({
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
-  const pools = collectLimitPools(collectLimitAccounts(selected), now);
+  const accounts = collectLimitAccounts(selected);
+  const pools = collectLimitPools(accounts, now);
   const quotaSources = collectHttpQuotaSources(selected);
+  const flags = accountFlags(accounts, now); // Fork (Owner): Use now / Resets next
   const m = useMessages();
   const notices = collectLimitNotices(selected, m, reveal);
   const externalLinks = collectExternalUsageLinks(selected, m);
@@ -532,6 +538,7 @@ export function UsageLimitsSection({
           wide={wide}
           reveal={reveal}
           environmentIds={selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]}
+          flags={flags}
         />
       ))}
       {externalLinks.map((link) => (
