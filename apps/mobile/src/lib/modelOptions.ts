@@ -12,13 +12,17 @@ import type {
   ProjectId,
   RuntimeMode,
   ServerConfig as T3ServerConfig,
+  ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
-import { normalizeSelectionOptions } from "@t3tools/shared/model";
+import {
+  normalizeSelectionOptions as normalizeSharedSelectionOptions,
+  withNormalSpeedDefault,
+} from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
@@ -44,6 +48,7 @@ export type ModelOption = {
   /** Fork (Owner): the instance's subscription and what it has left. */
   readonly providerDetail?: string | undefined;
   readonly providerDriver: string;
+  readonly usageLimits?: ServerProviderUsageLimits | undefined;
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly providerIconUrl?: string | undefined;
   readonly providerBadge?: {
@@ -150,6 +155,22 @@ function isDriverDisallowed(config: T3ServerConfig | null | undefined, driver: s
     driver !== undefined &&
     isProviderDriverKind(driver) &&
     !isManagedDriverAllowed(policy, driver)
+  );
+}
+
+/** Fork (Owner): normal speed is the implicit choice; an explicit saved speed still wins. */
+function normalizeSelectionOptions(
+  selection: ModelSelection,
+  driver: string | undefined,
+  capabilities: ModelCapabilities | null | undefined,
+): ModelSelection {
+  const options = capabilities
+    ? withNormalSpeedDefault(capabilities, selection.options)
+    : selection.options;
+  return normalizeSharedSelectionOptions(
+    options ? { ...selection, options } : selection,
+    driver,
+    capabilities,
   );
 }
 
@@ -496,6 +517,7 @@ function computeModelOptions(
         ...(providerDetail ? { providerDetail } : {}),
         providerDriver: provider.driver,
         providerBadge,
+        usageLimits: provider.usageLimits,
         ...(provider.supportedRuntimeModes === undefined
           ? {}
           : { supportedRuntimeModes: provider.supportedRuntimeModes }),

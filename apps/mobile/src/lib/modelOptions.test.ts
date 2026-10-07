@@ -97,6 +97,79 @@ describe("mobile model options", () => {
     ]);
   });
 
+  it("defaults speed to Normal for missing options and preserves an explicit Fast choice", () => {
+    const config = {
+      providers: [
+        {
+          instanceId: "codex",
+          driver: "codex",
+          displayName: "Codex",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [
+            {
+              slug: "gpt-test",
+              name: "GPT Test",
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "serviceTier",
+                    label: "Service Tier",
+                    type: "select",
+                    options: [
+                      { id: "default", label: "Standard", isDefault: true },
+                      { id: "priority", label: "Fast" },
+                    ],
+                    currentValue: "default",
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    } as unknown as ServerConfig;
+
+    const [option] = buildModelOptions(
+      config,
+      {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-test",
+      },
+      undefined,
+      null,
+    );
+
+    expect(option?.capabilities?.optionDescriptors?.[0]?.id).toBe("serviceTier");
+    expect(option?.selection.options).toEqual([{ id: "serviceTier", value: "default" }]);
+
+    const [emptyOption] = buildModelOptions(
+      config,
+      {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-test",
+        options: [],
+      },
+      undefined,
+      null,
+    );
+    expect(emptyOption?.selection).toEqual(option?.selection);
+
+    const [explicitOption] = buildModelOptions(
+      config,
+      {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-test",
+        options: [{ id: "serviceTier", value: "priority" }],
+      },
+      undefined,
+      null,
+    );
+    expect(explicitOption?.selection.options).toEqual([{ id: "serviceTier", value: "priority" }]);
+  });
+
   it("limits existing threads to their provider while new tasks keep every provider", () => {
     const providers = ["codex", "claudeAgent"].map((instanceId) => ({
       instanceId,

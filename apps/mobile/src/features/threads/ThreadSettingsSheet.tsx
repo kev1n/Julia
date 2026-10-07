@@ -443,19 +443,32 @@ function ThreadSettingsSessionProvider(
     const currentSettings = currentConfig?.settings;
     if (!currentSettings) return;
     const providers = serverConfigForCwd(currentConfig, props.cwd)?.providers ?? [];
-    const row = { provider: option.selection.instanceId, model: option.slug };
     const favorites = resolveModelPreferences(currentSettings, {
       favorites: legacyFavorites,
     }).favorites;
+    // Fork (Owner): a favorite covers every account that offers the same model.
+    const compatible = providerGroups
+      .flatMap((group) => group.models)
+      .filter(
+        (model) =>
+          model.providerDriver === option.providerDriver &&
+          model.slug === option.slug &&
+          (option.providerDriver !== "acpRegistry" || model.providerKey === option.providerKey),
+      );
+    const rows = (
+      compatible.some((model) => model.key === option.key) ? compatible : [...compatible, option]
+    ).map((target) => ({ provider: target.selection.instanceId, model: target.slug }));
     const key = JSON.stringify([environmentId, option.selection.instanceId, option.slug]);
     const previous = pendingFavorites.current.get(key);
     const previousFavorite =
       previous && (previous.pending || previous.settings.favorites === currentSettings.favorites)
         ? previous.favorite
-        : favorites.some(
-            (favorite) =>
-              favorite.provider === row.provider &&
-              resolveModelFavoriteSlug(providers, favorite) === row.model,
+        : favorites.some((favorite) =>
+            rows.some(
+              (row) =>
+                favorite.provider === row.provider &&
+                resolveModelFavoriteSlug(providers, favorite) === row.model,
+            ),
           );
     const pending = { favorite: !previousFavorite, settings: currentSettings, pending: true };
     pendingFavorites.current.set(key, pending);
@@ -465,7 +478,9 @@ function ThreadSettingsSessionProvider(
       environmentId: environmentId,
       input: {
         patch: {
-          setModelFavorites: modelFavoriteChanges(providers, favorites, row, pending.favorite),
+          setModelFavorites: rows.flatMap((row) =>
+            modelFavoriteChanges(providers, favorites, row, pending.favorite),
+          ),
           ...(currentSettings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
         },
       },
