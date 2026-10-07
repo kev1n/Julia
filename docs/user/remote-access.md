@@ -61,6 +61,16 @@ On web and desktop with 2+ connected machines, enable **Settings → Environment
 ### Machines that are often offline
 
 T3 Code learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. While another machine is connected or connecting, mobile loads without waiting for it and does not report it as failing to connect. Load balancing picks it only when no other machine can take the thread, also while it is online. There is no setting.
+### Move an existing thread to another machine
+
+After the current turn finishes, choose another machine under **Run on** in the
+composer or thread details. On mobile, open **Thread settings → Run on**. The
+other machine must be connected and have the same project and model available.
+
+The move carries the branch, uncommitted files and recent conversation into a
+new thread on the destination, and closes the source thread. Provider-native
+session state and attachments do not move. To move back, use **Run on** in the
+new thread after its turn finishes.
 
 ## Desktop-managed SSH
 

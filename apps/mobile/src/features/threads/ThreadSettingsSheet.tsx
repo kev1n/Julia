@@ -21,6 +21,7 @@ import type {
   ProviderOptionDescriptor,
   ProviderOptionSelection,
   RuntimeMode,
+  ScopedThreadRef,
   ServerSettings,
   ThreadId,
 } from "@t3tools/contracts";
@@ -84,6 +85,7 @@ import { ChatGptSharingStatus } from "./ChatGptSharingStatus";
 import { environmentCatalog } from "../../connection/catalog";
 import { useEnvironmentQuery } from "../../state/query";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useThreadReportedModelSelection } from "../../state/entities";
 import {
   setComposerDraftText,
@@ -109,6 +111,7 @@ import {
 } from "./provider-catalog-refresh";
 import { useBarOverlap, useSearchToolbarInset } from "../../components/ui/useBarInset";
 import type { AppBarSearch } from "../../components/ui/AppBar";
+import { ThreadMachineChoices, ThreadMachineRow } from "../../fork/ThreadMachinePicker";
 import { ModelRow } from "./ThreadSettingsRows";
 import {
   compatibleRuntimeModeForChoices,
@@ -293,6 +296,7 @@ function SwitchRow(props: {
 }
 
 type ThreadSettingsSessionProps = {
+  readonly threadRef?: ScopedThreadRef | null;
   readonly environmentId: EnvironmentId | null;
   readonly projectId: ProjectId | null;
   readonly cwd: string | null;
@@ -318,6 +322,8 @@ export type ExistingThreadSettingsRouteParams = {
 };
 
 type ThreadSettingsSessionValue = {
+  readonly threadRef: ScopedThreadRef | null;
+  readonly onClose: () => void;
   readonly environmentId: EnvironmentId | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
@@ -584,6 +590,8 @@ function ThreadSettingsSessionProvider(
     props.cwd && scannedInstanceId ? { instanceId: scannedInstanceId, cwd: props.cwd } : null;
 
   const value = {
+    threadRef: props.threadRef ?? null,
+    onClose: props.onClose,
     environmentId,
     ...(providerInstanceId ? { providerInstanceId } : {}),
     providerGroups,
@@ -1037,6 +1045,7 @@ const PickerFade = withUniwind(
 function ThreadSettingsMainContent(props: {
   readonly bottomInset: number;
   readonly topInset: number;
+  readonly onOpenMachine: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1212,6 +1221,11 @@ function ThreadSettingsMainContent(props: {
               keyboardDismissMode="on-drag"
               keyboardShouldPersistTaps="handled"
               maintainVisibleContentPosition={THREAD_SETTINGS_MAINTAIN_VISIBLE_CONTENT_POSITION}
+              ListHeaderComponent={
+                session.threadRef ? (
+                  <ThreadMachineRow threadRef={session.threadRef} onPress={props.onOpenMachine} />
+                ) : null
+              }
               recycleItems
               refreshControl={
                 session.environmentId ? (
@@ -1233,7 +1247,12 @@ function ThreadSettingsMainContent(props: {
   );
 }
 
-const ThreadSettingsPickerStack = createNativeStackNavigator<{ ThreadSettingsModels: undefined }>();
+type ThreadSettingsPickerStackParams = {
+  ThreadSettingsModels: undefined;
+  ThreadSettingsMachine: undefined;
+};
+
+const ThreadSettingsPickerStack = createNativeStackNavigator<ThreadSettingsPickerStackParams>();
 
 function ThreadSettingsModelsScreen() {
   const gt = useGT();
@@ -1246,7 +1265,8 @@ function ThreadSettingsModelsScreen() {
   const machineSubtitle = machineLabel
     ? gt`Runs on ${{ machine: machineLabel }}`
     : undefined;
-  const navigation = useNavigation();
+  const navigation =
+    useNavigation<NativeStackNavigationProp<ThreadSettingsPickerStackParams>>();
   const insets = useSafeAreaInsets();
   const overlap = useBarOverlap();
   const search: AppBarSearch = {
@@ -1272,7 +1292,25 @@ function ThreadSettingsModelsScreen() {
         <ThreadSettingsMainContent
           topInset={Math.max(searchToolbarInset ? 12 : 0, overlap)}
           bottomInset={insets.bottom}
+          onOpenMachine={() => navigation.navigate("ThreadSettingsMachine")}
         />
+      </ScreenContent>
+    </>
+  );
+}
+
+// Fork (Owner): move an existing thread, with its files and conversation, to another machine.
+function ThreadSettingsMachineScreen() {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const session = useThreadSettingsSession();
+  return (
+    <>
+      <AppBar title={gt`Run on`} onBack={() => navigation.goBack()} hideBottomBorder />
+      <ScreenContent surface="screen">
+        {session.threadRef ? (
+          <ThreadMachineChoices threadRef={session.threadRef} onClose={session.onClose} />
+        ) : null}
       </ScreenContent>
     </>
   );
@@ -1290,6 +1328,10 @@ export function ThreadSettingsPickerScreen(props: ThreadSettingsSessionProps) {
           name="ThreadSettingsModels"
           component={ThreadSettingsModelsScreen}
           options={{ headerBackVisible: false, title: "" }}
+        />
+        <ThreadSettingsPickerStack.Screen
+          name="ThreadSettingsMachine"
+          component={ThreadSettingsMachineScreen}
         />
       </ThreadSettingsPickerStack.Navigator>
     </ThreadSettingsSessionProvider>
@@ -1342,6 +1384,7 @@ export function ExistingThreadSettingsRouteScreen({
   return (
     <ThreadSettingsPickerScreen
       key={draftKey}
+      threadRef={scopeThreadRef(selectedThread.environmentId, selectedThread.id)}
       environmentId={selectedThread.environmentId}
       projectId={selectedThread.projectId}
       cwd={selectedThreadCwd}

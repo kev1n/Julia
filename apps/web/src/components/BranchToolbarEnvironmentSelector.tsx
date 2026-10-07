@@ -3,7 +3,7 @@ import { ComposerContextLabel } from "./ComposerContextLabel";
 import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { PlusIcon, ScaleIcon } from "lucide-react";
 import { Fragment, memo, useState } from "react";
 import { T, useGT } from "gt-react";
@@ -18,6 +18,7 @@ import { ADD_TO_MACHINE_LABEL_CLASS, type EnvironmentOption } from "./BranchTool
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { MachineUsageLine } from "../fork/machines/MachineUsageLine";
+import { useMoveThread } from "../fork/moveThread/useMoveThread";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import {
   Select,
@@ -36,6 +37,7 @@ interface BranchToolbarEnvironmentSelectorProps {
   /** Fork (Owner): why Auto chose this machine and account; the tooltip. */
   autoEnvironmentDetail?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
+  threadRef?: ScopedThreadRef | null;
   envLocked: boolean;
   environmentId: EnvironmentId;
   availableEnvironments: readonly EnvironmentOption[];
@@ -53,6 +55,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   autoEnvironmentDetail,
   onAutoEnvironment,
   envLocked,
+  threadRef,
   environmentId,
   availableEnvironments,
   onEnvironmentChange,
@@ -65,8 +68,33 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const shortcutLabel = shortcutLabelForCommand(keybindings, "composer.host");
   const pinShortcutLabel = shortcutLabelForCommand(keybindings, "thread.pin");
+  const moveThread = useMoveThread(envLocked ? (threadRef ?? null) : null);
+  const canMove = envLocked && moveThread.choices.length > 0;
+  const options: readonly EnvironmentOption[] = canMove
+    ? [
+        {
+          environmentId,
+          projectId: null,
+          isPrimary: false,
+          label:
+            availableEnvironments.find((env) => env.environmentId === environmentId)?.label ??
+            gt`This machine`,
+          machine:
+            availableEnvironments.find((env) => env.environmentId === environmentId)?.machine ??
+            ("server" as const),
+        },
+        ...moveThread.choices.map((choice) => ({
+          environmentId: choice.environmentId,
+          projectId: null,
+          isPrimary: false,
+          label: choice.label,
+          machine: choice.machine,
+        })),
+      ]
+    : availableEnvironments;
+  const showAddToMachine = !envLocked && onAddToMachine !== undefined;
   const orderedEnvironments = useOrderWhileOpen(
-    availableEnvironments,
+    options,
     (env) => env.environmentId,
     open,
   );
@@ -74,19 +102,22 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
     availableEnvironments.find((env) => env.environmentId === environmentId) ?? null;
 
   const environmentItems = [
-    ...(onAutoEnvironment
+    ...(!envLocked && onAutoEnvironment
       ? [{ value: AUTO_VALUE, label: autoEnvironmentLabel ?? gt`Auto balance` }]
       : []),
     ...orderedEnvironments.map((env) => ({
       value: environmentValue(env.environmentId),
       label: env.label,
     })),
-    ...(onAddToMachine ? [{ value: ADD_MACHINE_VALUE, label: gt`Add to another machine` }] : []),
+    ...(showAddToMachine ? [{ value: ADD_MACHINE_VALUE, label: gt`Add to another machine` }] : []),
   ];
 
   // Match the xs control's height and padding: the composer strip has no min-height,
   // and its glass seam assumes that height even when this label is the only control.
-  if (envLocked || (onEnvironmentChange === undefined && onAddToMachine === undefined)) {
+  if (
+    !canMove &&
+    (envLocked || (onEnvironmentChange === undefined && onAddToMachine === undefined))
+  ) {
     const lockedRow = (
       <span
         className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
@@ -104,7 +135,14 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
       </span>
     );
     return (
-      <SharedTooltipTrigger render={lockedRow} label={activeEnvironment?.label ?? gt`Run on`} />
+      <SharedTooltipTrigger
+        render={lockedRow}
+        label={
+          envLocked
+            ? gt`Moving requires another connected machine with this project and provider.`
+            : (activeEnvironment?.label ?? gt`Run on`)
+        }
+      />
     );
   }
 
@@ -114,16 +152,25 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
       modal={false}
       open={open}
       onOpenChange={setOpen}
-      value={autoEnvironmentLabel ? AUTO_VALUE : environmentValue(environmentId)}
+      value={!envLocked && autoEnvironmentLabel ? AUTO_VALUE : environmentValue(environmentId)}
       onValueChange={(value) => {
         if (value === ADD_MACHINE_VALUE) {
           onAddToMachine?.();
         } else if (value === AUTO_VALUE) {
           onAutoEnvironment?.();
         } else if (value?.startsWith("env:")) {
-          onEnvironmentChange?.(value.slice(4) as EnvironmentId);
+          const nextEnvironmentId = value.slice(4) as EnvironmentId;
+          if (canMove) {
+            const choice = moveThread.choices.find(
+              (choice) => choice.environmentId === nextEnvironmentId,
+            );
+            if (choice) void moveThread.move(choice.menuId);
+          } else {
+            onEnvironmentChange?.(nextEnvironmentId);
+          }
         }
       }}
+      disabled={moveThread.isMoving}
       items={environmentItems}
     >
       <SharedTooltipTrigger
@@ -138,15 +185,17 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
         }
         label={
           <>
-            {autoEnvironmentDetail ??
-              autoEnvironmentLabel ??
-              activeEnvironment?.label ??
-              gt`Run on`}
+            {canMove
+              ? (moveThread.disabledReason ?? gt`Move this thread to another machine`)
+              : (autoEnvironmentDetail ??
+                autoEnvironmentLabel ??
+                activeEnvironment?.label ??
+                gt`Run on`)}
             {shortcutLabel ? ` · ${shortcutLabel}` : null}
           </>
         }
       >
-        {autoEnvironmentLabel ? (
+        {!envLocked && autoEnvironmentLabel ? (
           <ScaleIcon className="size-3 shrink-0" aria-hidden="true" />
         ) : (
           <EnvironmentMachineIcon
@@ -175,9 +224,12 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
       >
         <SelectGroup>
           <SelectGroupLabel>
-            <T>Run on</T>
+            {canMove ? gt`Move to another machine` : gt`Run on`}
           </SelectGroupLabel>
-          {onAutoEnvironment && (
+          {canMove && moveThread.disabledReason ? (
+            <SelectGroupLabel>{moveThread.disabledReason}</SelectGroupLabel>
+          ) : null}
+          {!envLocked && onAutoEnvironment && (
             <SelectItem
               value={AUTO_VALUE}
               onClick={() => {
@@ -203,7 +255,9 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
                   value={environmentValue(env.environmentId)}
                   data-pin-item-id={env.environmentId}
                   disabled={
-                    onEnvironmentChange === undefined && env.environmentId !== environmentId
+                    canMove
+                      ? moveThread.disabledReason !== null || env.environmentId === environmentId
+                      : onEnvironmentChange === undefined && env.environmentId !== environmentId
                   }
                 >
                   <span className="flex w-full min-w-0 items-center gap-1.5">
@@ -224,7 +278,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
               </Fragment>
             );
           })}
-          {onAddToMachine ? (
+          {showAddToMachine ? (
             <SelectItem value={ADD_MACHINE_VALUE}>
               <span className={ADD_TO_MACHINE_LABEL_CLASS}>
                 <PlusIcon aria-hidden="true" className="size-3" />
