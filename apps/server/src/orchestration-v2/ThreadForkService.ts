@@ -63,6 +63,7 @@ export interface ThreadForkServiceV2Shape {
     readonly sideChat?: boolean;
     /** The group the fork joins: its source's, or one made for both. Not for a side chat. */
     readonly group?: ThreadGroup;
+    readonly contextMode?: "full" | "final_messages";
     readonly createdBy: OrchestrationV2Actor;
     readonly creationSource: OrchestrationV2CreationSource;
     readonly createdAt: DateTime.Utc;
@@ -136,7 +137,12 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         forkedFrom:
           sourceRun === null
             ? null
-            : { type: "run", threadId: input.sourceProjection.thread.id, runId: sourceRun.id },
+            : {
+                type: "run",
+                threadId: input.sourceProjection.thread.id,
+                runId: sourceRun.id,
+                ...(input.contextMode === undefined ? {} : { contextMode: input.contextMode }),
+              },
         createdAt: input.createdAt,
         updatedAt: input.createdAt,
         archivedAt: null,

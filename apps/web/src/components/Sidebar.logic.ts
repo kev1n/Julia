@@ -241,6 +241,7 @@ export type SidebarListItem =
       readonly section: SidebarSection;
       readonly group: string;
       readonly collapsed?: true;
+      readonly projectKey?: undefined;
     }
   | { readonly kind: "marker"; readonly marker: SidebarListMarker };
 

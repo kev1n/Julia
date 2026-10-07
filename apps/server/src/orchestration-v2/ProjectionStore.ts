@@ -33,6 +33,7 @@ import {
   isModelSwitchCandidate,
   isShownUserMessageItem,
 } from "./modelSwitch.ts";
+import { selectFinalMessageHistory } from "@t3tools/shared/finalMessageHistory";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2Checkpoint,
@@ -1576,6 +1577,8 @@ type ShellForkRow = {
   readonly source_thread_id: string;
   readonly source_ordinal: number | null;
   readonly runless_item_count: number;
+  readonly context_mode: string | null;
+  readonly runless_final_message_count: number;
 };
 
 type ShellForkRunRow = {
@@ -1584,6 +1587,7 @@ type ShellForkRunRow = {
   readonly ordinal: number;
   readonly rolled_back_at: string | null;
   readonly item_count: number;
+  readonly final_message_count: number;
 };
 
 type SettlementThreadRow = Pick<
@@ -2072,7 +2076,7 @@ function buildVisibleTurnItems(input: {
     return localVisibleTurnItems(input.projection);
   }
 
-  const inherited =
+  let inherited =
     input.sourceProjection === null
       ? []
       : visibleTurnItemsThroughRun({
@@ -2080,6 +2084,12 @@ function buildVisibleTurnItems(input: {
           sourceRunId: forkedFrom.runId,
           inheritedRunIds: input.inheritedRunIds ?? [],
         });
+  if (forkedFrom.contextMode === "final_messages") {
+    const ids = new Set(
+      selectFinalMessageHistory(inherited.map((row) => row.item)).map((item) => item.id),
+    );
+    inherited = inherited.filter((row) => ids.has(row.item.id));
+  }
   const markerItem = makeForkMarkerTurnItem({
     targetProjection: input.projection,
     sourceThreadId: forkedFrom.threadId,
@@ -2848,6 +2858,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       OrchestrationV2TurnItem,
       "id" | "threadId" | "runId" | "nodeId" | "parentItemId" | "type" | "status" | "ordinal"
     > & {
+      readonly streaming?: boolean;
       readonly inputIntent?: Extract<
         OrchestrationV2TurnItem,
         { type: "user_message" }
@@ -8955,10 +8966,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           status: OrchestrationV2TurnItem["status"];
           ordinal: number;
           persistent_output: number;
+          streaming: number | null;
           attempt_id: string | null;
           attempt_status: string | null;
         }>`SELECT item.turn_item_id, item.run_id, item.node_id, item.parent_item_id, item.type, item.status, item.ordinal,
           ${includeAttempts ? sql`item.inline_work_output` : sql`0`} AS persistent_output,
+          CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.streaming') END AS streaming,
           ${includeAttempts ? sql`attempt.attempt_id` : sql`NULL`} AS attempt_id,
           ${includeAttempts ? sql`attempt.status` : sql`NULL`} AS attempt_status,
           CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent,
@@ -8991,6 +9004,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           attemptId: row.attempt_id,
           attemptStatus: row.attempt_status,
           persistentOutput: row.persistent_output === 1,
+          ...(row.streaming === null ? {} : { streaming: row.streaming === 1 }),
           ...(row.input_intent === null ? {} : { inputIntent: row.input_intent }),
           ...(row.created_by === null ? {} : { createdBy: row.created_by }),
           ...(row.message_id === null ? {} : { messageId: MessageId.make(row.message_id) }),
@@ -9042,6 +9056,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 }),
             ),
           ].map((row) => ({ ...row, visibility: "inherited" }));
+          if (fork.contextMode === "final_messages") {
+            const ids = new Set(
+              selectFinalMessageHistory(inherited.map((row) => row.item)).map((item) => item.id),
+            );
+            inherited = inherited.filter((row) => ids.has(row.item.id));
+          }
         }
         const marker = makeForkMarkerTurnItem({
           targetProjection: records,
@@ -11277,7 +11297,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             THEN COALESCE((
               SELECT item_count FROM orchestration_v2_projection_turn_item_counts
               WHERE thread_id = source.thread_id AND run_key = ''
-            ), 0) ELSE 0 END AS runless_item_count
+            ), 0) ELSE 0 END AS runless_item_count,
+          json_extract(t.payload_json, '$.forkedFrom.contextMode') AS context_mode,
+          -- Fork: runless (v1 import) rows also need final-message fork counts.
+          CASE WHEN json_extract(source.payload_json, '$.historyOrigin') = 'v1_import'
+            THEN COALESCE((
+              SELECT SUM(CASE WHEN item.type = 'user_message' OR (item.type = 'assistant_message'
+                AND item.status = 'completed' AND item.parent_item_id IS NULL
+                AND COALESCE(json_extract(item.payload_json, '$.streaming'), 0) = 0) THEN 1 ELSE 0 END)
+              FROM orchestration_v2_projection_turn_items item
+              WHERE item.thread_id = source.thread_id AND item.run_id IS NULL
+            ), 0) ELSE 0 END AS runless_final_message_count
         FROM ancestry
         CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = ancestry.thread_id
         CROSS JOIN orchestration_v2_projection_threads source
@@ -11313,23 +11343,49 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           limits.set(id, Math.max(limits.get(id) ?? 0, ordinal));
         }
       }
+      // Fork: only sources seen through a final-messages fork read their final messages.
+      const forkById = new Map(forks.map((fork) => [fork.thread_id, fork]));
+      const finalSources = new Set<string>();
+      for (const fork of forks) {
+        if (fork.context_mode !== "final_messages") continue;
+        let current: ShellForkRow | undefined = fork;
+        while (current !== undefined && !finalSources.has(current.source_thread_id)) {
+          finalSources.add(current.source_thread_id);
+          current = forkById.get(current.source_thread_id);
+        }
+      }
       return sql<ShellForkRunRow>`
-        SELECT r.thread_id, r.run_id, r.ordinal,
-          CASE WHEN r.status = 'rolled_back' THEN r.completed_at END AS rolled_back_at,
-          counts.item_count - CASE
-            -- A cancelled run can still hold queued input after rollback.
-            WHEN r.status IN ('queued', 'cancelled') OR (
-              r.status = 'rolled_back' AND EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_run_attempts attempt
-                WHERE attempt.run_id = r.run_id AND attempt.status = 'cancelled'
-              )
-            ) THEN ${undeliveredInputCount} ELSE 0 END AS item_count
-        FROM json_each(${JSON.stringify(Object.fromEntries(limits))}) AS limits
-        CROSS JOIN orchestration_v2_projection_runs r
-          INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
-          ON r.thread_id = limits.key AND r.ordinal <= limits.value
-        CROSS JOIN orchestration_v2_projection_turn_item_counts counts
-          ON counts.thread_id = r.thread_id AND counts.run_key = r.run_id AND counts.run_key <> ''
+        SELECT thread_id, run_id, ordinal, rolled_back_at,
+          total_count - held_count AS item_count,
+          CASE WHEN final_count IS NULL THEN 0 ELSE final_count - held_count END AS final_message_count
+        FROM (
+          SELECT r.thread_id, r.run_id, r.ordinal,
+            CASE WHEN r.status = 'rolled_back' THEN r.completed_at END AS rolled_back_at,
+            counts.item_count AS total_count,
+            CASE
+              -- A cancelled run can still hold queued input after rollback.
+              WHEN r.status IN ('queued', 'cancelled') OR (
+                r.status = 'rolled_back' AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_run_attempts attempt
+                  WHERE attempt.run_id = r.run_id AND attempt.status = 'cancelled'
+                )
+              ) THEN ${undeliveredInputCount} ELSE 0 END AS held_count,
+            CASE WHEN r.thread_id IN (SELECT value FROM json_each(${JSON.stringify([...finalSources])}))
+              THEN COALESCE((
+                SELECT SUM(CASE WHEN item.type = 'user_message' THEN 1 ELSE 0 END) +
+                  MAX(CASE WHEN item.type = 'assistant_message' AND item.status = 'completed'
+                    AND item.parent_item_id IS NULL
+                    AND COALESCE(json_extract(item.payload_json, '$.streaming'), 0) = 0 THEN 1 ELSE 0 END)
+                FROM orchestration_v2_projection_turn_items item
+                WHERE item.thread_id = r.thread_id AND item.run_id = r.run_id
+              ), 0) END AS final_count
+          FROM json_each(${JSON.stringify(Object.fromEntries(limits))}) AS limits
+          CROSS JOIN orchestration_v2_projection_runs r
+            INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+            ON r.thread_id = limits.key AND r.ordinal <= limits.value
+          CROSS JOIN orchestration_v2_projection_turn_item_counts counts
+            ON counts.thread_id = r.thread_id AND counts.run_key = r.run_id AND counts.run_key <> ''
+        )
       `;
     };
 
@@ -11433,12 +11489,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       for (const source of bySource.values()) {
         source.sort((a, b) => a.ordinal - b.ordinal);
       }
-      const counts = new Map<string, { readonly sourceId: string; readonly count: number }>();
+      const counts = new Map<
+        string,
+        {
+          readonly sourceId: string;
+          readonly count: number;
+          readonly finalCount: number;
+          readonly finalMessages: boolean;
+        }
+      >();
       for (const fork of forks) {
         // A fork still has a marker if its source exists but the chosen run is empty or missing.
-        let count = 1;
+        let count = 0;
+        let finalCount = 0;
         if (fork.source_ordinal !== null) {
           count += fork.runless_item_count;
+          finalCount += fork.runless_final_message_count;
           const createdAt = DateTime.makeUnsafe(fork.created_at);
           const membership =
             fork.fork_run_ids_json === null
@@ -11450,10 +11516,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               membership?.has(run.run_id) ??
               (run.rolled_back_at === null ||
                 !isRolledBackBeforeFork(DateTime.makeUnsafe(run.rolled_back_at), createdAt));
-            if (inherited) count += run.item_count;
+            if (inherited) {
+              count += run.item_count;
+              finalCount += run.final_message_count;
+            }
           }
         }
-        counts.set(fork.thread_id, { sourceId: fork.source_thread_id, count });
+        counts.set(fork.thread_id, {
+          sourceId: fork.source_thread_id,
+          count,
+          finalCount,
+          finalMessages: fork.context_mode === "final_messages",
+        });
       }
       return counts;
     });
@@ -12054,11 +12128,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         if (row.inherits_history === 1) {
           const seen = new Set<string>();
           let id = row.thread_id;
+          // Fork: past a final-messages fork, ancestors show only final messages and no markers.
+          let finalMessages = false;
           while (!seen.has(id)) {
             const fork = forkCounts.get(id);
             if (fork === undefined) break;
             seen.add(id);
-            visibleItemCount += fork.count;
+            if (!finalMessages) visibleItemCount += 1;
+            finalMessages ||= fork.finalMessages;
+            visibleItemCount += finalMessages ? fork.finalCount : fork.count;
             id = fork.sourceId;
           }
         }

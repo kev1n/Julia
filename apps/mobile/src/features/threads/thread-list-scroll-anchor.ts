@@ -5,7 +5,9 @@ import type { ThreadListV2ShelfSpacerItem } from "./thread-list-shelf-anchor";
 type ScrollAnchorItem =
   | ThreadListV2ListItem
   | ThreadListV2ShelfSpacerItem
-  | { readonly type: "v2-show-more"; readonly key: string };
+  | { readonly type: "v2-show-more"; readonly key: string }
+  // Fork: a project heading in the grouped thread list.
+  | { readonly type: "project-header"; readonly key: string };
 
 interface AnchorSnapshot<ItemT extends ScrollAnchorItem> {
   readonly items: ReadonlyArray<ItemT>;
@@ -62,7 +64,8 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
         item.type !== "v2-group" &&
         item.type !== "v2-pending" &&
         item.type !== "v2-project-folder" &&
-        item.type !== "v2-project-folder-more"
+        item.type !== "v2-project-folder-more" &&
+        item.type !== "project-header"
       ) {
         seenShelf = true;
       }

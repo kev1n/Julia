@@ -1362,6 +1362,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly multiSelected?: boolean;
   readonly onStartMultiSelect?: (thread: EnvironmentThreadShell) => void;
   readonly onToggleMultiSelect?: (thread: EnvironmentThreadShell) => void;
+  readonly compact?: boolean;
   readonly fullSwipeWidth?: number;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
   readonly onOpenThreadPullRequests: (
@@ -2457,7 +2458,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     },
   });
   const rowContent = (close: () => void) =>
-    variant === "card" || props.outline ? (
+    (variant === "card" || props.outline) && !props.compact ? (
       <RowPressable
         key={`${thread.environmentId}:${thread.id}`}
         interactionClassName={rowAppearance.interactionClassName}
@@ -2561,7 +2562,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           )}
         >
           {selectionCheckbox}
-          {!inFolder && props.project ? (
+          {props.compact ? (
+            <SymbolView name="arrow.triangle.branch" size={15} />
+          ) : !inFolder && props.project ? (
             <View className={selected && snoozedRow ? undefined : "opacity-40"}>
               <ProjectFavicon
                 environmentId={thread.environmentId}
@@ -2671,7 +2674,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                   : rowAppearance.tertiaryForegroundClassName,
               )}
             >
-              {timeLabel}
+              {props.compact && variant === "card" && statusLabel ? statusLabel.label : timeLabel}
             </Text>
           )}
         </View>

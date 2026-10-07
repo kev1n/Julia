@@ -126,9 +126,11 @@ import {
   projectGroupsSpanEnvironments,
   resolveSidebarProjectScope,
   getSidebarProjectSettingsKey,
+  groupSidebarThreadsByProject,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
 import { resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
+import { SidebarProjectHeader } from "./sidebar/SidebarProjectHeader";
 import {
   getThreadKeysToDeselectAfterDelete,
   useThreadSelectionStore,
@@ -491,6 +493,8 @@ function useSidebarThreads(input: {
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
+  readonly projectGroups: readonly SidebarProjectSnapshot[];
+  readonly scopedProjectGroup: SidebarProjectSnapshot | null;
 }) {
   const {
     projectScopeKey,
@@ -504,6 +508,8 @@ function useSidebarThreads(input: {
     departingThreadKey,
     folderGroups,
     keepEmptyFolders: keepEmpty,
+    projectGroups,
+    scopedProjectGroup,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
@@ -621,15 +627,43 @@ function useSidebarThreads(input: {
             canShowLess: showAll && hidden.length > 0,
           };
         });
-  const orderedThreads = [
-    ...pinnedThreads,
-    ...(projectFolders === null
-      ? activeThreads
-      : projectFolders.flatMap((folder) => folder.threads)),
-    ...visibleWorkingThreads,
-    ...visibleSnoozedThreads,
-    ...renderedSettledThreads,
-  ];
+  const projectsInScope = scopedProjectGroup === null ? projectGroups : [scopedProjectGroup];
+  const projectSections = Object.fromEntries(
+    Object.entries({
+      pinned: pinnedThreads,
+      active: activeThreads,
+      working: visibleWorkingThreads,
+      snoozed: visibleSnoozedThreads,
+      settled: renderedSettledThreads,
+    }).map(([section, rows]) => {
+      const grouped = groupSidebarThreadsByProject(rows, projectsInScope);
+      return [
+        section,
+        {
+          groups: grouped.groups.map((group) => {
+            const expanded = resolveProjectExpanded(projectExpandedById, [
+              group.project.projectKey,
+            ]);
+            return {
+              ...group,
+              expanded,
+              visibleThreads: expanded
+                ? group.threads
+                : group.threads.filter((thread) => threadShellKey(thread) === routeRowThreadKey),
+            };
+          }),
+          ungrouped: grouped.ungrouped,
+        },
+      ];
+    }),
+  );
+  const threadsForSection = (section: SidebarSection) => {
+    const grouped = projectSections[section]!;
+    return [...grouped.groups.flatMap((group) => group.visibleThreads), ...grouped.ungrouped];
+  };
+  const orderedThreads = (["pinned", "active", "working", "snoozed", "settled"] as const).flatMap(
+    threadsForSection,
+  );
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
     [pinnedThreads, "pinned"],
@@ -680,6 +714,8 @@ function useSidebarThreads(input: {
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
+    projectSections,
+    threadsForSection,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
@@ -923,6 +959,13 @@ function useSidebarLookups() {
       });
     }),
   );
+  const projectKeyByThreadProject = new Map(
+    projectGroups.flatMap((project) =>
+      project.memberProjectRefs.map(
+        (ref) => [`${ref.environmentId}:${ref.projectId}`, project.projectKey] as const,
+      ),
+    ),
+  );
   return {
     projects,
     serverConfigs,
@@ -932,6 +975,7 @@ function useSidebarLookups() {
     projectByKey,
     projectDisplayNameByKey,
     projectIconFallbacksByKey,
+    projectKeyByThreadProject,
   };
 }
 
@@ -991,8 +1035,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectByKey,
     projectDisplayNameByKey,
     projectIconFallbacksByKey,
+    projectKeyByThreadProject,
   } = useSidebarLookups();
   const delegatedUnderParent = useDelegatedUnderParent();
+  const setProjectExpanded = useUiStateStore((state) => state.setProjectExpanded);
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -1407,6 +1453,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys: allOrderedThreadKeys,
+    threadsForSection,
+    projectSections,
     threadByKey,
     settledThreadKeys,
     snoozedThreadKeys,
@@ -1421,16 +1469,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
+    projectGroups,
+    scopedProjectGroup,
     threads: listedThreads,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
-    folderGroups: boringSidebarEnabled
-      ? scopedProjectGroups.length === 0
-        ? // An archived project keeps a folder for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
-        : scopedProjectGroups
-      : null,
+    // Fork (Owner): project headers group every section, so boring mode's folders stay off.
+    folderGroups: null,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
@@ -2351,11 +2397,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ),
   );
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
-    const rowsOf = (
-      list: readonly EnvironmentThreadShell[],
-      section: SidebarSection,
-    ): SidebarListItem[] =>
-      list.flatMap((thread): SidebarListItem[] => {
+    const rowsOf = (section: SidebarSection): SidebarListItem[] =>
+      threadsForSection(section).flatMap((thread): SidebarListItem[] => {
         const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
         const outline = outlines.get(key);
         if (!outline) return [{ kind: "thread", key, section }];
@@ -2382,35 +2425,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           },
         ];
       });
-    // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
-    if (
-      !hasProjectFolders &&
-      pinnedThreads.length +
-        activeThreads.length +
-        workingThreads.length +
-        snoozedThreads.length +
-        settledCount ===
-        0
-    ) {
-      return [];
-    }
     const items: SidebarListItem[] = [{ kind: "marker", marker: "pinned-header" }];
-    const pinnedRows = rowsOf(pinnedThreads, "pinned");
+    const pinnedRows = rowsOf("pinned");
     items.push(...pinnedRows);
     items.push({ kind: "marker", marker: "pinned-divider" });
-    const activeRows = rowsOf(activeThreads, "active");
+    const activeRows = rowsOf("active");
     items.push({ kind: "marker", marker: "active-placeholder" });
     items.push(...activeRows);
     if (workingThreads.length > 0) {
       items.push({ kind: "marker", marker: "working-header" });
-      items.push(...rowsOf(visibleWorkingThreads, "working"));
+      items.push(...rowsOf("working"));
     }
     if (snoozedThreads.length > 0) {
       items.push({ kind: "marker", marker: "snoozed-header" });
-      items.push(...rowsOf(visibleSnoozedThreads, "snoozed"));
+      items.push(...rowsOf("snoozed"));
     }
     items.push({ kind: "marker", marker: "settled-header" });
-    const settledRows = rowsOf(renderedSettledThreads, "settled");
+    const settledRows = rowsOf("settled");
     items.push({ kind: "marker", marker: "settled-placeholder" });
     items.push(...settledRows);
     return items;
@@ -2551,6 +2582,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (thread === undefined || listed === undefined) return null;
     // An unpinned member of a pinned group lists under Pinned. A drop there pins it.
     const source = listed === "pinned" && thread.pinnedAt == null ? "active" : listed;
+    // Fork: reordering cannot move a chat to another project. Lifecycle markers
+    // still accept cross-project pin, unpin, settle and return actions.
+    const overThread = threadByKey.get(overId);
+    if (
+      overThread &&
+      target.section === listed &&
+      projectKeyByThreadProject.get(`${thread.environmentId}:${thread.projectId}`) !==
+        projectKeyByThreadProject.get(`${overThread.environmentId}:${overThread.projectId}`)
+    )
+      return null;
     const plan = planSidebarThreadDrop({
       activeKey,
       activeSection: source,
@@ -3818,8 +3859,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
-                      const isCard =
-                        section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);
                       const rowVariant = outline
                         ? "outline"
@@ -3827,9 +3866,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           ? folderRowsMultiline
                             ? "folder-multiline"
                             : "folder"
-                          : isCard
-                            ? "card"
-                            : "slim";
+                          : "slim";
                       return (
                         <MemoSortableThreadRow
                           key={threadKey}
@@ -3942,6 +3979,46 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     };
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
+                    const renderProjectSection = (section: SidebarSection) => {
+                      const grouped = projectSections[section]!;
+                      return [
+                        ...grouped.groups.flatMap((group) => {
+                          if (group.threads.length === 0 && section !== "active") return [];
+                          const targetProject =
+                            group.project.memberProjects.find(
+                              (project) => project.environmentId === primaryEnvironmentId,
+                            ) ?? group.project.memberProjects[0];
+                          return [
+                            <SidebarProjectHeader
+                              key={`${section}:${group.project.projectKey}`}
+                              project={group.project}
+                              expanded={group.expanded}
+                              count={group.threads.length}
+                              canCreate={
+                                targetProject !== undefined &&
+                                readEnvironmentScope(
+                                  targetProject.environmentId,
+                                  AuthOrchestrationOperateScope,
+                                )
+                              }
+                              onToggle={() =>
+                                setProjectExpanded(group.project.projectKey, !group.expanded)
+                              }
+                              onOpenSettings={() => openProjectSettings(group.project)}
+                              onNewThread={() => {
+                                if (!targetProject) return;
+                                if (isMobile) setOpenMobile(false);
+                                void handleNewThreadRef.current(
+                                  scopeProjectRef(targetProject.environmentId, targetProject.id),
+                                );
+                              }}
+                            />,
+                            ...group.visibleThreads.map((thread) => renderThreadRow(thread, section)),
+                          ];
+                        }),
+                        ...grouped.ungrouped.map((thread) => renderThreadRow(thread, section)),
+                      ];
+                    };
                     const items: ReactNode[] = [
                       <SidebarDraftBlock
                         key="draft-sessions"
@@ -4044,10 +4121,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         continue;
                       }
                       if (item.kind === "thread") {
-                        // Folders draw active rows in their own place below.
-                        if (projectFolders !== null && item.section === "active") continue;
-                        if (!item.hidden)
-                          items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
@@ -4119,6 +4192,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           );
                           break;
                         case "pinned-divider":
+                          items.push(...renderProjectSection("pinned"));
                           items.push(
                             <SidebarDragBoundary
                               key="pinned-divider"
@@ -4146,6 +4220,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               isDropTarget={dragTargetSection === "active"}
                             />,
                           );
+                          items.push(...renderProjectSection("active"));
                           break;
                         case "working-header":
                           items.push(
@@ -4161,6 +4236,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               }}
                             />,
                           );
+                          items.push(...renderProjectSection("working"));
                           break;
                         case "snoozed-header":
                           items.push(
@@ -4176,6 +4252,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               }}
                             />,
                           );
+                          items.push(...renderProjectSection("snoozed"));
                           break;
                         case "settled-header":
                           items.push(
@@ -4213,6 +4290,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               isDropTarget={dragTargetSection === "settled"}
                             />,
                           );
+                          items.push(...renderProjectSection("settled"));
                           break;
                       }
                     }

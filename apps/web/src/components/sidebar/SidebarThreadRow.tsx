@@ -1885,7 +1885,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         >
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
-            {inFolder ? null : (
+            {/* The project header owns the favicon; rows identify the workspace. */}
+            {multiline ? null : (
               <span
                 className={cn(
                   "flex shrink-0 items-center transition-opacity",
@@ -1893,13 +1894,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     DIMMED_PROJECT_ICON_CLASS_NAME,
                 )}
               >
-                {props.project ? (
-                  <ProjectFavicon
-                    project={props.project}
-                    fallbackProjects={projectIconFallbacks}
-                    className="size-4"
-                  />
-                ) : null}
+                <ThreadWorktreeIndicator thread={thread} />
               </span>
             )}
             {outline ? projectFavicon : null}
@@ -1917,6 +1912,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
+            {!multiline && isRemote ? (
+              <EnvironmentMachineIcon
+                aria-label={props.environmentLabel ?? "Remote environment"}
+                kind={props.environmentMachine}
+                className="size-3 shrink-0 text-muted-foreground"
+              />
+            ) : null}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>
@@ -2045,6 +2047,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   >
                     <Undo2Icon className="mb-px size-3.5" />
                   </SharedTooltipTrigger>
+                ) : variantAction === "settle" && topStatus ? (
+                  <span
+                    role="status"
+                    className={cn("inline-flex items-center gap-1 text-xs", topStatus.className)}
+                  >
+                    {topStatus.icon === "working" ? (
+                      <CircleDashedIcon aria-hidden className="size-3" />
+                    ) : null}
+                    {topStatus.label}
+                  </span>
                 ) : (
                   <span
                     className={cn(
