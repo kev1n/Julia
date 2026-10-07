@@ -1,4 +1,9 @@
-import { ClaudeSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import {
+  ClaudeSettings,
+  ProviderDriverKind,
+  ProviderSetupError,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -68,9 +73,9 @@ import {
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
 } from "./ClaudeHome.ts";
-import { makeClaudeAuth } from "../ClaudeAuth.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
+import { makeClaudeAuth } from "../../fork/claudeAuth.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
@@ -169,10 +174,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     });
     // The vendor install script puts `claude` where the default binary path finds it.
     const canInstall = ["", "claude"].includes(config.binaryPath.trim());
-    const stampIdentity = (provider: Parameters<typeof stampInstanceIdentity>[0]) => ({
-      ...stampInstanceIdentity(provider),
-      setup: { canAuthenticate: true, canInstall },
-    });
+    // Fork: Claude signs in from Settings (see fork/claudeAuth.ts).
+    const stampIdentity: typeof stampInstanceIdentity = (draft) =>
+      stampInstanceIdentity({
+        ...draft,
+        setup: { canInstall, ...draft.setup, canAuthenticate: true },
+        auth: { ...draft.auth, canLogout: true },
+      });
 
     const scopedLimitNames = yield* makeClaudeScopedLimitNames;
     // The SDK's user source is the host's home, not a custom one; same rule as the adapter.
@@ -447,13 +455,21 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
 
     const auth = yield* makeClaudeAuth({
       instanceId,
-      credentialKey: continuationGroupKey,
       binaryPath: effectiveConfig.binaryPath,
+      configDir,
       environment: yield* makeClaudeEnvironment(effectiveConfig, processEnv),
-      onChanged: Cache.invalidateAll(capabilitiesProbeCache).pipe(
-        Effect.andThen(snapshot.refresh),
-        Effect.ignore,
-      ),
+      cwd: stateDir,
+      onChanged: Effect.fn("ClaudeDriver.onChanged")(function* (signedIn) {
+        yield* Cache.invalidateAll(capabilitiesProbeCache);
+        const provider = yield* snapshot.refresh;
+        if (signedIn && provider.auth.status !== "authenticated") {
+          return yield* new ProviderSetupError({
+            instanceId,
+            operation: "start",
+            detail: provider.message ?? "Could not verify the Claude sign-in. Try again.",
+          });
+        }
+      }),
     });
 
     // Same rules as Codex: serialised on the config directory that holds the
