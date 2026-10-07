@@ -58,6 +58,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
+import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
@@ -1131,6 +1132,12 @@ function ThreadSettingsMainContent(props: {
             {item.group?.providerLabel ??
               gt({ context: "section heading for favorite models" })`Favorites`}
           </Text>
+          {/* Fork (Owner): the provider's plan and limits left. */}
+          {item.group?.providerDetail ? (
+            <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">
+              {item.group.providerDetail}
+            </Text>
+          ) : null}
         </View>
       );
     }
@@ -1231,6 +1238,14 @@ const ThreadSettingsPickerStack = createNativeStackNavigator<{ ThreadSettingsMod
 function ThreadSettingsModelsScreen() {
   const gt = useGT();
   const session = useThreadSettingsSession();
+  // Fork (Owner): the machine this thread runs on, under the sheet title.
+  const { savedConnectionsById } = useSavedRemoteConnections();
+  const machineLabel = session.environmentId
+    ? savedConnectionsById[session.environmentId]?.environmentLabel
+    : undefined;
+  const machineSubtitle = machineLabel
+    ? gt`Runs on ${{ machine: machineLabel }}`
+    : undefined;
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const overlap = useBarOverlap();
@@ -1247,6 +1262,7 @@ function ThreadSettingsModelsScreen() {
     <>
       <AppBar
         title=""
+        subtitle={machineSubtitle}
         onBack={() => navigation.goBack()}
         search={search}
         hideBarWithBottomSearch
