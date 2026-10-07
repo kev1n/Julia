@@ -18,7 +18,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Haptics from "expo-haptics";
-import { useNavigation } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import { useRef, useState, type ReactNode } from "react";
@@ -31,6 +31,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
+import { useMachineSummaries } from "../../fork/machines";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
 import { useEnvironmentScope } from "../../state/session";
@@ -65,6 +66,8 @@ function EnvironmentPickerRow(props: {
   isLast: boolean;
   onPress: () => void;
   onTogglePinned: () => void;
+  /** Fork (Owner): the machine's CPU, memory and disk. */
+  subtitle?: string | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -102,6 +105,11 @@ function EnvironmentPickerRow(props: {
                 {status}
               </Text>
             </View>
+            {props.subtitle ? (
+              <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                {props.subtitle}
+              </Text>
+            ) : null}
           </View>
           {props.selected ? (
             <SymbolView name="checkmark" size={16} tintColorClassName="accent-icon" />
@@ -211,6 +219,9 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   const { onSetEnvironmentPinned } = useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  // Fork (Owner): each machine's live CPU, memory and disk under its name.
+  const focused = useIsFocused();
+  const machineUsage = useMachineSummaries(focused);
   const pinnedEnvironments = flow.environments.filter((environment) => environment.isPinned);
   const otherEnvironments = flow.environments.filter((environment) => !environment.isPinned);
   const renderRows = (environments: typeof flow.environments) => (
@@ -233,6 +244,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
             void onSetEnvironmentPinned(environment.environmentId, !environment.isPinned);
           }}
           selected={flow.selectedEnvironmentId === environment.environmentId}
+          subtitle={machineUsage.get(environment.environmentId)}
           title={environment.environmentLabel}
         />
       ))}

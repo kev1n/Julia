@@ -17,6 +17,7 @@ import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { ADD_TO_MACHINE_LABEL_CLASS, type EnvironmentOption } from "./BranchToolbar.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
+import { MachineUsageLine } from "../fork/machines/MachineUsageLine";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import {
   Select,
@@ -217,6 +218,8 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
                       onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
                     />
                   </span>
+                  {/* Fork (Owner): live CPU, memory and disk while the menu is open. */}
+                  <MachineUsageLine environmentId={env.environmentId} />
                 </SelectItem>
               </Fragment>
             );
