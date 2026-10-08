@@ -243,7 +243,22 @@ export type SidebarListItem =
       readonly collapsed?: true;
       readonly projectKey?: undefined;
     }
+  | {
+      /** Fork: a project heading inside a lifecycle section. Not a drag source. */
+      readonly kind: "project";
+      readonly key: string;
+      readonly projectKey: string;
+      readonly section: SidebarSection;
+      readonly expanded: boolean;
+      readonly threadCount: number;
+      readonly visible: boolean;
+      readonly group?: undefined;
+    }
   | { readonly kind: "marker"; readonly marker: SidebarListMarker };
+
+export function sidebarProjectHeaderId(section: SidebarSection, projectKey: string): string {
+  return `sidebar-project-${section}-${projectKey}`;
+}
 
 export function sidebarListItemId(item: SidebarListItem): string {
   return item.kind === "marker" ? sidebarMarkerId(item.marker) : item.key;
@@ -304,7 +319,7 @@ export function resolveSidebarDropTarget(
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
   const active = items[activeIndex];
   const over = items[overIndex];
-  if (!active || !over || active.kind === "marker") return null;
+  if (!active || !over || active.kind === "marker" || active.kind === "project") return null;
   let end = activeIndex + 1;
   if (active.kind === "group") while (inGroup(items[end], active.group)) end += 1;
   const block = items.slice(activeIndex, end);
@@ -349,6 +364,7 @@ export function resolveSidebarDropTarget(
         break;
       continue;
     }
+    if (item.kind === "project") continue;
     (currentSection === "pinned" ? pinnedRows : activeRows).push(item.key);
     if (item.kind === "thread")
       (currentSection === "pinned" ? pinnedOrder : activeOrder).push(item.key);
