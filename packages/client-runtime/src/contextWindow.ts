@@ -1,0 +1,115 @@
+import type { OrchestrationV2ProviderTurnTokenUsage } from "@t3tools/contracts";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { mFallback, msg, type M } from "gt-i18n";
+
+import type { ThreadStructure } from "./state/models.ts";
+import {
+  deriveLatestContextWindowSnapshot,
+  keptProviderTurns,
+  latestProviderTurnTokenUsage,
+  type ContextWindowSnapshot,
+} from "./state/contextWindow.ts";
+
+export { deriveLatestContextWindowSnapshot, latestProviderTurnTokenUsage, type ContextWindowSnapshot };
+
+export function formatContextWindowTokens(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) {
+    return "0";
+  }
+  if (value < 1_000) {
+    return `${Math.round(value)}`;
+  }
+  if (value < 10_000) {
+    return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  // Anything from 999,500 rounds to 1000k, so it belongs to the next unit.
+  if (value < 999_500) {
+    return `${Math.round(value / 1_000)}k`;
+  }
+  return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
+}
+
+/** Readout precision: one decimal in every unit, so the composer's line moves as context grows. */
+function formatContextWindowReadoutTokens(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) {
+    return "0";
+  }
+  if (value < 1_000) {
+    return `${Math.round(value)}`;
+  }
+  // Anything from 999,950 rounds to 1000.0k, so it belongs to the next unit.
+  if (value < 999_950) {
+    return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
+}
+
+type ThreadContextWindowProjection = Pick<
+  ThreadStructure,
+  | "thread"
+  | "providerThreads"
+  | "providerTurns"
+  | "visibleTurnItems"
+  | "attempts"
+  | "runs"
+  | "contextTransfers"
+>;
+
+/** The newest live usage report from the current native session and model, if any. */
+export function deriveThreadLiveTokenUsage(
+  projection: ThreadContextWindowProjection | null | undefined,
+): OrchestrationV2ProviderTurnTokenUsage | null {
+  if (!projection || projection.thread.activeProviderThreadId === null) return null;
+  const activeId = projection.thread.activeProviderThreadId;
+  const providerThread = projection.providerThreads.find((thread) => thread.id === activeId);
+  return latestProviderTurnTokenUsage(
+    keptProviderTurns(projection).filter((turn) => {
+      if (turn.providerThreadId !== activeId || turn.tokenUsage === undefined) return false;
+      const attempt = projection.attempts.find((attempt) => attempt.id === turn.runAttemptId);
+      if (
+        !attempt ||
+        attempt.nativeThreadId !== providerThread?.nativeThreadRef?.nativeId ||
+        attempt.rootNodeId !== turn.nodeId
+      )
+        return false;
+      const run = projection.runs.find((run) => run.id === attempt.runId);
+      const selection = providerThread?.nativeMetadata?.modelSelection;
+      return (
+        !selection || (run !== undefined && modelSelectionsEqual(selection, run.modelSelection))
+      );
+    }),
+    projection,
+    providerThread,
+  );
+}
+
+/** Keeps live reports scoped to the current native session and model. */
+export function deriveThreadContextWindowSnapshot(
+  projection: ThreadContextWindowProjection | null | undefined,
+): ContextWindowSnapshot | null {
+  if (!projection || projection.thread.activeProviderThreadId === null) return null;
+  const activeId = projection.thread.activeProviderThreadId;
+  const providerThread = projection.providerThreads.find((thread) => thread.id === activeId);
+  const liveUsage = deriveThreadLiveTokenUsage(projection);
+  return deriveLatestContextWindowSnapshot(
+    liveUsage || providerThread?.contextUsage
+      ? []
+      : projection.visibleTurnItems.filter(({ item }) => item.providerThreadId === activeId),
+    liveUsage,
+    providerThread,
+  );
+}
+
+export function formatContextWindowReadout(
+  usage: ContextWindowSnapshot | null,
+  resolve: M = mFallback,
+): string {
+  if (!usage) return resolve(msg`Context unavailable`);
+  const used = formatContextWindowReadoutTokens(usage.usedTokens);
+  if (usage.maxTokens == null || usage.usedPercentage === null) {
+    return resolve(msg`Context ${{ used }} tokens`);
+  }
+  const percentage = usage.usedPercentage.toFixed(1).replace(/\.0$/, "");
+  const max = formatContextWindowReadoutTokens(usage.maxTokens);
+  return resolve(msg`Context ${{ used }}/${{ max }} · ${{ percentage }}%`);
+}
