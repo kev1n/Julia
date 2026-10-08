@@ -1610,6 +1610,8 @@ export const ServerSettings = Schema.Struct({
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
+  /** Fork: start each Claude/Codex account's next 5-hour session window as soon as one ends. */
+  keepUsageWindowsOpen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sidebarAutoSettleOnMerge: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   backgroundActivity: BackgroundActivitySettings,
 
@@ -2313,6 +2315,7 @@ export const ServerSettingsPatch = Schema.Struct({
   setAgentMcpServerOff: Schema.optionalKey(
     Schema.Struct({ name: Schema.String, off: Schema.Boolean }),
   ),
+  keepUsageWindowsOpen: Schema.optionalKey(Schema.Boolean),
   backgroundActivity: Schema.optionalKey(
     Schema.Struct({
       schemaVersion: Schema.optionalKey(Schema.Literal(1)),
