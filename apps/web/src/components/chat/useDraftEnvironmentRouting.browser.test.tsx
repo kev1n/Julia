@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
 import * as Option from "effect/Option";
 import type { VcsListRefsInput, VcsRef } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -41,29 +40,17 @@ const resources = vi.hoisted(() => ({
         root: string,
       ) => Atom.Atom<AsyncResult.AsyncResult<ProjectReadFileResult, never>>
     >(),
+  pickedEnvironmentId: null as EnvironmentId | null,
   refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
 }));
-vi.mock("../../hooks/useLoadBalancedEnvironment", () => ({
-  useLoadBalancedEnvironment: (
-    ids: readonly EnvironmentId[],
-    weights: Readonly<Record<string, number>>,
-  ) => ({
+// Fork: Auto placement replaces upstream's load-balanced environment hook.
+vi.mock("../../fork/autoPlacement/useAutoPlacement", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../fork/autoPlacement/useAutoPlacement")>()),
+  useAutoPlacement: (candidates: ReadonlyArray<{ readonly environmentId: EnvironmentId }>) => ({
     pending: false,
     failed: false,
-    environmentId: chooseLoadBalancedEnvironment(
-      ids.map((environmentId) => ({
-        environmentId,
-        weight: weights[environmentId] ?? 50,
-        resources: {
-          sampledAt: 100_000,
-          cpuUtilization: 0.2,
-          cpuCount: 8,
-          availableMemoryBytes: 8000,
-          totalMemoryBytes: 16000,
-        },
-      })),
-      100_000,
-    ),
+    environmentId: resources.pickedEnvironmentId ?? candidates[0]?.environmentId ?? null,
+    lastChosen: null,
     refresh: () => {},
     refreshSelection: resources.refreshSelection,
   }),
@@ -163,6 +150,7 @@ function setup() {
   resources.beforeRefs.mockReset().mockResolvedValue(undefined);
   resources.projects = [];
   resources.projectListeners.clear();
+  resources.pickedEnvironmentId = null;
   const a = EnvironmentId.make("machine-a");
   const b = EnvironmentId.make("machine-b");
   const draftId = DraftId.make("fresh-routing-draft");
@@ -233,6 +221,7 @@ function setup() {
     composerHasAttachments: false,
     activeProjectKey: "project",
     activeProjectIsScratch: false,
+    activeProject: null,
     projectGroupingSettings: DEFAULT_UNIFIED_SETTINGS,
     sendInFlightRef: { current: false },
   };
@@ -615,6 +604,7 @@ it("keeps a remote base the user picked when Auto balance moves the draft to ano
     environmentSelection: "auto",
     loadBalancedEnvironmentId: null,
   });
+  resources.pickedEnvironmentId = b;
   await using screen = await render(
     <Harness
       input={{

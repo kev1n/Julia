@@ -451,12 +451,13 @@ const RunContextSelector = memo(function RunContextSelector({
                       <MenuRadioItem
                         data-pin-item-id={env.environmentId}
                         disabled={
-                          canMove
+                          env.disabled === true ||
+                          (canMove
                             ? moveThread.disabledReason !== null ||
                               moveThread.isMoving ||
                               env.environmentId === environmentId
                             : envLocked ||
-                              (!onEnvironmentChange && env.environmentId !== environmentId)
+                              (!onEnvironmentChange && env.environmentId !== environmentId))
                         }
                         value={env.environmentId}
                         closeOnClick
@@ -480,6 +481,9 @@ const RunContextSelector = memo(function RunContextSelector({
                               onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
                             />
                           </span>
+                          {env.detail ? (
+                            <span className="text-xs text-muted-foreground">{env.detail}</span>
+                          ) : null}
                           {/* Fork (Owner): live CPU, memory and disk while the menu is open. */}
                           <MachineUsageLine environmentId={env.environmentId} />
                         </span>

@@ -107,7 +107,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
       : []),
     ...orderedEnvironments.map((env) => ({
       value: environmentValue(env.environmentId),
-      label: env.label,
+      label: `${env.label}${env.detail === "Project setup required" ? " · Set up project" : ""}`,
     })),
     ...(showAddToMachine ? [{ value: ADD_MACHINE_VALUE, label: gt`Add to another machine` }] : []),
   ];
@@ -255,25 +255,31 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
                   value={environmentValue(env.environmentId)}
                   data-pin-item-id={env.environmentId}
                   disabled={
-                    canMove
+                    env.disabled === true ||
+                    (canMove
                       ? moveThread.disabledReason !== null || env.environmentId === environmentId
-                      : onEnvironmentChange === undefined && env.environmentId !== environmentId
+                      : onEnvironmentChange === undefined && env.environmentId !== environmentId)
                   }
                 >
-                  <span className="flex w-full min-w-0 items-center gap-1.5">
-                    <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
-                      {env.label}
+                  <span className="flex w-full min-w-0 flex-col">
+                    <span className="flex w-full min-w-0 items-center gap-1.5">
+                      <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
+                        {env.label}
+                      </span>
+                      <ProjectPinButton
+                        name={env.label}
+                        pinned={env.pinned === true}
+                        shortcutLabel={pinShortcutLabel}
+                        onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
+                      />
                     </span>
-                    <ProjectPinButton
-                      name={env.label}
-                      pinned={env.pinned === true}
-                      shortcutLabel={pinShortcutLabel}
-                      onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
-                    />
+                    {env.detail ? (
+                      <span className="block text-xs text-muted-foreground">{env.detail}</span>
+                    ) : null}
+                    {/* Fork (Owner): live CPU, memory and disk while the menu is open. */}
+                    <MachineUsageLine environmentId={env.environmentId} />
                   </span>
-                  {/* Fork (Owner): live CPU, memory and disk while the menu is open. */}
-                  <MachineUsageLine environmentId={env.environmentId} />
                 </SelectItem>
               </Fragment>
             );
