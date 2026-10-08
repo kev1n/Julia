@@ -284,6 +284,16 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     );
 
     const runCodexCommand = Effect.fn("runCodexJson.runCodexCommand")(function* () {
+      const workingDirectory =
+        operation === "generateFleetRelations"
+          ? yield* fileSystem
+              .makeTempDirectoryScoped({ prefix: "t3code-fleet-judge-" })
+              .pipe(
+                Effect.mapError((cause) =>
+                  normalizeCliError("codex", operation, cause, "Failed to create judge directory"),
+                ),
+              )
+          : cwd;
       const resolved = resolveRuntime
         ? yield* resolveRuntime.pipe(
             Effect.mapError(
@@ -337,7 +347,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const enabledMcpServers = yield* listEnabledMcpServers({
         operation,
         binary,
-        cwd,
+        cwd: workingDirectory,
         env,
         launchArgs: codexMcpListLaunchArgs(launchArgs),
       });
@@ -396,7 +406,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       );
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         env,
-        cwd,
+        cwd: workingDirectory,
         shell: spawnCommand.shell,
         stdin: {
           stream: Stream.encodeText(Stream.make(prompt)),
