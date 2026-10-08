@@ -109,6 +109,7 @@ export interface ThreadLaunchInput {
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
   readonly projectCheckStartedAt?: string;
+  readonly chatGroupId?: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
   readonly generateTitle?: boolean;
@@ -1673,6 +1674,7 @@ const make = Effect.gen(function* () {
               worktreePath: initialWorktreePath,
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
+              ...(input.chatGroupId === undefined ? {} : { chatGroupId: input.chatGroupId }),
               ...(input.importedNativeThread === undefined
                 ? {}
                 : { importedNativeThread: input.importedNativeThread }),

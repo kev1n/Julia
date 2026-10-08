@@ -632,6 +632,9 @@ export interface ProjectionTimelinePageOptions {
   readonly itemId?: TurnItemId;
   readonly attachmentId?: string;
   readonly view?: "messages" | "activity";
+  /** Select on the index before hydrating response payloads. */
+  readonly finalMessagesOnly?: boolean;
+  readonly throughRunId?: RunId;
   readonly limit: number;
 }
 export interface ProjectionTimelinePage {
@@ -2055,6 +2058,43 @@ function visibleTurnItemsThroughRun(input: {
   return [...inheritedPrefix, ...localPrefix];
 }
 
+function selectTimelineHistory<
+  T extends {
+    readonly item: Pick<
+      OrchestrationV2TurnItem,
+      "id" | "threadId" | "runId" | "type" | "status" | "parentItemId"
+    > & { readonly streaming?: boolean };
+  },
+>(
+  rows: readonly T[],
+  thread: Pick<OrchestrationV2AppThread, "id" | "historyOrigin">,
+  runs: readonly OrchestrationV2Run[],
+  options: ProjectionTimelinePageOptions,
+): readonly T[] {
+  if (options.throughRunId === undefined && !options.finalMessagesOnly) return rows;
+  const throughRun = runs.find((run) => run.id === options.throughRunId);
+  const ordinals = new Map(runs.map((run) => [run.id, run.ordinal]));
+  const prefix =
+    options.throughRunId === undefined
+      ? rows
+      : rows.filter(
+          (row) =>
+            row.item.threadId !== thread.id ||
+            (throughRun !== undefined &&
+              isTurnItemAtOrBeforeRun({
+                historyOrigin: thread.historyOrigin,
+                itemRunId: row.item.runId,
+                runOrdinalById: ordinals,
+                sourceRunOrdinal: throughRun.ordinal,
+              })),
+        );
+  if (!options.finalMessagesOnly) return prefix;
+  const ids = new Set(
+    selectFinalMessageHistory(prefix.map((row) => row.item)).map((item) => item.id),
+  );
+  return prefix.filter((row) => ids.has(row.item.id));
+}
+
 // Side chats show only their own rows; the fork transfer carries the parent's context to the model.
 function inheritedRunFork(thread: Pick<OrchestrationV2AppThread, "forkedFrom" | "lineage">) {
   return thread.forkedFrom?.type === "run" && thread.lineage.sideChat !== true
@@ -2590,6 +2630,9 @@ function shellFromState(input: {
     interactionMode: input.state.thread.interactionMode,
     branch: input.state.thread.branch,
     worktreePath: input.state.thread.worktreePath,
+    ...(input.state.thread.chatGroupId === undefined
+      ? {}
+      : { chatGroupId: input.state.thread.chatGroupId }),
     pullRequests: threadPullRequestsOf(input.state.thread),
     ...(input.state.thread.linkedPullRequest === undefined
       ? {}
@@ -10674,8 +10717,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           Effect.gen(function* () {
             // With crossed bounds or a zero-size backward page the two flags use different cursors.
             const { afterPosition = -1, beforePosition } = options;
+            // Fork: history selection (`throughRunId`, `finalMessagesOnly`) needs the whole index.
             const local =
               options.attachmentId === undefined &&
+              options.throughRunId === undefined &&
+              options.finalMessagesOnly !== true &&
               Number.isSafeInteger(options.limit) &&
               options.limit >= 0 &&
               Number.isSafeInteger(afterPosition) &&
@@ -10703,8 +10749,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         (row) => `${row.thread_id}:${row.turn_item_id}`,
                       ),
                     );
-              const inView = index.visible
-                .map((row, position) => ({ ...row, position }))
+              const inView = selectTimelineHistory(
+                index.visible.map((row, position) => ({ ...row, position })),
+                index.records.thread,
+                index.records.runs,
+                options,
+              )
                 .filter((row) =>
                   options.itemId === undefined
                     ? options.view === "activity" ||
@@ -11302,7 +11352,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           -- Fork: runless (v1 import) rows also need final-message fork counts.
           CASE WHEN json_extract(source.payload_json, '$.historyOrigin') = 'v1_import'
             THEN COALESCE((
-              SELECT SUM(CASE WHEN item.type = 'user_message' OR (item.type = 'assistant_message'
+              SELECT SUM(CASE WHEN item.type = 'user_message' OR (item.type IN ('assistant_message', 'proposed_plan')
                 AND item.status = 'completed' AND item.parent_item_id IS NULL
                 AND COALESCE(json_extract(item.payload_json, '$.streaming'), 0) = 0) THEN 1 ELSE 0 END)
               FROM orchestration_v2_projection_turn_items item
@@ -11354,10 +11404,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           current = forkById.get(current.source_thread_id);
         }
       }
+      const finalSourceIds = JSON.stringify([...finalSources]);
       return sql<ShellForkRunRow>`
-        SELECT thread_id, run_id, ordinal, rolled_back_at,
-          total_count - held_count AS item_count,
-          CASE WHEN final_count IS NULL THEN 0 ELSE final_count - held_count END AS final_message_count
+        WITH terminal AS (
+          SELECT thread_id, run_id, ordinal, type, status, parent_item_id,
+            CASE WHEN type IN ('assistant_message', 'proposed_plan')
+              THEN COALESCE(json_extract(payload_json, '$.streaming'), 0) ELSE 0 END AS streaming,
+            MAX(CASE WHEN type IN ('assistant_message', 'proposed_plan')
+              AND status = 'completed' AND parent_item_id IS NULL
+              AND COALESCE(json_extract(payload_json, '$.streaming'), 0) = 0
+              THEN ordinal END) OVER (PARTITION BY thread_id, run_id) AS last_reply_ordinal
+          FROM orchestration_v2_projection_turn_items
+          WHERE run_id IS NOT NULL AND thread_id IN (SELECT value FROM json_each(${finalSourceIds}))
+        ), bounded AS (
+          SELECT *, MAX(CASE WHEN type NOT IN ('user_message', 'assistant_message', 'proposed_plan')
+            AND parent_item_id IS NULL AND ordinal < last_reply_ordinal THEN ordinal END)
+            OVER (PARTITION BY thread_id, run_id) AS last_activity_ordinal
+          FROM terminal
+        ), finals AS (
+          SELECT thread_id, run_id,
+            SUM(CASE WHEN type = 'user_message' OR (
+              type IN ('assistant_message', 'proposed_plan') AND status = 'completed'
+              AND parent_item_id IS NULL
+              AND streaming = 0
+              AND ordinal > COALESCE(last_activity_ordinal, -1)
+            ) THEN 1 ELSE 0 END) AS final_message_count
+          FROM bounded GROUP BY thread_id, run_id
+        )
+        SELECT runs.thread_id, runs.run_id, runs.ordinal, runs.rolled_back_at,
+          runs.total_count - runs.held_count AS item_count,
+          COALESCE(finals.final_message_count - runs.held_count, 0) AS final_message_count
         FROM (
           SELECT r.thread_id, r.run_id, r.ordinal,
             CASE WHEN r.status = 'rolled_back' THEN r.completed_at END AS rolled_back_at,
@@ -11369,23 +11445,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT 1 FROM orchestration_v2_projection_run_attempts attempt
                   WHERE attempt.run_id = r.run_id AND attempt.status = 'cancelled'
                 )
-              ) THEN ${undeliveredInputCount} ELSE 0 END AS held_count,
-            CASE WHEN r.thread_id IN (SELECT value FROM json_each(${JSON.stringify([...finalSources])}))
-              THEN COALESCE((
-                SELECT SUM(CASE WHEN item.type = 'user_message' THEN 1 ELSE 0 END) +
-                  MAX(CASE WHEN item.type = 'assistant_message' AND item.status = 'completed'
-                    AND item.parent_item_id IS NULL
-                    AND COALESCE(json_extract(item.payload_json, '$.streaming'), 0) = 0 THEN 1 ELSE 0 END)
-                FROM orchestration_v2_projection_turn_items item
-                WHERE item.thread_id = r.thread_id AND item.run_id = r.run_id
-              ), 0) END AS final_count
+              ) THEN ${undeliveredInputCount} ELSE 0 END AS held_count
           FROM json_each(${JSON.stringify(Object.fromEntries(limits))}) AS limits
           CROSS JOIN orchestration_v2_projection_runs r
             INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
             ON r.thread_id = limits.key AND r.ordinal <= limits.value
           CROSS JOIN orchestration_v2_projection_turn_item_counts counts
             ON counts.thread_id = r.thread_id AND counts.run_key = r.run_id AND counts.run_key <> ''
-        )
+        ) runs
+        LEFT JOIN finals ON finals.thread_id = runs.thread_id AND finals.run_id = runs.run_id
       `;
     };
 

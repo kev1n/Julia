@@ -604,6 +604,7 @@ function AssistantForkButton(props: {
             title: gt`${{ title: props.sourceTitle }} fork`,
             creationSource: "mobile",
             contextMode: "final_messages",
+            destination: "thread",
           },
         })
           .then(async (result) => {

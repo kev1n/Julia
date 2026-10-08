@@ -64,6 +64,8 @@ export interface ThreadForkServiceV2Shape {
     /** The group the fork joins: its source's, or one made for both. Not for a side chat. */
     readonly group?: ThreadGroup;
     readonly contextMode?: "full" | "final_messages";
+    readonly destination?: "tab" | "thread";
+    readonly chatGroupId?: ThreadId | null;
     readonly createdBy: OrchestrationV2Actor;
     readonly creationSource: OrchestrationV2CreationSource;
     readonly createdAt: DateTime.Utc;
@@ -123,6 +125,12 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         createdBy: input.createdBy,
         creationSource: input.creationSource,
         id: input.targetThreadId,
+        chatGroupId:
+          input.destination === "thread"
+            ? input.targetThreadId
+            : input.chatGroupId === null
+              ? undefined
+              : (input.chatGroupId ?? input.sourceProjection.thread.chatGroupId),
         title: input.title ?? `${input.sourceProjection.thread.title} fork`,
         // The source's title job and rename stay with the source thread.
         titleRegeneration: null,
