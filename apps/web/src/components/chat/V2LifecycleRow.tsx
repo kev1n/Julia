@@ -222,7 +222,7 @@ const STATUS_VISUALS: Record<
 > = {
   pending: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Queued` },
   running: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Running` },
-  waiting: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Waiting` },
+  waiting: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Working` },
   idle: {
     dotClass: "bg-muted-foreground/50",
     label: msg({ context: "subagent status" })`Idle · resumable`,

@@ -2,6 +2,11 @@ import { formatModelSlugName } from "@t3tools/shared/model";
 import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
+import {
+  ThreadSubagentDisclosure,
+  ThreadSubagentRows,
+  useThreadSubagentList,
+} from "./thread-subagent-list";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
   THREAD_LIST_V2_FOLDER_ROW_CONTENT_CLASS_NAME,
@@ -211,12 +216,6 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
     icon: "circle.dashed",
     className: "text-adaptive-sky-600-400",
     iconTintClassName: "accent-adaptive-sky-600-400",
-  },
-  waiting: {
-    label: msg({ context: "thread status" })`Waiting`,
-    icon: "circle.dashed.inset.filled",
-    className: "text-foreground-muted",
-    iconTintClassName: "accent-foreground-muted",
   },
   failed: {
     label: msg({ context: "thread status" })`Failed`,
@@ -1362,6 +1361,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly multiSelected?: boolean;
   readonly onStartMultiSelect?: (thread: EnvironmentThreadShell) => void;
   readonly onToggleMultiSelect?: (thread: EnvironmentThreadShell) => void;
+  readonly selectedThreadKey?: string | null;
   readonly compact?: boolean;
   readonly fullSwipeWidth?: number;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
@@ -1456,6 +1456,22 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     };
   }, [thread, props.providers]);
 
+  const subagents = useThreadSubagentList(thread);
+  const disclosure = (
+    <ThreadSubagentDisclosure
+      count={subagents.threads.length}
+      expanded={subagents.expanded}
+      onToggle={subagents.toggle}
+    />
+  );
+  const childRows = (
+    <ThreadSubagentRows
+      threads={subagents.threads}
+      expanded={subagents.expanded}
+      selectedThreadKey={props.selectedThreadKey}
+      onSelectThread={onSelectThread}
+    />
+  );
   const providerInstance = props.providerInstance;
   const providerNameLabel = providerInstance
     ? providerInstanceNameLabel({
@@ -1474,7 +1490,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   const theme = useUniwindTheme();
   const sidebarPane = props.pane === "sidebar";
-  const selected = props.selected === true;
+  const selected =
+    props.selected === true ||
+    subagents.all.some((child) => `${child.environmentId}:${child.id}` === props.selectedThreadKey);
   const grouped = props.outline !== undefined;
   const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected);
 
@@ -2259,7 +2277,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   };
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
-  const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
+  const hasTopTrailing = Boolean(
+    subagents.threads.length > 0 || props.hasQueuedMessages || pinnedRow || hostPressure,
+  );
   const statusNode = pendingSync ? (
     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
   ) : showsWoke ? (
@@ -2303,6 +2323,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       topTrailing={
         hasTopTrailing ? (
           <>
+            {disclosure}
             {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
             {pinnedRow ? (
               <SymbolView
@@ -2636,6 +2657,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           {showsSlimIssues
             ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent)
             : null}
+          {disclosure}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
           {inFolder && statusNode ? (
             fadeCard ? (
@@ -2683,7 +2705,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     );
 
   if (props.preview || selectionMode || !canUseMenu)
-    return <View style={swipeContainerStyle}>{rowContent(() => {})}</View>;
+    return (
+      <View style={swipeContainerStyle}>
+        {rowContent(() => {})}
+        {childRows}
+      </View>
+    );
 
   const withMenu = (close: () => void) => (
     <Menu
@@ -2729,6 +2756,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           {withMenu}
         </ThreadSwipeable>
       )}
+      {childRows}
     </View>
   );
 });

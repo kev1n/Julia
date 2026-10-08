@@ -88,6 +88,7 @@ import {
   OrchestrationV2SubagentJson as OrchestrationV2SubagentJsonSchema,
   OrchestrationV2TurnItemJson as OrchestrationV2TurnItemJsonSchema,
   orchestrationV2RunWorkStartedAt,
+  isProviderNativeSubagentThread,
   RunId,
   MessageId,
   RuntimeRequestId,
@@ -1558,6 +1559,7 @@ type ShellThreadRow = {
   readonly activity_run_started_at: string | null;
   readonly runless_work_status: string | null;
   readonly runless_work_started_at: string | null;
+  readonly native_subagent_node_payload_json: string | null;
   readonly last_error: string | null;
   readonly terminal_failure_payload_json: string | null;
   readonly blocking_run_id: string | null;
@@ -2221,6 +2223,17 @@ const runlessWorkActivityStatus = (
 ): NonNullable<OrchestrationV2ThreadShell["activityRunStatus"]> | null =>
   status === "pending" ? "starting" : status === "running" || status === "waiting" ? status : null;
 
+function nativeSubagentActivityFromNode(
+  node: OrchestrationV2ExecutionNode | null | undefined,
+): OrchestrationV2ThreadShell["nativeSubagentActivity"] {
+  return node == null
+    ? undefined
+    : {
+        status: node.status,
+        completedAt: node.completedAt === null ? null : DateTime.formatIso(node.completedAt),
+      };
+}
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -2324,6 +2337,19 @@ export function threadShellFromProjection(
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
   });
+  const nativeSubagentActivity =
+    isProviderNativeSubagentThread(projection.thread) && latestRun === null
+      ? nativeSubagentActivityFromNode(
+          projection.nodes
+            .filter((node) => node.runId === null && node.kind === "root_turn")
+            .toSorted(
+              (a, b) =>
+                (b.startedAt === null ? -Infinity : DateTime.toEpochMillis(b.startedAt)) -
+                  (a.startedAt === null ? -Infinity : DateTime.toEpochMillis(a.startedAt)) ||
+                b.id.localeCompare(a.id),
+            )[0],
+        )
+      : undefined;
   return {
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
@@ -2351,6 +2377,7 @@ export function threadShellFromProjection(
       ? {}
       : { activeOrderAt: projection.thread.activeOrderAt ?? null }),
     lineage: projection.thread.lineage,
+    ...(nativeSubagentActivity === undefined ? {} : { nativeSubagentActivity }),
     forkedFrom: projection.thread.forkedFrom,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     ...(projection.thread.historyOrigin === undefined
@@ -2586,6 +2613,7 @@ type ShellThreadState = {
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
   readonly activityRunStatus: ShellActivityRunStatus | null;
+  readonly nativeSubagentActivity: OrchestrationV2ThreadShell["nativeSubagentActivity"];
   readonly activityRunStartedAt: DateTime.Utc | null;
   readonly lastError: string | null;
   readonly lastErrorClass: OrchestrationV2ThreadShell["lastErrorClass"];
@@ -2657,6 +2685,9 @@ function shellFromState(input: {
       ? {}
       : { activeOrderAt: input.state.thread.activeOrderAt ?? null }),
     lineage: input.state.thread.lineage,
+    ...(input.state.nativeSubagentActivity === undefined
+      ? {}
+      : { nativeSubagentActivity: input.state.nativeSubagentActivity }),
     forkedFrom: input.state.thread.forkedFrom,
     activeProviderThreadId: input.state.thread.activeProviderThreadId,
     ...(input.state.thread.historyOrigin === undefined
@@ -11155,6 +11186,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               t.payload_json,
               ${inheritsShellHistory} AS inherits_history,
               json_extract(t.payload_json, '$.worktreePath') AS worktree_path,
+              CASE WHEN presented.run_id IS NULL
+                AND json_extract(t.payload_json, '$.creationSource') = 'provider'
+                AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+              THEN (
+                SELECT node.payload_json
+                FROM orchestration_v2_projection_nodes node
+                  INDEXED BY orchestration_v2_projection_nodes_thread_run_idx
+                WHERE node.thread_id = t.thread_id AND node.run_id IS NULL
+                  AND node.kind = 'root_turn'
+                ORDER BY node.started_at DESC, node.node_id DESC
+                LIMIT 1
+              ) ELSE NULL END AS native_subagent_node_payload_json,
               presented.run_id AS latest_run_id,
               presented.status AS latest_run_status,
               presented.requested_at AS latest_run_requested_at,
@@ -12052,6 +12095,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             (item) =>
               item.type !== "link_request" || linkCardStillAsks(item, latestUserAuthoredMessageAt),
           );
+        const nativeSubagentActivity =
+          row.native_subagent_node_payload_json === null
+            ? undefined
+            : nativeSubagentActivityFromNode(
+                yield* decodeNodePayload(row.native_subagent_node_payload_json),
+              );
         let pendingRuntimeRequest =
           row.pending_request_payload_json !== null
             ? pendingRuntimeRequestSummary(
@@ -12156,6 +12205,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         });
         return {
           thread,
+          nativeSubagentActivity,
           latestRunId,
           latestRunStatus,
           latestRunRequestedAt,

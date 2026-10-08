@@ -679,6 +679,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             multiSelected={selectedThreadKeys.has(threadKey)}
             onStartMultiSelect={startSelection}
             onToggleMultiSelect={toggleSelection}
+            selectedThreadKey={props.selectedThreadKey}
             onNewThreadOnBranch={props.onNewThreadOnBranch}
             thread={thread}
             variant={item.item.variant}

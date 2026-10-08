@@ -84,7 +84,7 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
     return "working";
   }
   if (thread.runtime?.status === "idle") {
-    return "waiting";
+    return "working";
   }
   if (thread.remoteWorking) return "working";
   if (thread.runtime?.status === "failed") {
