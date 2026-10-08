@@ -241,6 +241,9 @@ import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDeta
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
 import { readPromptUltrathink } from "./TraitsPicker";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
+import { providerSupportsManualCompaction } from "./compaction.logic";
+import { ContextWindowMeter } from "./ContextWindowMeter";
+import type { ContextWindowSnapshot } from "../../lib/contextWindow";
 import {
   buildAttachmentVideoPreview,
   buildExpandedImagePreview,
@@ -461,6 +464,10 @@ export interface ChatComposerProps {
 
   compactThreadUnavailable: boolean;
   compactDisabled: boolean;
+  /** Fork (Owner): the thread's context usage, shown beside the attachments. */
+  contextWindow: ContextWindowSnapshot | null;
+  contextWindowLoading: boolean;
+  compactDisabledReason: string | null;
 
   resolvedTheme: "light" | "dark";
   settings: UnifiedSettings;
@@ -596,6 +603,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectName,
     compactThreadUnavailable,
     compactDisabled,
+    contextWindow: activeContextWindow,
+    compactDisabledReason,
     resolvedTheme,
     settings,
     keybindings,
@@ -1078,6 +1087,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (multipleModelSelections === null ? providerSendBlockReason : null)));
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
+  const compactCommandAvailable = providerSupportsManualCompaction(selectedProviderEntry);
+  const resolvedCompactDisabledReason =
+    compactDisabledReason ?? (noProviderAvailable ? "Compacting is unavailable right now" : null);
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SKILLS;
@@ -3765,6 +3777,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
+  const contextWindowMeter = (
+    <ContextWindowMeter
+      usage={activeContextWindow}
+      loading={props.contextWindowLoading}
+      {...(compactCommandAvailable ? { onCompact: compactThreadContextStable } : {})}
+      compactDisabled={compactDisabled || noProviderAvailable || isSendBusy}
+      compactDisabledReason={resolvedCompactDisabledReason}
+    />
+  );
   const composerAttachButton = showComposerAttachAction ? (
     <ComposerAttachButton
       onOpenPicker={() => composerAttachInputRef.current?.click()}
@@ -3922,6 +3943,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   )}
                 </button>
                 {collapsedComposerImagePreviews}
+                {contextWindowMeter}
                 <CollapsedComposerStopAction
                   key={`${environmentId}:${activeThreadId ?? "new"}`}
                   canOperateThread={canOperateThread}
@@ -4203,6 +4225,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {composerAttachButton && !dictationTakesFooter ? (
                   <div className="me-2">{composerAttachButton}</div>
                 ) : null}
+                {dictationTakesFooter ? null : contextWindowMeter}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
