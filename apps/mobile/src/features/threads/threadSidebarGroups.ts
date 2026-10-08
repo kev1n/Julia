@@ -75,7 +75,6 @@ export function groupThreadSidebarItems(input: {
   for (const row of input.items) {
     // Rows in upstream's thread groups stay under their group heading.
     if (row.type === "v2-thread" && row.item.outline === undefined) {
-      if (block[0]?.item.pinned !== row.item.pinned) flush();
       block.push(row);
     } else {
       flush();

@@ -367,6 +367,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const { locale: snoozeMenuLocale, presetsByEnvironment: resolvedSnoozePresets } =
     useThreadListV2SnoozePresets(snoozePresetsByEnvironmentId, now);
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
+  const scopeByProjectRef = new Map(
+    projectScopes.flatMap((scope) =>
+      scope.projectRefs.map((ref) => [`${ref.environmentId}:${ref.projectId}`, scope] as const),
+    ),
+  );
   const pendingOrder = usePendingThreadOrder();
   const {
     layout: threadListV2Layout,
@@ -401,6 +406,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     settledShelfExpanded,
     selectedThreadKey,
     toggledGroupKeys,
+    projectGroupKey: (thread) =>
+      scopeByProjectRef.get(`${thread.environmentId}:${thread.projectId}`)?.key ??
+      `${thread.environmentId}:${thread.projectId}`,
   });
   const visibleThreads = threadListV2Items.flatMap((item) =>
     item.type === "v2-thread" ? [item.item.thread] : [],
@@ -748,7 +756,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onPinThread={pinThread}
             onUnpinThread={unpinThread}
             onSetThreadAutoSettle={setThreadAutoSettle}
-            onMoveThread={moveThread}
+            onMoveThread={(thread, direction) =>
+              moveThread(
+                thread,
+                direction,
+                scopeByProjectRef.get(`${thread.environmentId}:${thread.projectId}`)?.projectRefs,
+              )
+            }
             onSwipeableClose={handleSwipeableClose}
             onSwipeableWillOpen={handleSwipeableWillOpen}
             simultaneousSwipeGesture={sidebarScrollGesture}

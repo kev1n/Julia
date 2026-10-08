@@ -233,6 +233,8 @@ export type SidebarListItem =
       readonly group?: string;
       /** A member of a collapsed group. It keeps its place in the order and draws no row. */
       readonly hidden?: true;
+      /** Fork: the project group the row lists under. */
+      readonly projectKey?: string | undefined;
     }
   | {
       /** A thread group's heading. Its members follow it. */
@@ -246,6 +248,7 @@ export type SidebarListItem =
   | {
       /** Fork: a project heading inside a lifecycle section. Not a drag source. */
       readonly kind: "project";
+      readonly unified?: boolean;
       readonly key: string;
       readonly projectKey: string;
       readonly section: SidebarSection;
@@ -317,6 +320,45 @@ export function resolveSidebarDropTarget(
 ): SidebarDropTarget | null {
   const activeIndex = items.findIndex((item) => sidebarListItemId(item) === activeKey);
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
+  if (activeIndex === -1 || overIndex === -1) return null;
+  // Main project groups own both pins and active rows. Their row metadata,
+  // not a global divider, defines the destination. Shelves still own lifecycle.
+  if (items.some((item) => item.kind === "project" && item.unified)) {
+    const active = items[activeIndex]!;
+    const over = items[overIndex]!;
+    if (active.kind !== "thread") return null;
+    const overProjectKey =
+      over.kind === "thread" || over.kind === "project" ? over.projectKey : undefined;
+    if (over.kind !== "marker" && overProjectKey !== active.projectKey) return null;
+    const section =
+      over.kind === "thread" || over.kind === "group"
+        ? over.section
+        : over.kind === "project"
+          ? over.unified && active.section === "pinned"
+            ? "pinned"
+            : over.section
+          : over.marker === "pinned-header"
+            ? "pinned"
+            : over.marker === "pinned-divider" || over.marker === "active-placeholder"
+              ? "active"
+              : over.marker === "settled-header" || over.marker === "settled-placeholder"
+                ? "settled"
+                : null;
+    if (section === null || section === "working" || section === "snoozed") return null;
+    const moved = items.filter((_, index) => index !== activeIndex);
+    moved.splice(overIndex, 0, { ...active, section });
+    return {
+      section,
+      rows: [],
+      group: null,
+      pinnedOrder: moved.flatMap((item) =>
+        item.kind === "thread" && item.section === "pinned" ? [item.key] : [],
+      ),
+      activeOrder: moved.flatMap((item) =>
+        item.kind === "thread" && item.section === "active" ? [item.key] : [],
+      ),
+    };
+  }
   const active = items[activeIndex];
   const over = items[overIndex];
   if (!active || !over || active.kind === "marker" || active.kind === "project") return null;
@@ -601,6 +643,8 @@ export function planSidebarThreadDrop(input: {
   readonly reorderableKeys: ReadonlySet<string>;
   readonly activeOrder: readonly string[];
   readonly activeKeysById: ReadonlyMap<string, string | null | undefined>;
+  /** Only renumber neighbours inside the source project. Other keys stay reserved. */
+  readonly projectThreadKeys?: ReadonlySet<string>;
 }): SidebarThreadDropPlan {
   const {
     activeKey,
@@ -625,6 +669,7 @@ export function planSidebarThreadDrop(input: {
     order: readonly string[],
     keysById: ReadonlyMap<string, string | null | undefined>,
   ) => {
+    if (input.projectThreadKeys) order = order.filter((key) => input.projectThreadKeys!.has(key));
     if (!writable.has(activeKey)) return null;
     if (target.bounds) {
       // A group sits at its first member. The next member takes that key, so the group stays put.

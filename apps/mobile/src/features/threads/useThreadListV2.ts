@@ -190,6 +190,8 @@ export function useThreadListV2(input: {
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
+  /** Groups threads that reorder together; the sidebar moves threads only within a project group. */
+  readonly projectGroupKey?: (thread: LayoutInput["threads"][number]) => string;
 }) {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
@@ -251,8 +253,10 @@ export function useThreadListV2(input: {
     input.pendingOrder != null || activeReorderDisabled
       ? ""
       : reorderableSectionMask(orderedReorderSections.active, input.activeReorderEnvironmentIds);
-  // Compute move availability per section; per-row planning is quadratic.
+  // Compute move availability per section and project group; per-row planning is quadratic.
   const moveAvailability = useMemo(() => {
+    const groupKey = input.projectGroupKey ?? (() => "");
+    const allByGroup = groupRows(threads, groupKey);
     const sectionAvailability = (
       section: "pinned" | "active",
       ordered: ReadonlyArray<LayoutInput["threads"][number]>,
@@ -260,13 +264,15 @@ export function useThreadListV2(input: {
     ) =>
       ordered.length === 0
         ? []
-        : computeThreadMoveAvailability({
-            allThreads: threads,
-            section,
-            pendingOrder: input.pendingOrder,
-            reorderableEnvironmentIds: reorderableEnvironmentIdsForMask(ordered, reorderMask),
-            ordered,
-          });
+        : [...groupRows(ordered, groupKey)].flatMap(([key, rows]) => [
+            ...computeThreadMoveAvailability({
+              allThreads: allByGroup.get(key) ?? [],
+              section,
+              pendingOrder: input.pendingOrder,
+              reorderableEnvironmentIds: reorderableEnvironmentIdsForMask(ordered, reorderMask),
+              ordered: rows,
+            }),
+          ]);
     return new Map([
       ...sectionAvailability("pinned", orderedReorderSections.pinned, pinnedReorderMask),
       ...(activeReorderDisabled
@@ -275,6 +281,7 @@ export function useThreadListV2(input: {
     ]);
   }, [
     threads,
+    input.projectGroupKey,
     input.pendingOrder,
     orderedReorderSections,
     pinnedReorderMask,
@@ -498,4 +505,15 @@ export function useThreadListProjectFolders(input: {
     ): EnvironmentProject | undefined =>
       resolveProjectFolderNewThreadProject({ scope, preferredProjectRef, canOperate }),
   };
+}
+
+function groupRows<Row>(rows: ReadonlyArray<Row>, keyOf: (row: Row) => string) {
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  return groups;
 }
