@@ -63,7 +63,7 @@ export interface ThreadForkServiceV2Shape {
     readonly sideChat?: boolean;
     /** The group the fork joins: its source's, or one made for both. Not for a side chat. */
     readonly group?: ThreadGroup;
-    readonly contextMode?: "full" | "final_messages";
+    readonly contextMode?: "full" | "final_messages" | "without_tool_results";
     readonly destination?: "tab" | "thread";
     readonly chatGroupId?: ThreadId | null;
     readonly createdBy: OrchestrationV2Actor;

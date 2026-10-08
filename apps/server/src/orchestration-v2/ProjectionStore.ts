@@ -34,6 +34,7 @@ import {
   isShownUserMessageItem,
 } from "./modelSwitch.ts";
 import { selectFinalMessageHistory } from "@t3tools/shared/finalMessageHistory";
+import { withoutToolResults } from "./ForkHistory.ts";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2Checkpoint,
@@ -634,6 +635,7 @@ export interface ProjectionTimelinePageOptions {
   readonly view?: "messages" | "activity";
   /** Select on the index before hydrating response payloads. */
   readonly finalMessagesOnly?: boolean;
+  readonly omitToolResults?: boolean;
   readonly throughRunId?: RunId;
   readonly limit: number;
 }
@@ -1582,6 +1584,7 @@ type ShellForkRow = {
   readonly runless_item_count: number;
   readonly context_mode: string | null;
   readonly runless_final_message_count: number;
+  readonly runless_without_reasoning_count: number;
 };
 
 type ShellForkRunRow = {
@@ -1591,6 +1594,7 @@ type ShellForkRunRow = {
   readonly rolled_back_at: string | null;
   readonly item_count: number;
   readonly final_message_count: number;
+  readonly without_reasoning_count: number;
 };
 
 type SettlementThreadRow = Pick<
@@ -2129,6 +2133,11 @@ function buildVisibleTurnItems(input: {
       selectFinalMessageHistory(inherited.map((row) => row.item)).map((item) => item.id),
     );
     inherited = inherited.filter((row) => ids.has(row.item.id));
+  }
+  if (forkedFrom.contextMode === "without_tool_results") {
+    inherited = inherited
+      .filter((row) => row.item.type !== "reasoning")
+      .map((row) => ({ ...row, item: withoutToolResults(row.item) }));
   }
   const markerItem = makeForkMarkerTurnItem({
     targetProjection: input.projection,
@@ -2920,6 +2929,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
       readonly item: TimelineIndexItem;
       readonly synthetic?: OrchestrationV2TurnItem;
+      readonly omitToolResults?: boolean;
     };
     type TimelineIndex = {
       readonly records: ProjectionRecords<"runs" | "attempts">;
@@ -4976,12 +4986,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
     });
 
+    const withoutToolResultsPayload = (column = "payload_json") => {
+      const payload = sql.literal(column);
+      return sql`CASE
+      WHEN json_extract(${payload}, '$.type') = 'checkpoint'
+        THEN json_set(${payload}, '$.files', json('[]'))
+      WHEN json_extract(${payload}, '$.type') = 'subagent'
+        THEN json_set(${payload}, '$.result', NULL)
+      ELSE json_remove(${payload}, '$.output', '$.outputOmitted',
+        '$.outputIndicatesFailure', '$.exitCode', '$.viewedImagePath',
+        '$.results', '$.diffStr', '$.oldStr', '$.newStr', '$.changes',
+        '$.additions', '$.deletions') END`;
+    };
+
     const readCanonicalProjection = Effect.fn("ProjectionStore.readCanonicalProjection")(
       function* (
         threadId: ThreadId,
         window?: ProjectionWindow,
         fields?: ReadonlyArray<ProjectionRecordField>,
         filter?: ProjectionRecordFilter,
+        omitToolResults = false,
       ) {
         const threadRows = yield* sql<PayloadRow>`
           SELECT payload_json
@@ -5060,7 +5084,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LIMIT 1
               `
                 : yield* sql<PayloadRow>`
-                SELECT payload_json
+                SELECT ${omitToolResults ? withoutToolResultsPayload() : sql`payload_json`} AS payload_json
                 FROM orchestration_v2_projection_turn_items
                 ${
                   filter?.turnItemTypes === undefined &&
@@ -5081,7 +5105,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 -- CROSS JOIN keeps the sorted IDs as the outer loop, so SQLite
                 -- skips sorting again once the payloads are attached. Carry the
                 -- rowid through selection to avoid a second string-key index lookup.
-                SELECT item.payload_json, tail.turn_item_id AS work_last_id,
+                SELECT ${omitToolResults ? withoutToolResultsPayload("item.payload_json") : sql`item.payload_json`} AS payload_json,
+                  tail.turn_item_id AS work_last_id,
                   deferred.last_ordinal AS work_last_ordinal, deferred.item_count AS work_item_count
                 FROM retained
                 CROSS JOIN orchestration_v2_projection_turn_items AS item
@@ -6218,7 +6243,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         } satisfies OrchestrationV2ThreadProjection;
         return projection;
       },
-      (effect, threadId, _window?, _fields?, _filter?) =>
+      (effect, threadId, _window?, _fields?, _filter?, _omitToolResults?) =>
         effect.pipe(
           Effect.mapError((cause) =>
             isProjectionStoreThreadNotFoundError(cause)
@@ -6235,6 +6260,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       threadId: ThreadId,
       seenThreadIds: ReadonlySet<ThreadId>,
       window?: ProjectionWindow,
+      omitToolResults?: boolean,
     ) => Effect.Effect<OrchestrationV2ThreadProjection, ProjectionStoreV2Error> = Effect.fn(
       "ProjectionStore.readProjection",
     )(
@@ -6242,6 +6268,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         threadId: ThreadId,
         seenThreadIds: ReadonlySet<ThreadId>,
         window?: ProjectionWindow,
+        omitToolResults = false,
       ) {
         const localWindow =
           window?.suppressLocal === true ||
@@ -6254,6 +6281,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           window !== undefined && seenThreadIds.size > 0
             ? ["runs", "attempts", "turnItems"]
             : undefined,
+          undefined,
+          omitToolResults,
         );
         const forkedFrom = inheritedRunFork(projection.thread);
         if (forkedFrom === null || seenThreadIds.has(forkedFrom.threadId)) {
@@ -6430,6 +6459,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ),
               }
             : sourceWindow,
+          omitToolResults || forkedFrom.contextMode === "without_tool_results",
         );
         return {
           ...projection,
@@ -9105,6 +9135,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             );
             inherited = inherited.filter((row) => ids.has(row.item.id));
           }
+          if (fork.contextMode === "without_tool_results") {
+            inherited = inherited
+              .filter((row) => row.item.type !== "reasoning")
+              .map((row) => ({ ...row, omitToolResults: true }));
+          }
         }
         const marker = makeForkMarkerTurnItem({
           targetProjection: records,
@@ -10717,11 +10752,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           Effect.gen(function* () {
             // With crossed bounds or a zero-size backward page the two flags use different cursors.
             const { afterPosition = -1, beforePosition } = options;
-            // Fork: history selection (`throughRunId`, `finalMessagesOnly`) needs the whole index.
+            // Fork: history selection (`throughRunId`, `finalMessagesOnly`, `omitToolResults`)
+            // needs the whole index.
             const local =
               options.attachmentId === undefined &&
               options.throughRunId === undefined &&
               options.finalMessagesOnly !== true &&
+              options.omitToolResults !== true &&
               Number.isSafeInteger(options.limit) &&
               options.limit >= 0 &&
               Number.isSafeInteger(afterPosition) &&
@@ -10755,6 +10792,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 index.records.runs,
                 options,
               )
+                .filter((row) => !options.omitToolResults || row.item.type !== "reasoning")
                 .filter((row) =>
                   options.itemId === undefined
                     ? options.view === "activity" ||
@@ -10790,20 +10828,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             });
             const { page, totalItems, hasMore, hasEarlier } =
               local === null ? yield* whole : yield* readLocalTimelinePage(local, options);
-            const sources = yield* encodeTimelineSources(
-              page
-                .filter((row) => row.synthetic === undefined)
-                .map((row) => ({ threadId: row.sourceThreadId, id: row.sourceItemId })),
-            );
-            const payloads = yield* sql<{
-              thread_id: string;
-              turn_item_id: string;
-              payload_json: string;
-            }>`
-          SELECT item.thread_id, item.turn_item_id, item.payload_json
+            // Remove returned data in SQL before hydration or WebSocket serialization.
+            // Do not mark outputOmitted: the fork must not offer to fetch source results.
+            const readPayloads = Effect.fn("ProjectionStoreV2.readTimelinePayloads")(function* (
+              rows: typeof page,
+              omitToolResults: boolean,
+            ) {
+              const sources = yield* encodeTimelineSources(
+                rows.map((row) => ({ threadId: row.sourceThreadId, id: row.sourceItemId })),
+              );
+              return yield* sql<{
+                thread_id: string;
+                turn_item_id: string;
+                payload_json: string;
+              }>`
+          SELECT item.thread_id, item.turn_item_id,
+            ${omitToolResults ? withoutToolResultsPayload("item.payload_json") : sql`item.payload_json`} AS payload_json
           FROM orchestration_v2_projection_turn_items item JOIN json_each(${sources}) wanted
           ON item.thread_id = json_extract(wanted.value, '$.threadId')
             AND item.turn_item_id = json_extract(wanted.value, '$.id')`;
+            });
+            const stored = page.filter((row) => row.synthetic === undefined);
+            const omitsToolResults = (row: (typeof page)[number]) =>
+              row.omitToolResults === true || options.omitToolResults === true;
+            const payloads = [
+              ...(yield* readPayloads(
+                stored.filter((row) => !omitsToolResults(row)),
+                false,
+              )),
+              ...(yield* readPayloads(stored.filter(omitsToolResults), true)),
+            ];
             const byIdentity = new Map(
               payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.payload_json]),
             );
@@ -11349,7 +11403,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               WHERE thread_id = source.thread_id AND run_key = ''
             ), 0) ELSE 0 END AS runless_item_count,
           json_extract(t.payload_json, '$.forkedFrom.contextMode') AS context_mode,
-          -- Fork: runless (v1 import) rows also need final-message fork counts.
+          -- Fork: runless (v1 import) rows also need filtered fork counts.
           CASE WHEN json_extract(source.payload_json, '$.historyOrigin') = 'v1_import'
             THEN COALESCE((
               SELECT SUM(CASE WHEN item.type = 'user_message' OR (item.type IN ('assistant_message', 'proposed_plan')
@@ -11357,7 +11411,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND COALESCE(json_extract(item.payload_json, '$.streaming'), 0) = 0) THEN 1 ELSE 0 END)
               FROM orchestration_v2_projection_turn_items item
               WHERE item.thread_id = source.thread_id AND item.run_id IS NULL
-            ), 0) ELSE 0 END AS runless_final_message_count
+            ), 0) ELSE 0 END AS runless_final_message_count,
+          CASE WHEN json_extract(source.payload_json, '$.historyOrigin') = 'v1_import'
+            THEN COALESCE((
+              SELECT SUM(CASE WHEN item.type <> 'reasoning' THEN 1 ELSE 0 END)
+              FROM orchestration_v2_projection_turn_items item
+              WHERE item.thread_id = source.thread_id AND item.run_id IS NULL
+            ), 0) ELSE 0 END AS runless_without_reasoning_count
         FROM ancestry
         CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = ancestry.thread_id
         CROSS JOIN orchestration_v2_projection_threads source
@@ -11393,11 +11453,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           limits.set(id, Math.max(limits.get(id) ?? 0, ordinal));
         }
       }
-      // Fork: only sources seen through a final-messages fork read their final messages.
+      // Fork: only sources seen through a filtered fork count their filtered history.
       const forkById = new Map(forks.map((fork) => [fork.thread_id, fork]));
       const finalSources = new Set<string>();
       for (const fork of forks) {
-        if (fork.context_mode !== "final_messages") continue;
+        if (fork.context_mode !== "final_messages" && fork.context_mode !== "without_tool_results")
+          continue;
         let current: ShellForkRow | undefined = fork;
         while (current !== undefined && !finalSources.has(current.source_thread_id)) {
           finalSources.add(current.source_thread_id);
@@ -11423,6 +11484,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           FROM terminal
         ), finals AS (
           SELECT thread_id, run_id,
+            SUM(CASE WHEN type <> 'reasoning' THEN 1 ELSE 0 END) AS without_reasoning_count,
             SUM(CASE WHEN type = 'user_message' OR (
               type IN ('assistant_message', 'proposed_plan') AND status = 'completed'
               AND parent_item_id IS NULL
@@ -11433,7 +11495,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         SELECT runs.thread_id, runs.run_id, runs.ordinal, runs.rolled_back_at,
           runs.total_count - runs.held_count AS item_count,
-          COALESCE(finals.final_message_count - runs.held_count, 0) AS final_message_count
+          COALESCE(finals.final_message_count - runs.held_count, 0) AS final_message_count,
+          COALESCE(finals.without_reasoning_count - runs.held_count, 0) AS without_reasoning_count
         FROM (
           SELECT r.thread_id, r.run_id, r.ordinal,
             CASE WHEN r.status = 'rolled_back' THEN r.completed_at END AS rolled_back_at,
@@ -11563,16 +11626,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly sourceId: string;
           readonly count: number;
           readonly finalCount: number;
+          readonly withoutReasoningCount: number;
           readonly finalMessages: boolean;
+          readonly withoutReasoning: boolean;
         }
       >();
       for (const fork of forks) {
         // A fork still has a marker if its source exists but the chosen run is empty or missing.
         let count = 0;
         let finalCount = 0;
+        let withoutReasoningCount = 0;
         if (fork.source_ordinal !== null) {
           count += fork.runless_item_count;
           finalCount += fork.runless_final_message_count;
+          withoutReasoningCount += fork.runless_without_reasoning_count;
           const createdAt = DateTime.makeUnsafe(fork.created_at);
           const membership =
             fork.fork_run_ids_json === null
@@ -11587,6 +11654,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             if (inherited) {
               count += run.item_count;
               finalCount += run.final_message_count;
+              withoutReasoningCount += run.without_reasoning_count;
             }
           }
         }
@@ -11594,7 +11662,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           sourceId: fork.source_thread_id,
           count,
           finalCount,
+          withoutReasoningCount,
           finalMessages: fork.context_mode === "final_messages",
+          withoutReasoning: fork.context_mode === "without_tool_results",
         });
       }
       return counts;
@@ -12198,13 +12268,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           let id = row.thread_id;
           // Fork: past a final-messages fork, ancestors show only final messages and no markers.
           let finalMessages = false;
+          let withoutReasoning = false;
           while (!seen.has(id)) {
             const fork = forkCounts.get(id);
             if (fork === undefined) break;
             seen.add(id);
             if (!finalMessages) visibleItemCount += 1;
             finalMessages ||= fork.finalMessages;
-            visibleItemCount += finalMessages ? fork.finalCount : fork.count;
+            withoutReasoning ||= fork.withoutReasoning;
+            visibleItemCount += finalMessages
+              ? fork.finalCount
+              : withoutReasoning
+                ? fork.withoutReasoningCount
+                : fork.count;
             id = fork.sourceId;
           }
         }
