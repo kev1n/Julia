@@ -2194,6 +2194,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const muteTitle =
     status === "ready" &&
+    !isUnread &&
     recede &&
     !multiSelected &&
     !syncing &&
@@ -2209,7 +2210,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     title: thread.title,
     titleClassName: cn(
       "text-base",
-      !recede && "font-t3-medium",
+      isUnread ? "font-t3-bold" : !recede && "font-t3-medium",
       titleColor,
       isRegeneratingTitle && "opacity-55",
     ),
