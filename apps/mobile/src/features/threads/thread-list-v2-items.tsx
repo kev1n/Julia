@@ -2228,6 +2228,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     title: thread.title,
     titleClassName: cn(
       "text-base",
+      // Unread completions stand out; background work recedes to regular weight, matching web.
       isUnread ? "font-t3-bold" : !recede && "font-t3-medium",
       titleColor,
       isRegeneratingTitle && "opacity-55",
