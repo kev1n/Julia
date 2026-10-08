@@ -15,11 +15,13 @@ export function ProviderWizardAuthenticationStep({
   environmentId,
   environmentLabel,
   instanceId,
+  description,
   onFinish,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
+  readonly description?: string | undefined;
   readonly onFinish: () => void;
 }) {
   const gt = useGT();
@@ -42,6 +44,7 @@ export function ProviderWizardAuthenticationStep({
   return (
     <>
       <WizardPanel className="min-h-72">
+        {description ? <p className="mb-4 text-sm text-muted-foreground">{description}</p> : null}
         <SettingsGroup variant="plain">
           {provider?.setup?.canInstall ? (
             // Installs the provider's CLI first when it is missing, then signs in.
