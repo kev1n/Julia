@@ -306,7 +306,10 @@ const RunContextSelector = memo(function RunContextSelector({
   const environmentIcon = (
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0" />}
-      label={autoEnvironmentDetail ?? machineLabel}
+      label={
+        // Auto's detail puts the machine, the account and each usage window on their own lines.
+        <span className="whitespace-pre-line">{autoEnvironmentDetail ?? machineLabel}</span>
+      }
     >
       {autoEnvironmentLabel ? (
         <ScaleIcon
