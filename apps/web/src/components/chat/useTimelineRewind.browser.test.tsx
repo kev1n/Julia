@@ -54,13 +54,18 @@ function ForkButton({ onFinished }: { onFinished: () => void }) {
     promptRef: { current: "" },
     composerRef: { current: null },
     composerDraftTarget: routeThreadRef,
+    baseComposerDraftTarget: routeThreadRef,
     setThreadError: () => {},
   });
   return (
     <button
       type="button"
       onClick={() =>
-        void onForkFromRunStable({ sourceThreadId, runId: RunId.make("reply") }).then(onFinished)
+        void onForkFromRunStable({
+          sourceThreadId,
+          runId: RunId.make("reply"),
+          destination: "thread",
+        }).then(onFinished)
       }
     >
       Fork from this response
