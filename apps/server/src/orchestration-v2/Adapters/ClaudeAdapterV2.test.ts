@@ -44,6 +44,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -7736,6 +7737,59 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
           }),
         );
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("types a background Bash wait as a monitor and a dev server as a command", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Start the dev server and watch CI.");
+      const backgroundBash = (taskId: string, description: string, command: string) => [
+        F.assistantToolUse({
+          id: `toolu_${taskId}`,
+          name: "Bash",
+          input: { description, command, run_in_background: true },
+        }),
+        F.taskStarted({
+          taskId,
+          toolUseId: `toolu_${taskId}`,
+          description,
+          isBackgrounded: true,
+          taskType: "local_bash",
+        }),
+        F.toolResult({
+          toolUseId: `toolu_${taskId}`,
+          content: `Command running in background with ID: ${taskId}`,
+        }),
+      ];
+      yield* h.claude.emitAll([
+        ...backgroundBash("bash-ci", "Watch CI", "gh pr checks 17 --watch --interval 30"),
+        ...backgroundBash("bash-dev", "Dev server", "vp run dev"),
+        F.result({ result: "Waiting on CI." }),
+      ]);
+      yield* h.awaitTerminal(1);
+
+      assert.deepEqual(h.publishedRoster(), [
+        {
+          taskId: "bash-ci",
+          kind: "monitor",
+          description: "Watch CI",
+          command: "gh pr checks 17 --watch --interval 30",
+          itemId: TurnItemId.make("turn-item:provider:claudeAgent:native-item:toolu_bash-ci"),
+          nativeItemId: "toolu_bash-ci",
+          sourceThreadId: ThreadId.make("thread-claude-test"),
+          awaited: true,
+        },
+        {
+          taskId: "bash-dev",
+          kind: "command",
+          description: "Dev server",
+          command: "vp run dev",
+          itemId: TurnItemId.make("turn-item:provider:claudeAgent:native-item:toolu_bash-dev"),
+          nativeItemId: "toolu_bash-dev",
+          sourceThreadId: ThreadId.make("thread-claude-test"),
+        },
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
