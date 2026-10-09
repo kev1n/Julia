@@ -5156,7 +5156,8 @@ describe("ClaudeAdapterV2 streaming, thinking, tool outputs, errors, usage & com
       apiErrorStatus: 429,
       terminalReason: "api_error" as const,
       expected: "Claude API rate limit reached. Try again later.",
-      expectedClass: "usage_limit" as const,
+      // Fork (Owner): without the CLI's rate-limit evidence, even a 429 is a provider error.
+      expectedClass: "provider_error" as const,
       expectedCode: "api_error_429",
     },
     {
@@ -5233,6 +5234,34 @@ describe("ClaudeAdapterV2 streaming, thinking, tool outputs, errors, usage & com
       if (row.expected !== undefined) assert.equal(terminal.failure.message, row.expected);
       else assert.isNotEmpty(terminal.failure.message);
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { apiErrorStatus: 429, rateLimitEvidence: true },
+    { apiErrorStatus: 429, rateLimitEvidence: false },
+    { apiErrorStatus: 401, rateLimitEvidence: true },
+    { apiErrorStatus: 503, rateLimitEvidence: true },
+    { apiErrorStatus: 529, rateLimitEvidence: true },
+  ])(
+    "classifies Claude API status $apiErrorStatus with quota evidence $rateLimitEvidence",
+    ({ apiErrorStatus, rateLimitEvidence }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Continue.");
+        if (rateLimitEvidence) yield* h.claude.emit(F.assistantError("rate_limit"));
+        yield* h.claude.emit(
+          F.result({ result: "API Error", terminalReason: "api_error", isError: true, apiErrorStatus }),
+        );
+        const terminal = yield* h.awaitTerminal(1);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(
+          terminal.failure.class,
+          apiErrorStatus === 429 && rateLimitEvidence ? "usage_limit" : "provider_error",
+        );
+        if (apiErrorStatus !== 429)
+          assert.notInclude(terminal.failure.message.toLowerCase(), "usage limit");
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("names an expired Claude login instead of the terminal API error", () =>

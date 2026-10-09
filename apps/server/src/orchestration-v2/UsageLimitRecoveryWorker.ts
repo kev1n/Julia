@@ -1,3 +1,4 @@
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,6 +31,7 @@ const makeSweep = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const providers = yield* ProviderRegistry;
+  const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -51,8 +53,14 @@ const makeSweep = Effect.gen(function* () {
       snooze: preferences.snoozeLimitedThreads,
     });
     let acted = false;
-    const providerList = failover && candidates.length > 0 ? yield* providers.getProviders : [];
+    const failoverCandidates = failover && candidates.length > 0;
+    const providerList = failoverCandidates ? yield* providers.getProviders : [];
+    const eligibleInstanceIds = new Set(failoverCandidates ? yield* adapters.list() : []);
     for (const thread of candidates) {
+      // Delegates recover through their terminal transaction's bounded effect.
+      // A reset-time retry after publication cannot deliver another task result.
+      if ((yield* projections.getThread(thread.id)).lineage.relationshipToParent === "subagent")
+        continue;
       // Fork (Owner): an account's limit can free up without a domain event, so keep re-checking.
       if (failover) acted = true;
       if (
@@ -63,6 +71,7 @@ const makeSweep = Effect.gen(function* () {
           providerList,
           projections,
           threads,
+          eligibleInstanceIds,
         ).pipe(
           Effect.catchCause((cause) =>
             Effect.as(
