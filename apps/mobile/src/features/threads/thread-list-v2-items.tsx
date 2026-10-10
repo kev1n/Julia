@@ -410,6 +410,7 @@ const LEGACY_MENU_ACTIONS: UnresolvedMenuAction[] = [
     attributes: { destructive: true },
   },
 ];
+const EMPTY_TABS: ReadonlyArray<EnvironmentThreadShell> = [];
 
 function ThreadListV2Section(props: {
   readonly label: string;
@@ -965,6 +966,72 @@ export function renderThreadListV2ProjectFolderRow(input: {
   );
 }
 
+/** A project's rows within one section, as in the web sidebar. */
+export const ThreadListV2ProjectHeader = memo(function ThreadListV2ProjectHeader(props: {
+  readonly project: EnvironmentProject;
+  readonly title: string;
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly onNewThread: (project: EnvironmentProject) => void;
+  readonly pane?: "screen" | "sidebar";
+}) {
+  const { project } = props;
+  const gt = useGT();
+  const sidebarPane = props.pane === "sidebar";
+  const iconTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
+  return (
+    <View className={cn("mt-2 flex-row items-center", sidebarPane ? "px-2" : "px-3")}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`${{ title: props.title }}, ${{ count: props.count }} threads`}
+        accessibilityState={{ expanded: props.expanded }}
+        onPress={props.onToggle}
+        className="min-h-[44px] min-w-0 flex-1 flex-row items-center gap-2 px-2"
+      >
+        <SymbolView
+          name={props.expanded ? "chevron.down" : "chevron.right"}
+          size={12}
+          tintColorClassName={iconTint}
+        />
+        <ProjectFavicon
+          environmentId={project.environmentId}
+          faviconPath={project.faviconPath}
+          projectIcon={project.projectIcon}
+          projectTitle={project.title}
+          workspaceRoot={project.workspaceRoot}
+          size={16}
+        />
+        <Text
+          className={cn(
+            "min-w-0 flex-1 text-sm font-t3-medium",
+            sidebarPane ? "text-drawer-foreground" : "text-foreground",
+          )}
+          numberOfLines={1}
+        >
+          {props.title}
+        </Text>
+        <Text
+          className={cn(
+            "text-xs tabular-nums",
+            sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted",
+          )}
+        >
+          {props.count}
+        </Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`New thread in ${{ title: props.title }}`}
+        onPress={() => props.onNewThread(project)}
+        className="size-11 items-center justify-center"
+      >
+        <SymbolView name="plus" size={16} tintColorClassName={iconTint} />
+      </Pressable>
+    </View>
+  );
+});
+
 export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(props: {
   readonly pane?: "screen" | "sidebar";
   readonly hiddenCount: number;
@@ -1336,6 +1403,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   /** The group holds the selected thread, which brightens its connector. */
   readonly groupActive?: boolean;
   readonly thread: EnvironmentThreadShell;
+  /** Every chat tab in the row's workspace, as in the web sidebar's session
+      row. More than one adds a tab count and a tab picker to the menu. */
+  readonly tabs?: ReadonlyArray<EnvironmentThreadShell>;
   readonly variant: ThreadListV2Variant;
   readonly hasQueuedMessages?: boolean;
   readonly snoozed?: boolean;
@@ -1442,6 +1512,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const selectionMode = props.selectionMode === true;
   const multiSelected = selectionMode && props.multiSelected === true;
   const inFolder = variant === "folder";
+  const tabs = props.tabs ?? EMPTY_TABS;
+  const tabSuffix = tabs.length > 1 ? ` · ${tabs.length} tabs` : null;
   const dormant = useSwipeRowDormant(props.activationKey);
 
   const { providerStack, providerIconUrl } = useMemo(() => {
@@ -1834,6 +1906,20 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             },
           ]
         : []),
+      ...(tabs.length > 1
+        ? [
+            {
+              id: "tabs",
+              title: gt`Chat tabs`,
+              image: "square.on.square",
+              subactions: tabs.map((chat) => ({
+                id: `tab:${chat.id}`,
+                title: chat.title,
+                state: chat.id === thread.id ? ("on" as const) : ("off" as const),
+              })),
+            },
+          ]
+        : []),
       {
         id: "rename",
         title: gt({ context: "verb, thread action" })`Rename`,
@@ -1985,7 +2071,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     gt,
     m,
     swipeActions.secondary,
+    tabs,
     thread.branch,
+    thread.id,
   ]);
   const handleMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
@@ -2055,6 +2143,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         });
       }
       if (nativeEvent.event === "delete") handleDelete();
+      if (nativeEvent.event.startsWith("tab:")) {
+        const tab = tabs.find((chat) => `tab:${chat.id}` === nativeEvent.event);
+        if (tab) onSelectThread(tab);
+        return;
+      }
       if (nativeEvent.event === "snooze:custom") {
         setCustomSnoozeOpen(true);
         return;
@@ -2079,6 +2172,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       m,
       onNewThreadOnBranch,
       onStartMultiSelect,
+      onSelectThread,
+      tabs,
       thread,
       navigation,
       handleArchive,
@@ -2226,6 +2321,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
     title: thread.title,
+    titleSuffix: tabSuffix
+      ? { text: tabSuffix, className: rowAppearance.tertiaryForegroundClassName }
+      : null,
     titleClassName: cn(
       "text-base",
       // Unread completions stand out; background work recedes to regular weight, matching web.
@@ -2611,6 +2709,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               numberOfLines={1}
             >
               {thread.title}
+              {tabSuffix ? (
+                <Text className={rowAppearance.tertiaryForegroundClassName}>{tabSuffix}</Text>
+              ) : null}
             </Text>
             {!inFolder && providerNameLabel ? (
               <Text
@@ -2795,6 +2896,8 @@ export function useThreadRowMetrics() {
 export interface ThreadRowItemContent {
   readonly environmentId: EnvironmentId;
   readonly title: string;
+  /** Muted text after the title, such as a tabbed row's tab count. */
+  readonly titleSuffix?: { readonly text: string; readonly className: string } | null;
   readonly titleClassName: string;
   readonly project:
     | (Pick<
@@ -2878,6 +2981,9 @@ export function threadRowItemNode(
           onTextLayout={metrics.onTitleTextLayout}
         >
           {content.title}
+          {content.titleSuffix ? (
+            <Text className={content.titleSuffix.className}>{content.titleSuffix.text}</Text>
+          ) : null}
         </Text>
       );
     case "projectIcon":

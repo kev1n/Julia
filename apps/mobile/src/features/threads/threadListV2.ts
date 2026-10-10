@@ -61,6 +61,10 @@ import {
   resolveThreadActivityTimestamp,
   sortPinnedThreadsByOrderKey,
 } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  groupWorkspaceChatSessions,
+  type WorkspaceChatSection,
+} from "@t3tools/client-runtime/state/workspace-chat-sessions";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 
@@ -344,6 +348,10 @@ export interface ThreadListV2Item {
   readonly pinned: boolean;
   readonly wokeAt: string | null;
   readonly isLast: boolean;
+  /** Every chat tab in this row's workspace, oldest first (see
+      `groupWorkspaceChatSessions`). One entry for an untabbed thread; `thread`
+      is the selected tab, else the most recently sent one. */
+  readonly tabs: ReadonlyArray<EnvironmentThreadShell>;
 }
 
 export interface ThreadListV2Layout {
@@ -456,6 +464,7 @@ export function threadListV2ListItemsAreEqual(
         previous.item.variant === item.item.variant &&
         previous.item.snoozed === item.item.snoozed &&
         previous.item.pinned === item.item.pinned &&
+        sameTabs(previous.item.tabs, item.item.tabs) &&
         previous.item.wokeAt === item.item.wokeAt &&
         previous.snoozeWakeLabelText === item.snoozeWakeLabelText &&
         previous.timeLabel === item.timeLabel &&
@@ -505,6 +514,16 @@ export function threadListV2ListItemsAreEqual(
         previous.disabled === item.disabled
       );
   }
+}
+
+/** Sessions are rebuilt every partition, so compare their tabs by element. */
+function sameTabs(
+  previous: ReadonlyArray<EnvironmentThreadShell>,
+  next: ReadonlyArray<EnvironmentThreadShell>,
+): boolean {
+  return (
+    previous.length === next.length && previous.every((thread, index) => thread === next[index])
+  );
 }
 
 function resolveThreadListV2ItemTimeLabel(
@@ -737,7 +756,7 @@ export function buildThreadListV2Items(input: {
     : null;
   const projectFolders = input.projectFolders ?? null;
   const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
-  const partition = partitionThreadList({
+  const partitionInput = {
     threads: input.threads,
     now,
     environmentId: input.environmentId,
@@ -751,14 +770,54 @@ export function buildThreadListV2Items(input: {
     isWorking: input.isWorking,
     inboxReturnAt: input.inboxReturnAt,
     sortSettled: sortSettledThreadsReusingLast,
-  });
+  };
+  const ungrouped = partitionThreadList(partitionInput);
+
+  // Chat tabs sharing a workspace are one row, as in the web sidebar: the
+  // session sits in its highest-priority tab's section and shows the selected
+  // tab, else the most recently sent one.
+  const sectionByThread = new Map<EnvironmentThreadShell, WorkspaceChatSection>();
+  for (const [section, threads] of [
+    ["pinned", ungrouped.pinnedThreads],
+    ["active", ungrouped.activeThreads],
+    ["working", ungrouped.workingThreads],
+    ["snoozed", ungrouped.snoozedThreads],
+    ["settled", ungrouped.settledThreads],
+  ] as const) {
+    for (const thread of threads) sectionByThread.set(thread, section);
+  }
+  const selectedThread =
+    input.selectedThreadKey == null
+      ? undefined
+      : ungrouped.visibleThreads.find(
+          (thread) => `${thread.environmentId}:${thread.id}` === input.selectedThreadKey,
+        );
+  const sessionByThread = new Map(
+    groupWorkspaceChatSessions(
+      ungrouped.visibleThreads,
+      selectedThread
+        ? { environmentId: selectedThread.environmentId, threadId: selectedThread.id }
+        : null,
+      (thread) => sectionByThread.get(thread)!,
+    ).map((session) => [session.thread, session] as const),
+  );
+  const tabsOf = (thread: EnvironmentThreadShell) =>
+    sessionByThread.get(thread)?.chats ?? [thread];
+  const partition =
+    sessionByThread.size === ungrouped.visibleThreads.length
+      ? ungrouped
+      : partitionThreadList({
+          ...partitionInput,
+          threads: ungrouped.visibleThreads.filter((thread) => sessionByThread.has(thread)),
+          overrideThread: (thread) => ({ section: sessionByThread.get(thread)!.section, thread }),
+        });
 
   if (foldSearchQuery(input.searchQuery).length > 0) {
     // Searching lists every match by rank across shelves, as the palette and
     // the web sidebar do, then threads listed for their messages in the
     // server's order. Each row keeps its shelf's look.
     const { titleMatches, contentMatches } = searchThreadList(
-      filterSearchableThreads(partition.searchableThreads),
+      filterSearchableThreads(ungrouped.searchableThreads),
       input.searchQuery,
       input.matchedThreadKeys,
       Date.parse(now),
@@ -782,9 +841,9 @@ export function buildThreadListV2Items(input: {
         threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
       ),
     );
-    const slim = new Set([...partition.snoozedThreads, ...partition.settledThreads]);
-    const snoozedThreads = new Set(partition.snoozedThreads);
-    const pinnedThreads = new Set(partition.pinnedThreads);
+    const slim = new Set([...ungrouped.snoozedThreads, ...ungrouped.settledThreads]);
+    const snoozedThreads = new Set(ungrouped.snoozedThreads);
+    const pinnedThreads = new Set(ungrouped.pinnedThreads);
     const results = [...titleMatches, ...contentMatches];
     return {
       items: results.map((thread, index) => ({
@@ -794,6 +853,7 @@ export function buildThreadListV2Items(input: {
         pinned: pinnedThreads.has(thread),
         wokeAt: slim.has(thread) ? null : resolveThreadListV2WokeAt(thread, { now }),
         isLast: index === results.length - 1,
+        tabs: tabsOf(thread),
       })),
       hiddenSettledCount: 0,
       listedSettledThreads: [],
@@ -803,7 +863,7 @@ export function buildThreadListV2Items(input: {
       snoozedShelfHeaderIndex: null,
       settledCount: 0,
       settledShelfHeaderIndex: null,
-      nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
+      nextSnoozeWakeAt: ungrouped.nextSnoozeWakeAt,
       contentOnlyThreadKeys,
     };
   }
@@ -866,6 +926,7 @@ export function buildThreadListV2Items(input: {
         pinned: shape.pinned && thread.pinnedAt != null,
         wokeAt: shape.variant !== "slim" ? resolveThreadListV2WokeAt(thread, { now }) : null,
         isLast: false,
+        tabs: tabsOf(thread),
       });
     }
   };
@@ -924,7 +985,7 @@ export function buildThreadListV2Items(input: {
     snoozedShelfHeaderIndex,
     settledCount: shelves.settledCount,
     settledShelfHeaderIndex,
-    nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
+    nextSnoozeWakeAt: ungrouped.nextSnoozeWakeAt,
     contentOnlyThreadKeys: new Set<string>(),
     groupHeadings,
   };
