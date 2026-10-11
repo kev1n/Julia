@@ -21,7 +21,6 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
-import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -322,77 +321,3 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
     }),
   );
 });
-
-it.effect("keeps a remotely delegated worker open until its restart continuation settles", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const outbox = yield* EffectOutbox.EffectOutboxV2;
-    const sink = yield* EventSink.EventSinkV2;
-    const { threadId, runId } = yield* seedLiveThread("restart", {
-      environmentId: EnvironmentId.make("environment:laptop"),
-      threadId: ThreadId.make("thread:parent"),
-      title: "Parent",
-    });
-    const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
-    const continuationId = RunId.make("run:continuation");
-    const effectId = `effect:restart-continuation:${continuationId}`;
-    yield* outbox.enqueue([
-      {
-        id: effectId,
-        commandId: CommandId.make("command:restart-prepare"),
-        threadId,
-        request: { type: "provider-runtime.continue", sourceRunId: continuationId },
-      },
-    ]);
-    const now = yield* DateTime.now;
-    yield* sink.write({
-      events: [
-        {
-          id: EventId.make("event:shutdown"),
-          type: "run.updated",
-          threadId,
-          runId,
-          occurredAt: now,
-          payload: { ...run, status: "cancelled", completedAt: now },
-        },
-        // A second restart cancelled the continuation before its provider started.
-        {
-          id: EventId.make("event:second-shutdown"),
-          type: "run.updated",
-          threadId,
-          runId: continuationId,
-          occurredAt: now,
-          payload: {
-            ...run,
-            id: continuationId,
-            ordinal: 2,
-            userMessageId: MessageId.make("message:continuation"),
-            rootNodeId: null,
-            restartContinuationOfRunId: runId,
-            status: "cancelled",
-            startedAt: null,
-            completedAt: now,
-          },
-        },
-      ],
-    });
-    const autoSettle = (phase: string) =>
-      orchestrator.dispatch({
-        type: "thread.auto-settle",
-        commandId: CommandId.make(`command:auto-settle:${phase}`),
-        threadId,
-        snapshotAt: now,
-      });
-    const workerId = "worker";
-    for (const phase of ["pending", "running"]) {
-      if (phase === "running") yield* outbox.claimNext({ workerId });
-      const error = yield* autoSettle(phase).pipe(Effect.flip);
-      assert.instanceOf(error, Orchestrator.OrchestratorDispatchError);
-    }
-    assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.settledAt);
-
-    assert.isTrue(yield* outbox.succeed({ effectId, workerId }));
-    yield* autoSettle("done");
-    assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.settledAt);
-  }).pipe(Effect.provide(layerTest)),
-);

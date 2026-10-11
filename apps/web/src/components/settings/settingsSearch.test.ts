@@ -93,7 +93,6 @@ describe("searchSettings", () => {
           hasProviderSettingsEnvironment: true,
           canManageLocalBackend: false,
           isWslSettingsRowVisible: false,
-          hasThreadAutoSettlement: false,
           hasMcpGatewayEnvironment: enabled,
         }),
       ).map((item) => item.to);
@@ -134,7 +133,6 @@ describe("searchSettings", () => {
       hasProviderSettingsEnvironment: false,
       canManageLocalBackend: false,
       isWslSettingsRowVisible: false,
-      hasThreadAutoSettlement: false,
     });
 
     const gatedIds = new Set<string>([
@@ -151,9 +149,6 @@ describe("searchSettings", () => {
       "hold-webhooks-while-offline",
       "tailscale-https",
       "wsl-backend",
-      "auto-settle-inactive-threads",
-      "auto-settle-merged-threads",
-      "days-before-auto-settle",
       "linked-environments",
       "agent-feedback",
     ]);
@@ -177,7 +172,6 @@ describe("searchSettings", () => {
       hasProviderSettingsEnvironment: true,
       canManageLocalBackend: true,
       isWslSettingsRowVisible: true,
-      hasThreadAutoSettlement: true,
       hasPrimaryEnvironment: true,
       managedTunnelActive: true,
       hasPeerLinkHost: true,
