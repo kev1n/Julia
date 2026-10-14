@@ -194,6 +194,8 @@ export interface ProviderReplayLayerOptions {
   /** Runs the effect worker's daemon; tests that leave it off claim work with `runOnce`. */
   readonly runEffectWorker?: boolean;
   readonly recoverOnStartup?: boolean;
+  /** Closes as the server's shutdown finalizer does: capture restart intent while providers are live, stop them, then reconcile. */
+  readonly shutdownLikeServer?: boolean;
   readonly continueThreadsAfterServerUpdate?: boolean;
   readonly threadGroupsEnabled?: boolean;
   readonly responseStreamingMode?: ResponseStreamingMode;
@@ -427,6 +429,18 @@ export function layerWithRegistry<Error>(
     Orchestrator.OrchestratorV2,
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+      if (options.shutdownLikeServer === true) {
+        const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+        const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        // Registered before the worker fork, so it runs after the worker is interrupted.
+        yield* Effect.addFinalizer(() =>
+          recovery.prepareForShutdown.pipe(
+            Effect.ensuring(sessions.shutdown),
+            Effect.andThen(recovery.reconcile("shutdown")),
+            Effect.orDie,
+          ),
+        );
+      }
       yield* orchestrator.recoverDelegatedTasks;
       yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
       return orchestrator;
