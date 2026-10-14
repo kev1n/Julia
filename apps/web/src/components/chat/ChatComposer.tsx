@@ -423,6 +423,8 @@ export interface ChatComposerHandle {
   stepReasoningEffort: (direction: 1 | -1) => void;
   toggleModelPicker: () => void;
   openControl: (command: KeybindingCommand) => void;
+  /** Opens the Stop menu when subagents can outlive the main agent; false when there is none. */
+  openStopMenu: () => boolean;
   isModelPickerOpen: () => boolean;
   isVoiceInputActive: () => boolean;
   isCaretAtStart: () => boolean;
@@ -488,6 +490,8 @@ export interface ChatComposerProps {
 
   phase: SessionPhase;
   canInterrupt: boolean;
+  /** Running subagents that can outlive the main agent; above zero, Stop asks which to stop. */
+  keptSubagentCount: number;
   isSendBusy: boolean;
   canResume: boolean;
   isRevertingCheckpoint?: boolean;
@@ -593,7 +597,7 @@ export interface ChatComposerProps {
     },
   ) => void;
   onResume: () => void;
-  onInterrupt: () => void;
+  onInterrupt: (options?: { readonly keepSubagents?: boolean }) => void;
   onSelectActivePendingUserInputOption: (questionId: string, optionValue: string) => boolean;
   onAdvanceActivePendingUserInput: () => void;
   onDismissActivePendingUserInput: (requestId: RuntimeRequestId) => void;
@@ -720,6 +724,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectSelectionRequired,
     phase,
     canInterrupt,
+    keptSubagentCount,
     isSendBusy,
     canResume,
     isRevertingCheckpoint = false,
@@ -4018,8 +4023,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     window.addEventListener("dragend", onWindowDragEnd);
     return () => window.removeEventListener("dragend", onWindowDragEnd);
   }, [isDragOverComposer]);
-  const handleInterruptPrimaryAction = () => {
-    void onInterrupt();
+  const [stopMenuOpen, setStopMenuOpen] = useState(false);
+  const canChooseStopScope = canInterrupt && keptSubagentCount > 0;
+  if (stopMenuOpen && !canChooseStopScope) setStopMenuOpen(false);
+  const handleInterruptPrimaryAction = (options?: { readonly keepSubagents?: boolean }) => {
+    setStopMenuOpen(false);
+    void onInterrupt(options);
   };
   const handleInterruptPrimaryActionStable = useStableCallback(handleInterruptPrimaryAction);
   const scheduleComposerCollapseCheck = () => {
@@ -4233,6 +4242,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         trigger.click();
       },
       compactContext: compactThreadContextStable,
+      openStopMenu: () => {
+        if (!canChooseStopScope) return false;
+        setStopMenuOpen(true);
+        return true;
+      },
       isModelPickerOpen: () => isComposerModelPickerOpen,
       isVoiceInputActive: () => voiceInputActive,
       isCaretAtStart: () => {
@@ -4406,6 +4420,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       voiceInputActive,
       applyPromptReplacementStable,
       isComposerModelPickerOpen,
+      canChooseStopScope,
       openModelPickerStable,
       readComposerSnapshotStable,
       resetComposerTrigger,
@@ -5015,6 +5030,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onResume={onResume}
                     onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                     onInterrupt={handleInterruptPrimaryActionStable}
+                    keptSubagentCount={keptSubagentCount}
+                    stopMenuOpen={stopMenuOpen}
+                    onStopMenuOpenChange={setStopMenuOpen}
                     compactBeforeSendTokens={props.resumeCompactionTokens}
                     hideCompactToggle={false}
                     keepFullHistory={props.keepFullHistory}

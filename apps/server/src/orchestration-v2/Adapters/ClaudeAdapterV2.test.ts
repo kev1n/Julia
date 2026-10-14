@@ -8061,6 +8061,7 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+<<<<<<< HEAD
   it.effect(
     "starts a wake run on wake init before output, and settles empty continuations immediately",
     () =>
@@ -8102,6 +8103,116 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
           }),
         );
       }).pipe(Effect.provide(layerAdapterTest)),
+=======
+  it.effect("a Stop that keeps subagents ends the root turn without closing the CLI process", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let closes = 0;
+        const harness = yield* makeWakeHarnessWithOptions({
+          close: (sdkMessages) =>
+            Effect.sync(() => {
+              closes += 1;
+            }).pipe(Effect.andThen(Queue.shutdown(sdkMessages))),
+          stopTask: () => Effect.void,
+          // The CLI answers an interrupt with the turn's result and keeps running.
+          interrupt: Effect.suspend((): Effect.Effect<boolean> =>
+            Queue.offer(
+              harness.sdkMessages,
+              makeResultFrame({
+                uuid: "00000000-0000-4000-8000-000000000117",
+                result: "Interrupted.",
+              }),
+            ),
+          ),
+        });
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const now = yield* DateTime.now;
+        const attemptId = RunAttemptId.make("attempt-claude-interrupt-keep-subagents");
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          nativeTurnId: `turn:${attemptId}`,
+        });
+
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId,
+            text: "Keep the subagents going.",
+            attachments: [],
+          }),
+        );
+        yield* harness.runtime.interruptTurn({
+          providerThread: harness.providerThread,
+          providerTurnId,
+          requestRuntimeRestart: true,
+          keepSubagents: true,
+        });
+
+        assert.lengthOf(harness.terminalEvents(), 1);
+        assert.equal(harness.terminalEvents()[0]?.status, "interrupted");
+        assert.equal(closes, 0);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  // regression: #16897 a prompt whose uuid the session already holds must not hang or end early
+  it.effect("keeps a started prompt running until its result", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-started-prompt"),
+          text: "Bump this PR to the latest main.",
+          attachments: [],
+        }),
+      );
+      const lifecycle = (state: string, uuid: string) =>
+        claudeSdkFrame({
+          type: "command_lifecycle",
+          command_uuid: harness.promptUuid(0),
+          state,
+          uuid,
+          session_id: WAKE_NATIVE_SESSION,
+        });
+      yield* Queue.offer(
+        harness.sdkMessages,
+        lifecycle("queued", "00000000-0000-4000-8000-000000000791"),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        lifecycle("started", "00000000-0000-4000-8000-000000000792"),
+      );
+      // The CLI can report the prompt completed before its turn's result.
+      yield* Queue.offer(
+        harness.sdkMessages,
+        lifecycle("completed", "00000000-0000-4000-8000-000000000793"),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        claudeSdkFrame({
+          ...makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000794", result: "Done." }),
+          user_message_uuid: harness.promptUuid(0),
+        }),
+      );
+      yield* harness.awaitTerminal(1);
+      assert.equal(harness.terminalEvents()[0]?.status, "completed");
+    }).pipe(Effect.provide(layerAdapterTest)),
+>>>>>>> a2321ff4f22 (feat: Stop can leave subagents running)
   );
 
   it.effect(

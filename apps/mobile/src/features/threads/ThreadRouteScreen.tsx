@@ -1085,7 +1085,12 @@ function ThreadRouteContent(
     void navigation.navigate("Connections");
   };
   const confirmedStopTargetsRef = useRef(new Set<string>());
-  const handleStopThread = useStableCallback((threadKey: string, confirmedRunId: RunId | null) => {
+  const handleStopThread = useStableCallback(
+    (
+      threadKey: string,
+      confirmedRunId: RunId | null,
+      options?: { readonly keepSubagents?: boolean },
+    ) => {
     if (
       !selectedThread ||
       scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
@@ -1107,9 +1112,11 @@ function ThreadRouteContent(
       input: {
         threadId: selectedThread.id,
         runId: composer.interruptibleRunId,
+        ...(options?.keepSubagents === true ? { keepSubagents: true } : {}),
       },
     });
-  });
+    },
+  );
 
   const handleResumeQueue = async () => {
     if (!selectedThread || missingWorkspace) return;
@@ -1324,7 +1331,8 @@ function ThreadRouteContent(
           composer.interruptibleRunId ?? worktreeSetup?.startedAt,
         ])
       : null;
-  const stopConfirmedRun = useStableCallback(async (target: string) => {
+  const stopConfirmedRun = useStableCallback(
+    async (target: string, options?: { readonly keepSubagents?: boolean }) => {
     if (!selectedThread || target !== stopTarget) return;
     confirmedStopTargetsRef.current.add(target);
     if (awaitingBootstrapTurn) {
@@ -1334,12 +1342,15 @@ function ThreadRouteContent(
     void handleStopThread(
       scopedThreadKey(selectedThread.environmentId, selectedThread.id),
       composer.interruptibleRunId,
+      options,
     );
-  });
-  const handleRequestStopThread = () => {
+    },
+  );
+  const handleRequestStopThread = (options?: { readonly keepSubagents?: boolean }) => {
     if (!selectedThread || stopTarget === null) return;
-    if (confirmedStopTargetsRef.current.has(stopTarget)) {
-      void stopConfirmedRun(stopTarget);
+    // Picking from the stop-subagents menu is already a deliberate choice.
+    if (options !== undefined || confirmedStopTargetsRef.current.has(stopTarget)) {
+      void stopConfirmedRun(stopTarget, options);
       return;
     }
     Dialog.confirm({
@@ -1635,6 +1646,7 @@ function ThreadRouteContent(
         historyControls={historyControls}
         activeThreadBusy={composer.activeThreadBusy}
         canStopThread={stopTarget !== null}
+        keptSubagentCount={awaitingBootstrapTurn ? 0 : composer.keptSubagentCount}
         queuedRunEdit={composer.queuedRunEdit}
         composerDraftKey={composer.composerDraftKey}
         followUpBehavior={composer.followUpBehavior}
