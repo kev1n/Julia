@@ -98,6 +98,7 @@ import * as WorkspacePreviewRevisions from "../src/assets/WorkspacePreviewRevisi
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as PairingGrantStore from "../src/auth/PairingGrantStore.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
+import * as ThreadHistory from "../src/fork/threadHistory/ThreadHistory.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as BackgroundPolicy from "../src/background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../src/background/HostPowerMonitor.ts";
@@ -1310,6 +1311,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const layerUnusedServices = Layer.mergeAll(
         Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
         Layer.mock(DocumentText.DocumentText)({}),
+        Layer.mock(ThreadHistory.ThreadHistory)({}),
         Layer.mock(ServerSecretStore.ServerSecretStore)({}),
         Layer.mock(SecretCheck.SecretCheck)({}),
         Layer.mock(WorkspacePaths.WorkspacePaths)({}),
@@ -1813,15 +1815,15 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
 
       // Single-field settings edit + subscribed client settingsPatched broadcast.
       const updatedSettings = yield* wsConfig.client[WS_METHODS.serverUpdateSettings]({
-        patch: { sidebarAutoSettleOnMerge: false },
+        patch: { continueThreadsAfterServerUpdate: false },
         sparseResult: true,
         settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
       }).pipe(Effect.orDie);
-      assert.isFalse(updatedSettings.sidebarAutoSettleOnMerge);
+      assert.isFalse(updatedSettings.continueThreadsAfterServerUpdate);
       const settingsEvent = yield* collectUntil(
         configQueue,
         (event) =>
-          event.type === "settingsPatched" && event.payload.set.sidebarAutoSettleOnMerge === false,
+          event.type === "settingsPatched" && event.payload.set.continueThreadsAfterServerUpdate === false,
       );
       assert.isAbove(settingsEvent.length, 0);
       yield* wsConfig.recorder.awaitFlushed;
