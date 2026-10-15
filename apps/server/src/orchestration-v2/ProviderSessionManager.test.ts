@@ -13,6 +13,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  NodeId,
   type ProviderSessionId,
   ThreadId,
   ServerSettingsError,
@@ -33,6 +34,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
 
@@ -1922,6 +1924,390 @@ it.effect("ProviderSessionManagerV2 terminal detach revokes the thread's MCP cre
   }),
 );
 
+const openSessionWithBackgroundCommand = (fixtureName: string) =>
+  Effect.gen(function* () {
+    const eventSink = yield* EventSink.EventSinkV2;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const now = yield* DateTime.now;
+    const threadId = yield* idAllocator.allocate.thread({
+      fixtureName,
+      projectId: yield* idAllocator.allocate.project({ fixtureName }),
+    });
+    const providerSessionId = yield* idAllocator.allocate.providerSession({
+      providerInstanceId: modelSelection.instanceId,
+      threadId,
+    });
+    const otherProviderSessionId = yield* idAllocator.allocate.providerSession({
+      providerInstanceId: modelSelection.instanceId,
+      threadId,
+    });
+    const pendingBackgroundTasks = [
+      { taskId: "dev-server", kind: "command", description: "python3 -m http.server" },
+    ] as const;
+    const providerThreads = [
+      {
+        ...makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+        pendingBackgroundTasks,
+      },
+      {
+        ...makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId: otherProviderSessionId,
+          now,
+          nativeThreadId: "native-thread-other-session",
+        }),
+        pendingBackgroundTasks,
+      },
+    ];
+    const writeProviderThread = (payload: OrchestrationV2ProviderThread) =>
+      Effect.gen(function* () {
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload,
+            },
+          ],
+        });
+      });
+    yield* eventSink.write({
+      events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+    });
+    yield* Effect.forEach(providerThreads, writeProviderThread);
+    const toolCall = (
+      nativeItemId: string,
+      providerThread: OrchestrationV2ProviderThread,
+      status: "running" | "completed",
+      startedAt: DateTime.Utc,
+    ) =>
+      ({
+        id: idAllocator.derive.turnItemFromProviderItem({ driver: CODEX_DRIVER, nativeItemId }),
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: providerThread.id,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status,
+        title: null,
+        startedAt,
+        completedAt: status === "completed" ? startedAt : null,
+        updatedAt: startedAt,
+        type: "dynamic_tool",
+        toolName: "mcp__t3-code__t3_worktree_handoff",
+        input: {},
+      }) satisfies OrchestrationV2TurnItem;
+    const cutOffNodeId = idAllocator.derive.nodeFromProviderItem({
+      driver: CODEX_DRIVER,
+      nativeItemId: "cut-off",
+    });
+    const seededToolCalls = {
+      cutOff: { ...toolCall("cut-off", providerThreads[0]!, "running", now), nodeId: cutOffNodeId },
+      finished: toolCall("finished", providerThreads[0]!, "completed", now),
+      otherSession: toolCall("other-session", providerThreads[1]!, "running", now),
+      // Started by a replacement session after the release.
+      replacement: toolCall(
+        "replacement",
+        providerThreads[0]!,
+        "running",
+        DateTime.add(now, { hours: 1 }),
+      ),
+    };
+    const writeToolCall = (payload: OrchestrationV2TurnItem) =>
+      Effect.gen(function* () {
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "turn-item.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload,
+            },
+          ],
+        });
+      });
+    yield* eventSink.write({
+      events: [
+        {
+          id: yield* idAllocator.allocate.event({ threadId }),
+          type: "node.updated",
+          threadId,
+          nodeId: cutOffNodeId,
+          driver: CODEX_DRIVER,
+          occurredAt: now,
+          payload: {
+            id: cutOffNodeId,
+            threadId,
+            runId: null,
+            parentNodeId: null,
+            rootNodeId: cutOffNodeId,
+            kind: "tool_call",
+            status: "running",
+            countsForRun: true,
+            providerThreadId: providerThreads[0]!.id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            runtimeRequestId: null,
+            checkpointScopeId: null,
+            startedAt: now,
+            completedAt: null,
+          },
+        },
+      ],
+    });
+    yield* Effect.forEach(Object.values(seededToolCalls), writeToolCall);
+    const cutOffNodeStatus = Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const projection = yield* projectionStore.getThreadProjection(threadId);
+      return projection.nodes.find((node) => node.id === cutOffNodeId)?.status;
+    });
+    // A background native subagent that outlived its completed run; Claude records no provider thread on it.
+    const nativeSubagentRunId = idAllocator.derive.run({ threadId, ordinal: 1 });
+    const nativeSubagentId = idAllocator.derive.nodeFromProviderItem({
+      driver: CODEX_DRIVER,
+      nativeItemId: "background-agent",
+    });
+    yield* eventSink.write({
+      events: [
+        {
+          id: yield* idAllocator.allocate.event({ threadId }),
+          type: "subagent.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: nativeSubagentId,
+            threadId,
+            runId: nativeSubagentRunId,
+            parentNodeId: idAllocator.derive.rootNode({ runId: nativeSubagentRunId }),
+            origin: "provider_native",
+            createdBy: "agent",
+            driver: CODEX_DRIVER,
+            providerInstanceId: modelSelection.instanceId,
+            providerThreadId: null,
+            childThreadId: null,
+            nativeTaskRef: {
+              driver: CODEX_DRIVER,
+              nativeId: "background-agent",
+              strength: "strong",
+            },
+            prompt: "sleep 150; echo done",
+            title: "Background agent",
+            model: null,
+            status: "running",
+            result: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+          },
+        },
+      ],
+    });
+    yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+    const nativeSubagentStatus = Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const projection = yield* projectionStore.getThreadProjection(threadId);
+      return projection.subagents.find((subagent) => subagent.id === nativeSubagentId)?.status;
+    });
+    const toolCallStatus = (id: OrchestrationV2TurnItem["id"]) =>
+      Effect.gen(function* () {
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const projection = yield* projectionStore.getThreadProjection(threadId);
+        return projection.turnItems.find((item) => item.id === id)?.status;
+      });
+    const toolCalls = Effect.gen(function* () {
+      const statusOf = (seeded: OrchestrationV2TurnItem) => toolCallStatus(seeded.id);
+      return {
+        cutOff: yield* statusOf(seededToolCalls.cutOff),
+        finished: yield* statusOf(seededToolCalls.finished),
+        otherSession: yield* statusOf(seededToolCalls.otherSession),
+        replacement: yield* statusOf(seededToolCalls.replacement),
+      };
+    });
+    const rosters = Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const projection = yield* projectionStore.getThreadProjection(threadId);
+      return providerThreads.map((seeded) =>
+        (
+          projection.providerThreads.find((thread) => thread.id === seeded.id)
+            ?.pendingBackgroundTasks ?? []
+        ).map((task) => task.taskId),
+      );
+    });
+    return {
+      threadId,
+      providerSessionId,
+      providerThreads,
+      writeProviderThread,
+      rosters,
+      seededToolCalls,
+      writeToolCall,
+      toolCalls,
+      toolCallStatus,
+      nativeSubagentStatus,
+      cutOffNodeStatus,
+    };
+  });
+
+// The deploy idle check (fork/scripts/live-work.sh) runs this query on the state database.
+
+const liveWorkQuery = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const script = yield* fs.readFileString(
+    `${import.meta.dirname}/../../../../fork/scripts/live-work.sh`,
+  );
+  return script.slice(script.indexOf("<<'SQL'\n") + "<<'SQL'\n".length, script.lastIndexOf("SQL"));
+}).pipe(Effect.provide(NodeServices.layer));
+
+it.effect(
+  "ProviderSessionManagerV2 ends the subagents and background commands of a session a settle releases",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const effect = Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const { threadId, providerSessionId, providerThreads } =
+          yield* openSessionWithBackgroundCommand("provider-session-manager-settle-subagents");
+        const now = yield* DateTime.now;
+        const providerThreadId = providerThreads[0]!.id;
+        const subagentId = NodeId.make("node:settle-subagent");
+        const itemBase = {
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+        } as const;
+        // A completed turn left a Claude subagent and a background command
+        // running, the shape of "Orchestrator task ANY-570" on mac-a on 2026-10-14.
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "subagent.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: subagentId,
+                threadId,
+                runId: null,
+                parentNodeId: NodeId.make("node:settle-root"),
+                origin: "provider_native",
+                createdBy: "agent",
+                driver: CODEX_DRIVER,
+                providerInstanceId: modelSelection.instanceId,
+                providerThreadId,
+                childThreadId: null,
+                nativeTaskRef: null,
+                prompt: "Maps prod metrics + demand",
+                title: "Maps prod metrics + demand",
+                model: null,
+                status: "running",
+                result: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "turn-item.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                ...itemBase,
+                id: TurnItemId.make("turn-item:settle-subagent"),
+                ordinal: 1,
+                title: "Maps prod metrics + demand",
+                type: "subagent",
+                subagentId,
+                origin: "provider_native",
+                driver: CODEX_DRIVER,
+                providerInstanceId: modelSelection.instanceId,
+                childThreadId: null,
+                prompt: "Maps prod metrics + demand",
+                result: null,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "turn-item.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                ...itemBase,
+                id: TurnItemId.make("turn-item:settle-command"),
+                ordinal: 2,
+                title: "vp run dev",
+                type: "command_execution",
+                input: "vp run dev",
+              },
+            },
+          ],
+        });
+        const query = yield* liveWorkQuery;
+        assert.isNotEmpty(yield* sql.unsafe(query));
+
+        yield* manager.detach({ providerSessionId, threadId, detail: "Thread settled." });
+
+        assert.deepStrictEqual(yield* sql.unsafe(query), []);
+        const projection = yield* projectionStore.getThreadProjection(threadId);
+        assert.equal(
+          (yield* sql<{ status: string }>`
+            SELECT status FROM orchestration_v2_projection_provider_sessions
+            WHERE provider_session_id = ${providerSessionId}`)[0]?.status,
+          "stopped",
+        );
+        const subagentItem = projection.turnItems.find(
+          (item) => item.id === "turn-item:settle-subagent",
+        );
+        assert.equal(subagentItem?.status, "interrupted");
+        assert.equal(
+          subagentItem?.type === "subagent" ? subagentItem.result : undefined,
+          "Stopped because its provider session ended: Thread settled.",
+        );
+        assert.equal(
+          projection.turnItems.find((item) => item.id === "turn-item:settle-command")?.status,
+          "interrupted",
+        );
+        assert.equal(
+          projection.subagents.find((subagent) => subagent.id === subagentId)?.status,
+          "interrupted",
+        );
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          Layer.merge(
+            layerTest({ state, idleTimeoutMs: 60_000, capabilities: ExclusiveCapabilities }),
+            layerTestDatabase,
+          ),
+        ),
+      );
+    }),
+);
 it.effect.each([
   { name: "default load key", normalizeThreadLoadModelSelection: undefined },
   {
