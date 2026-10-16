@@ -117,6 +117,8 @@ export interface ThreadLaunchInput {
   readonly interactionMode: ProviderInteractionMode;
   readonly toolOverrides?: ThreadToolOverrides;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
+  /** Start the thread snoozed; its initial message keeps it snoozed (fork). */
+  readonly snoozedUntil?: string;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
     readonly ref: {
@@ -1591,6 +1593,7 @@ const make = Effect.gen(function* () {
                   ? {}
                   : { toolOverrides: input.toolOverrides }),
                 ...(input.chatGroupId === undefined ? {} : { chatGroupId: input.chatGroupId }),
+                ...(input.snoozedUntil === undefined ? {} : { snoozedUntil: input.snoozedUntil }),
                 ...(input.importedNativeThread === undefined
                   ? {}
                   : { importedNativeThread: input.importedNativeThread }),
@@ -1642,6 +1645,7 @@ const make = Effect.gen(function* () {
                 threadId,
                 modelSelection: input.modelSelection,
                 dispatchMode: { type: "defer_start", workspaceStrategy },
+                ...(input.snoozedUntil === undefined ? {} : { keepSnoozed: true }),
                 createdBy: input.createdBy,
                 creationSource: input.creationSource,
               })
