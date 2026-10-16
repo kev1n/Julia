@@ -12,6 +12,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -301,6 +302,53 @@ function launchInput(options: {
     creationSource: "web",
   };
 }
+
+// Fork: the fork's launch tests run in this checkout; none of them reach the provider or Git.
+const makeHarness = (options: Omit<LaunchFixtureOptions, "workspaceRoot">) =>
+  makeLaunchFixture({ workspaceRoot: process.cwd(), ...options });
+
+it.effect(
+  "launches a thread already snoozed and keeps it snoozed through its first messages",
+  () => {
+    const harness = makeHarness({ runSetup: () => Effect.never });
+    const snoozedUntil = "2099-07-25T09:00:00.000Z";
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const withMessage = yield* launches.launch({
+        ...launchInput({ command: "command:snoozed", thread: "thread:snoozed", message: "Run it" }),
+        snoozedUntil,
+      });
+      assert.equal(withMessage.projection.runs[0]?.status, "preparing");
+      assert.equal(DateTime.formatIso(withMessage.projection.thread.snoozedUntil!), snoozedUntil);
+      assert.deepEqual(
+        withMessage.projection.thread.snoozedAt,
+        withMessage.projection.thread.createdAt,
+      );
+
+      const empty = yield* launches.launch({
+        ...launchInput({ command: "command:snoozed:empty", thread: "thread:snoozed:empty" }),
+        snoozedUntil,
+      });
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:snoozed:empty:message"),
+        threadId: empty.threadId,
+        messageId: MessageId.make("message:snoozed:empty"),
+        text: "Run it later",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "server",
+        dispatchMode: { type: "queue_after_active" },
+        keepSnoozed: true,
+      });
+      const queued = yield* threads.getThreadProjection(empty.threadId);
+      assert.lengthOf(queued.runs, 1);
+      assert.equal(DateTime.formatIso(queued.thread.snoozedUntil!), snoozedUntil);
+      assert.deepEqual(queued.thread.snoozedAt, empty.projection.thread.createdAt);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
 
 const preparationSettled = (threadId: ThreadId) =>
   Effect.gen(function* () {
