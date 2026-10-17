@@ -2541,6 +2541,19 @@ export const layerWithOptions = (
               ) {
                 return;
               }
+              // Fork (Owner): unloading stops the native thread's background
+              // terminals, so a settled thread still running background work
+              // stays loaded, as an idle one does; idle release then waits for it.
+              const hasPendingWork = entry.runtime.hasPendingBackgroundWorkForThread;
+              if (
+                hasPendingWork !== undefined &&
+                (yield* hasPendingWork(providerThread).pipe(
+                  Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
+                  Effect.catchCause(() => Effect.succeed(false)),
+                ))
+              ) {
+                return;
+              }
               // An unattached child has no idle unload of its own, so archive a delivered one here.
               const archive = (yield* delegatedChildArchive(ownerThreadId)) === "ready";
               const unload = (archiveThread: boolean) =>
