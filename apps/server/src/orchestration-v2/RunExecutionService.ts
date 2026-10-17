@@ -1278,6 +1278,21 @@ export const layer: Layer.Layer<
           failure,
           threadDisposition: "reusable",
         });
+        const makeInterruptedTerminalEvent = (): ProviderTerminalEvent => ({
+          type: "turn.terminal",
+          driver: input.providerThread.driver,
+          providerThreadId: input.providerThread.id,
+          providerTurnId:
+            input.attempt.providerTurnId ??
+            idAllocator.derive.providerTurn({
+              driver: input.providerThread.driver,
+              nativeTurnId: `failed:${input.attempt.id}`,
+            }),
+          runOrdinal: input.run.ordinal,
+          status: "interrupted",
+          failure: null,
+          threadDisposition: "reusable",
+        });
         const responseStreamingMode = yield* Effect.gen(function* () {
           const responseStreamingMode = yield* serverSettings.getSettings.pipe(
             Effect.map(
@@ -1342,6 +1357,8 @@ export const layer: Layer.Layer<
           return;
         }
         const terminalEvent = yield* Ref.make<ProviderTerminalEvent | null>(null);
+        // Fork (Owner): the root terminal the reader stored, which settles a run it stopped.
+        const storedTerminal = yield* Ref.make<ProviderTerminalEvent | null>(null);
         const latestTurnItemOrdinal = yield* Ref.make(input.providerTurnOrdinal * 100);
         const latestProviderThread = yield* Ref.make(input.providerThread);
         const latestRootProviderTurn = yield* Ref.make<OrchestrationV2ProviderTurn | null>(null);
@@ -2175,6 +2192,7 @@ export const layer: Layer.Layer<
             }
           } else if (deliveredEvent) {
             storedEventCount = yield* ingestDelivered(event, deliveredEvent);
+            if (event.type === "turn.terminal") yield* Ref.set(storedTerminal, event);
           } else if (
             event.type === "turn_item.updated" &&
             (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning") &&
@@ -2276,20 +2294,9 @@ export const layer: Layer.Layer<
             Effect.flatMap(() =>
               Effect.gen(function* () {
                 const terminal = yield* Ref.get(terminalEvent);
-                if (terminal === null) {
-                  // A session release interrupts or fails the stream; a clean
-                  // end without a terminal means the run would never settle.
-                  return yield* new RunExecutionIngestError({
-                    runId: input.run.id,
-                    cause: new ProviderAdapter.ProviderAdapterEventStreamError({
-                      driver: input.providerThread.driver,
-                      providerSessionId: input.providerSessionId,
-                      raisedByT3: true,
-                      cause: "Provider event stream ended without a root terminal.",
-                    }),
-                  });
-                }
-                yield* finalizeRootRun(terminal);
+                // A clean end without a root terminal means the session closed
+                // under the turn; a runtime failure fails the stream instead.
+                yield* finalizeRootRun(terminal ?? makeInterruptedTerminalEvent());
               }),
             ),
             // Server shutdown interrupts the subscription and leaves the run to
@@ -2430,6 +2437,7 @@ export const layer: Layer.Layer<
                         ),
                       )
                     : [];
+                  const seenTerminal = yield* Ref.get(storedTerminal);
                   let nextRetryWarningAt = completedAt;
                   const writeFailedRun = (snapshot: typeof abandonedProviderTurn) =>
                     writeFinalRunEvents({
@@ -2450,7 +2458,9 @@ export const layer: Layer.Layer<
                         : { restoredHandoffs: recoveredHandoffs }),
                       lostToolCalls,
                       completedAt,
-                      terminal: {
+                      // Fork (Owner): a root terminal the reader saw but could not write
+                      // still settles the run, so a completed turn completes.
+                      terminal: seenTerminal ?? {
                         ...makeFailedTerminalEvent(
                           makeProviderFailure({
                             cause: squashed,
@@ -2463,7 +2473,7 @@ export const layer: Layer.Layer<
                         ),
                         ...(droppedPrompt ? { promptDropped: true as const } : {}),
                       },
-                      failureItemPersisted: false,
+                      failureItemPersisted: seenTerminal?.status === "failed",
                       refreshAfterTurn,
                     });
                   yield* writeFailedRun(abandonedProviderTurn).pipe(
