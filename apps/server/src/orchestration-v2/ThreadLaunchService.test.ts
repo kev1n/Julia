@@ -9,6 +9,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  OrchestrationV2ThreadLaunchInput,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -21,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -349,6 +351,49 @@ it.effect(
     }).pipe(Effect.provide(harness.layer));
   },
 );
+
+const decodeLaunchInput = Schema.decodeUnknownSync(OrchestrationV2ThreadLaunchInput);
+
+// The WebSocket handler hands a client's launch request to launchInputFromWire. It once dropped
+// snoozedUntil, so the Orchestrator bridge's routine threads launched visible.
+it.effect("a client's launch request keeps every field, so a snoozed launch starts snoozed", () => {
+  const harness = makeHarness({ runSetup: () => Effect.never });
+  const snoozedUntil = "2099-07-25T09:00:00.000Z";
+  const wire = decodeLaunchInput({
+    commandId: "command:wire",
+    creationSource: "mcp",
+    threadId: "thread:wire",
+    reuseExistingThread: false,
+    chatGroupId: "thread:wire",
+    projectId,
+    title: "Routine",
+    generateTitle: false,
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    workspaceStrategy: { type: "root" },
+    snoozedUntil,
+    initialMessage: {
+      messageId: "message:wire",
+      text: "Run it",
+      attachments: [],
+      context: { version: 1, records: [] },
+    },
+  });
+  const launchRequest = ThreadLaunch.launchInputFromWire(wire, { type: "root" });
+  for (const field of Object.keys(OrchestrationV2ThreadLaunchInput.fields)) {
+    assert.deepEqual(
+      (launchRequest as unknown as Record<string, unknown>)[field],
+      (wire as Record<string, unknown>)[field],
+      field,
+    );
+  }
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const launched = yield* launches.launch(launchRequest);
+    assert.equal(DateTime.formatIso(launched.projection.thread.snoozedUntil!), snoozedUntil);
+  }).pipe(Effect.provide(harness.layer));
+});
 
 const preparationSettled = (threadId: ThreadId) =>
   Effect.gen(function* () {

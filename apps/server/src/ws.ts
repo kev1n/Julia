@@ -3072,39 +3072,8 @@ export const layerWsRpc = (
                       workspaceStrategy,
                     });
                     return yield* ThreadMessageIntake.launchThread({
+                      ...ThreadLaunchService.launchInputFromWire(input, workspaceStrategy),
                       ...(projectCheckStartedAt && { projectCheckStartedAt }),
-                      commandId: input.commandId,
-                      ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-                      ...(input.reuseExistingThread === undefined
-                        ? {}
-                        : { reuseExistingThread: input.reuseExistingThread }),
-                      projectId: input.projectId,
-                      ...(input.chatGroupId === undefined ? {} : { chatGroupId: input.chatGroupId }),
-                      title: input.title,
-                      ...(input.generateTitle === undefined
-                        ? {}
-                        : { generateTitle: input.generateTitle }),
-                      modelSelection: input.modelSelection,
-                      runtimeMode: input.runtimeMode,
-                      interactionMode: input.interactionMode,
-                      workspaceStrategy,
-                      ...(input.group === undefined ? {} : { group: input.group }),
-                      ...(input.initialMessage === undefined
-                        ? {}
-                        : {
-                            initialMessage: {
-                              ...(input.initialMessage.messageId === undefined
-                                ? {}
-                                : { messageId: input.initialMessage.messageId }),
-                              text: input.initialMessage.text,
-                              attachments: input.initialMessage.attachments,
-                              ...(input.initialMessage.context === undefined
-                                ? {}
-                                : { context: input.initialMessage.context }),
-                            },
-                          }),
-                      createdBy: "user",
-                      creationSource: input.creationSource ?? "web",
                     });
                   }).pipe(Effect.provide(intakeContext)),
                 )
