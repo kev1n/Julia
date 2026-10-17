@@ -2641,6 +2641,7 @@ it.effect.each([
 );
 
 it.effect(
+// Settling a Codex thread detaches it from the shared session, and unloading its native thread
 // stops its background terminals. Like an idle unload, a detach leaves such a thread loaded.
 
 it.effect("ProviderSessionManagerV2 detaching a thread with background work leaves it loaded", () =>

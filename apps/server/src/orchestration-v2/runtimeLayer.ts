@@ -1,6 +1,7 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
+import * as PendingSettle from "../fork/pendingSettle.ts";
 import * as UsageWindowKeepAlive from "../fork/usageWindowKeepAlive.ts";
 import * as ThreadHistory from "../fork/threadHistory/ThreadHistory.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -336,7 +337,7 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
       layerManagedProjectFoldersProvided,
       layerSecretRequestsProvided,
       ProcessRunner.layer,
-      layerProviderAdapterRegistryProvided,
+      ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
     ),
   ),
 );
@@ -457,6 +458,7 @@ export const layerProduction = Layer.mergeAll(
   ),
   // TextGeneration comes from layerLeaves below.
   UsageWindowKeepAlive.layer,
+  PendingSettle.layer.pipe(Layer.provide(layerThreadManagementProvided)),
   ThreadHistory.layerSweep.pipe(Layer.provide(layerThreadHistoryProvided)),
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
