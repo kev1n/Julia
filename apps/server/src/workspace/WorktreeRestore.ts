@@ -14,6 +14,7 @@ import {
   type WorktreeRecreateError,
   type WorktreeRecreateNoBaseError,
 } from "./restoreMissingWorktree.ts";
+import type { TaskFolderCheckoutBlockedError } from "./TaskFolders.ts";
 
 export class WorktreeRestoreError extends Schema.TaggedError<WorktreeRestoreError>()(
   "WorktreeRestoreError",
@@ -42,7 +43,10 @@ export class WorktreeRestore extends Context.Service<
       readonly branch: string;
     }) => Effect.Effect<
       "present" | "restored",
-      WorktreeRestoreError | WorktreeRecreateError | WorktreeRecreateNoBaseError
+      | WorktreeRestoreError
+      | WorktreeRecreateError
+      | WorktreeRecreateNoBaseError
+      | TaskFolderCheckoutBlockedError
     >;
   }
 >()("t3/workspace/WorktreeRestore") {}
@@ -57,7 +61,10 @@ export const make = Effect.gen(function* () {
     string,
     Deferred.Deferred<
       "present" | "restored" | "retry",
-      WorktreeRestoreError | WorktreeRecreateError | WorktreeRecreateNoBaseError
+      | WorktreeRestoreError
+      | WorktreeRecreateError
+      | WorktreeRecreateNoBaseError
+      | TaskFolderCheckoutBlockedError
     >
   >();
 
@@ -88,10 +95,12 @@ export const make = Effect.gen(function* () {
         threadId: input.threadId,
         projectId: input.projectId,
         worktreePath: input.worktreePath,
+        // The caller's lease; the setup terminal waiting on it would never open.
+        workspaceLeaseHeld: true,
         observeCompletion: {},
       })
       .pipe(Effect.mapError((error) => fail(error.message)));
-    if (setup.status === "no-script") return yield* clearMarker;
+    if (setup.status !== "started") return yield* clearMarker;
     const completion = setup.completion;
     if (completion === undefined) return yield* clearMarker;
     const settle = completion.pipe(
@@ -159,7 +168,10 @@ export const make = Effect.gen(function* () {
         );
       const done = Deferred.makeUnsafe<
         "present" | "restored" | "retry",
-        WorktreeRestoreError | WorktreeRecreateError | WorktreeRecreateNoBaseError
+        | WorktreeRestoreError
+      | WorktreeRecreateError
+      | WorktreeRecreateNoBaseError
+      | TaskFolderCheckoutBlockedError
       >();
       inFlight.set(worktreePath, done);
       // The path goes to git as given; a raw path is not a managed worktree.
