@@ -69,7 +69,7 @@ const ORDER_CLOCK_SKEW_MS = 60_000;
 // Shells are immutable, so an unchanged row keeps its key while others stream updates.
 const inboxKeys = new WeakMap<InboxThreadInput, { at: number | undefined; key: string }>();
 
-function inboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: number): string {
+export function inboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: number): string {
   const cached = inboxKeys.get(thread);
   if (cached !== undefined && cached.at === observedReturnAt) return cached.key;
   const key = computeInboxThreadSortKey(thread, observedReturnAt);

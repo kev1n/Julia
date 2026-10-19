@@ -122,6 +122,7 @@ export function draftTerminalLabel(
   return terminalLabels.get(`${session.environmentId}:${session.threadId}`) ?? null;
 }
 
+// Navigation preserves the composer and its settings; the active title stays frozen.
 const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   draftId: DraftId;
   composer: ComposerThreadDraftState | null;
@@ -170,15 +171,15 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   const preview =
     promptPreview.length > 0
       ? promptPreview
-      : attachmentCount === 0 && props.terminalLabel !== null
-        ? props.terminalLabel
-        : gt`${plural(
+      : attachmentCount > 0
+        ? gt`${plural(
             { count: attachmentCount },
             {
               one: part`${{ count: attachmentCount }} attachment`,
               other: part`${{ count: attachmentCount }} attachments`,
             },
-          )}`;
+          )}`
+        : (props.terminalLabel ?? gt`New thread`);
   const accessibility = resolveSidebarRowAccessibility({
     title: preview,
     statusLabel: gt`Unsent draft`,
@@ -296,8 +297,8 @@ function listedDraftComposer(draftId: string | null): ComposerThreadDraftState |
 }
 
 /**
- * Unsent drafts listed above the threads, newest first. The open draft keeps the
- * row it had on arrival (frozen content), so its row and jump number stay put.
+ * Unsent drafts, newest first. The open draft is always listed and keeps the
+ * row it had on arrival (frozen content, or "New thread"), so it stays put.
  */
 export function useSidebarDrafts(
   scopedProjectKeys: ReadonlySet<string> | null,
@@ -326,10 +327,9 @@ export function useSidebarDrafts(
         }
         // Composer edits stay frozen while open; terminals come and go live.
         const isListed =
+          draftKey === routeDraftId ||
           draftTerminalLabel(session, terminalLabels) !== null ||
-          (draftKey === routeDraftId
-            ? routeDraftComposer !== null
-            : composerDraftHasUserContent(store.draftsByThreadKey[draftKey]));
+          composerDraftHasUserContent(store.draftsByThreadKey[draftKey]);
         if (isListed) listed.push([draftKey, session]);
       }
       listed.sort(([, left], [, right]) => right.createdAt.localeCompare(left.createdAt));
@@ -339,8 +339,13 @@ export function useSidebarDrafts(
   return { draftIds, routeDraftComposer };
 }
 
+// Each project owns its drafts: a block lists the drafts of its project keys,
+// and only the open one while its project is collapsed.
 export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   draftIds: readonly DraftId[];
+  scopedProjectKeys?: ReadonlySet<string> | null;
+  excludedProjectKeys?: ReadonlySet<string>;
+  expanded?: boolean;
   routeDraftComposer: ComposerThreadDraftState | null;
   terminalLabels: ReadonlyMap<string, string>;
   jumpLabelByDraftId: ReadonlyMap<DraftId, string> | null;
@@ -371,11 +376,20 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   );
   const drafts = props.draftIds.flatMap((draftId) => {
     const session = draftThreadsByThreadKey[draftId];
+    if (!session) return [];
+    const projectKey = `${session.environmentId}:${session.projectId}`;
+    if (
+      (props.scopedProjectKeys != null && !props.scopedProjectKeys.has(projectKey)) ||
+      props.excludedProjectKeys?.has(projectKey) ||
+      (props.expanded === false && draftId !== props.routeDraftId)
+    ) {
+      return [];
+    }
     const composer =
-      (draftId === props.routeDraftId ? props.routeDraftComposer : null) ??
-      draftsByThreadKey[draftId] ??
-      null;
-    return session ? [{ draftId, session, composer }] : [];
+      draftId === props.routeDraftId
+        ? props.routeDraftComposer
+        : (draftsByThreadKey[draftId] ?? null);
+    return [{ draftId, session, composer }];
   });
   if (drafts.length === 0) {
     return null;
@@ -405,11 +419,6 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
           />
         );
       })}
-      <li
-        aria-hidden
-        data-testid="sidebar-draft-divider"
-        className="mx-2.5 my-1.5 h-px list-none bg-sidebar-border/60"
-      />
     </>
   );
 });

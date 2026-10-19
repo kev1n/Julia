@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import { ChevronRightIcon, PlusIcon } from "lucide-react";
 import { useState, type DragEvent } from "react";
 import { useSortable } from "@dnd-kit/sortable";
@@ -89,10 +89,7 @@ export function SidebarProjectHeader(props: {
           type="button"
           draggable
           aria-expanded={props.expanded}
-          aria-label={gt("{project}, {count} sessions", {
-            project: props.project.displayName,
-            count: props.count,
-          })}
+          aria-label={gt`${{ project: props.project.displayName }}, ${{ count: props.count }} sessions`}
           onClick={props.onToggle}
           onDragStart={(event) => {
             event.dataTransfer.setData(PROJECT_DRAG_TYPE, props.project.projectKey);
@@ -122,7 +119,7 @@ export function SidebarProjectHeader(props: {
         </button>
         <button
           type="button"
-          aria-label={gt("New thread in {project}", { project: props.project.displayName })}
+          aria-label={gt`New thread in ${{ project: props.project.displayName }}`}
           disabled={!props.canCreate}
           onClick={props.onNewThread}
           className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-40"
@@ -150,9 +147,13 @@ export function SidebarHiddenProjectsButton(props: {
         }}
         className="flex h-8 w-full cursor-pointer items-center rounded-md px-2 text-left text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        {gt("{count, plural, one {{count} hidden project} other {{count} hidden projects}}", {
-          count: props.count,
-        })}
+        {gt`${plural(
+          { count: props.count },
+          {
+            one: part`${{ count: props.count }} hidden project`,
+            other: part`${{ count: props.count }} hidden projects`,
+          },
+        )}`}
       </button>
     </li>
   );
