@@ -94,10 +94,13 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
   showBadge?: boolean;
+  /** The fork's badge is an accent dot, so it never shows initials. */
+  badgeContent?: "initials" | "none";
   size?: "default" | "compact";
   className?: string;
   iconClassName?: string;
   badgeClassName?: string;
+  statusDotClassName?: string;
   indicatorBackground?: string;
 }) {
   const Icon = PROVIDER_ICON_BY_PROVIDER[props.driverKind] ?? null;
@@ -181,6 +184,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
         <span
           className={cn(
             "pointer-events-none absolute right-0 bottom-0 z-10 size-2 rounded-full border bg-(--provider-accent) shadow-sm",
+            props.size === "compact" && "right-[-0.125rem] bottom-[-0.125rem]",
             props.badgeClassName,
           )}
           style={{ borderColor: indicatorBackground }}

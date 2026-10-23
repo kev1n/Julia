@@ -1446,17 +1446,18 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
+  const working = {
+    label: msg("Working"),
+    colorClass: "text-sky-600 dark:text-sky-300/80",
+    dotClass: "bg-sky-500 dark:bg-sky-300/80",
+    pulse: true,
+  };
   if (
     thread.remoteWorking ||
     (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true) ||
     thread.runtime?.status === "waiting"
   ) {
-    return {
-      label: msg("Working"),
-      colorClass: "text-sky-600 dark:text-sky-300/80",
-      dotClass: "bg-sky-500 dark:bg-sky-300/80",
-      pulse: true,
-    };
+    return working;
   }
 
   if (
@@ -1472,13 +1473,14 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  const waiting = {
-    label: msg("Waiting"),
-    colorClass: "text-sidebar-muted-foreground",
-    dotClass: "bg-sidebar-muted-foreground",
-    pulse: false,
-  };
-  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) return waiting;
+  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
+    return {
+      label: msg("Waiting"),
+      colorClass: "text-sidebar-muted-foreground",
+      dotClass: "bg-sidebar-muted-foreground",
+      pulse: false,
+    };
+  }
 
   // A failed run goes to the inbox even while background work holds the thread.
   if (hasUnseenRunFailure(thread)) {
@@ -1490,7 +1492,8 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return waiting;
+  // Fork (Owner): background work that holds completion reads as working.
+  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return working;
 
   const hasPlanReadyPrompt =
     !thread.hasPendingUserInput &&

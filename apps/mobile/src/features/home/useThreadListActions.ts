@@ -534,12 +534,18 @@ export function useThreadListActions(): {
     }
     return succeeded;
   };
+  // Only the target offers Undo; undoing it unsettles every tab again.
   const settleThread = (thread: EnvironmentThreadShell) =>
     actOnTabs(
       withOtherTabs(thread, (chat) => chat.settledOverride !== "settled"),
-      settleChat,
+      async (chat) =>
+        chat === thread ? settleChat(chat) : (await executeAction("settle", chat)) === true,
     );
-  const snoozeChat = async (thread: EnvironmentThreadShell, snoozedUntil: string) => {
+  const snoozeChat = async (
+    thread: EnvironmentThreadShell,
+    snoozedUntil: string,
+    offersUndo: boolean,
+  ) => {
     if (!checkThreadOperationPermission(thread, m(msg("Could not snooze thread")), true)) {
       return false;
     }
@@ -580,7 +586,7 @@ export function useThreadListActions(): {
       // Pinning clears snooze on the server, so older Unpinned/Settled undos must not re-pin over this snooze.
       ThreadUndo.invalidate("pin", key);
       ThreadUndo.invalidate("settle", key);
-      const claim = ThreadUndo.begin("snooze", key);
+      const claim = offersUndo ? ThreadUndo.begin("snooze", key) : null;
       const result = await withThreadDismissal(
         key,
         () =>
@@ -594,7 +600,7 @@ export function useThreadListActions(): {
         (result) => result._tag === "Success",
       );
       if (result._tag === "Failure") {
-        claim.finish();
+        claim?.finish();
         const error = Cause.squash(result.cause);
         Dialog.alert(
           m(msg("Could not snooze thread")),
@@ -604,7 +610,7 @@ export function useThreadListActions(): {
         );
         return false;
       }
-      offerUndo(thread, "Snoozed", claim, plan, sequence);
+      if (claim) offerUndo(thread, "Snoozed", claim, plan, sequence);
       return true;
     })().finally(() => {
       snoozeInFlightThreadKeys.current.delete(key);
@@ -621,7 +627,8 @@ export function useThreadListActions(): {
           !effectiveSnoozed(chat, { now }) &&
           canSnooze(chat, { now }),
       ),
-      (chat) => snoozeChat(chat, snoozedUntil),
+      // Undoing the target's snooze wakes every tab.
+      (chat) => snoozeChat(chat, snoozedUntil, chat === thread),
     );
   };
   const unsnoozeChat = async (thread: EnvironmentThreadShell) => {

@@ -47,17 +47,42 @@ import {
 } from "@t3tools/client-runtime/state/thread-groups";
 import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 
-import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
+import {
+  DEFAULT_INTERACTION_MODE,
+  DEFAULT_RUNTIME_MODE,
+  type Project,
+  type Thread,
+} from "../types";
 import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
 import {
   resolveSidebarRouteReveal,
 } from "./sidebar/routeReveal";
 import {
   buildSidebarProjectSnapshots,
-  groupSidebarThreadsByProject,
+  groupSidebarThreadsUnderProjects,
 } from "../sidebarProjectGrouping";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
+
+function makeProject(overrides: Partial<Project> = {}): Project {
+  const { defaultModelSelection, ...rest } = overrides;
+  return {
+    id: ProjectId.make("project-1"),
+    environmentId: localEnvironmentId,
+    title: "Project",
+    workspaceRoot: "/tmp/project",
+    repositoryIdentity: null,
+    defaultModelSelection: {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4",
+      ...defaultModelSelection,
+    },
+    createdAt: "2026-03-09T10:00:00.000Z",
+    updatedAt: "2026-03-09T10:00:00.000Z",
+    scripts: [],
+    ...rest,
+  };
+}
 
 it("groups thread navigation by project while preserving each project's row order", () => {
   const projects = [
@@ -76,7 +101,7 @@ it("groups thread navigation by project while preserving each project's row orde
     projectId: ProjectId.make(projectId),
     id: index,
   }));
-  const grouped = groupSidebarThreadsByProject(rows, snapshots);
+  const grouped = groupSidebarThreadsUnderProjects(rows, snapshots);
   expect(grouped.groups.map((group) => group.threads.map((row) => row.id))).toEqual([
     [1],
     [0, 2],
@@ -202,6 +227,29 @@ describe("resolveThreadStatusPill", () => {
         resolveThreadStatusPill({ thread: online }),
       );
     }
+  });
+
+  it("shows working for an idle thread with pending background tasks", () => {
+    expect(
+      resolveThreadStatusPill({
+        thread: {
+          ...baseThread,
+          pendingBackgroundTasks: [
+            { taskId: "bg-1", description: "Watch build", kind: "monitor", awaited: true },
+          ],
+          runtime: {
+            ...baseThread.runtime,
+            status: "idle",
+            activeRunId: null,
+          },
+        },
+      }),
+    ).toMatchObject({
+      label: "Working",
+      colorClass: "text-sky-600 dark:text-sky-300/80",
+      dotClass: "bg-sky-500 dark:bg-sky-300/80",
+      pulse: true,
+    });
   });
 
   it("shows plan ready when a settled plan turn has a proposed plan ready for follow-up", () => {
@@ -494,13 +542,24 @@ describe("unseen completion with background work", () => {
       status: "ready",
       receded: false,
       pill: "Completed",
+      shelf: false,
     },
     {
       roster: "awaited command",
       task: { kind: "command", awaited: true },
-      status: "waiting",
+      status: "working",
       receded: true,
-      pill: "Waiting",
+      pill: "Working",
+      shelf: true,
+    },
+    {
+      roster: "subagent",
+      task: { kind: "subagent" },
+      status: "working",
+      topStatus: "working",
+      receded: true,
+      pill: "Working",
+      shelf: true,
     },
   ] as const)("presents a completed thread with a $roster roster", (expected) => {
     const thread = presentThreadShell(localEnvironmentId, {
@@ -525,7 +584,7 @@ describe("unseen completion with background work", () => {
         isSelected: false,
       }),
     ).toBe(expected.receded);
-    expect(isSidebarThreadWorking(thread)).toBe(expected.receded);
+    expect(isSidebarThreadWorking(thread)).toBe(expected.shelf);
     expect(resolveThreadStatusPill({ thread })).toMatchObject({ label: expected.pill });
   });
 });
@@ -553,6 +612,7 @@ describe("Working shelf (beta)", () => {
     latestRun: makeLatestRun(),
     runtime: null,
   };
+  // Stopped with background tasks still open: still working, not ready.
   const waiting = {
     ...idle,
     runtime: { ...runtime, status: "idle" as const },
@@ -1160,7 +1220,7 @@ it("keeps project-local reorder writes away from other keyless projects", () => 
     pinnedKeysById: new Map(),
     activeOrder: ["a", "b", "foreign"],
     activeKeysById: keys,
-    activeReorderableKeys: new Set(["a", "b"]),
+    reorderableKeys: new Set(["a", "b"]),
     projectThreadKeys: new Set(["a", "b"]),
   });
   expect(plan.kind).toBe("move-active");
