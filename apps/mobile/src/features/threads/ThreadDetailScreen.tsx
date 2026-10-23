@@ -203,7 +203,6 @@ import type {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { threadFeedEntryMatchesSource } from "@t3tools/client-runtime/work-log/thread-feed";
 import { PendingApprovalCard } from "./PendingApprovalCard";
-import { FleetOverlapNotice } from "../../fork/FleetOverlapNotice";
 import { ThreadHistoryNotice } from "../../fork/ThreadHistoryNotice";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
@@ -1962,10 +1961,6 @@ function ThreadDetailBody(
                         onDismiss={() => props.onDismissFeedback(submission.id)}
                       />
                     ))}
-                    <FleetOverlapNotice
-                      environmentId={props.environmentId}
-                      threadId={props.selectedThread.id}
-                    />
                     <ThreadHistoryNotice
                       environmentId={props.environmentId}
                       threadId={props.selectedThread.id}
