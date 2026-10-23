@@ -11406,11 +11406,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (!startsAttempt) return;
     const child = yield* projectionStore.getThread(command.threadId);
     const parentThreadId = child.lineage.parentThreadId;
+    // Only an app-owned child (forked from its parent's task node) has a task to follow up.
+    // Fork (Owner): a subagent of a thread on another machine has no node and no parent here.
     // Any thread's send, a sibling's included, is work the parent waits on; a run the child
     // queues for itself continues its current task instead.
     if (
       child.lineage.relationshipToParent !== "subagent" ||
       parentThreadId === null ||
+      child.forkedFrom?.type !== "node" ||
       (command.notification === undefined &&
         command.createdBy !== "user" &&
         command.usageLimitContinuationOfRunId === undefined &&
