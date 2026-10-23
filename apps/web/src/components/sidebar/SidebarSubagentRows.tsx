@@ -22,8 +22,8 @@ import { cn } from "../../lib/utils";
 import { Spinner } from "../ui/spinner";
 
 /** Shell-only subscription: showing children must not hydrate every parent's history. */
-export function useSidebarSubagents(ref: ScopedThreadRef) {
-  const all = useAtomValue(environmentThreadShells.subagentThreadShellsAtom(ref));
+export function useSidebarSubagents(tabs: ReadonlyArray<ScopedThreadRef>) {
+  const all = useAtomValue(environmentThreadShells.chatSubagentThreadShellsAtom(tabs));
   const [now, setNow] = useState(Date.now);
   const [expanded, setExpanded] = useState(true);
   const roster = visibleSubagentThreadList(all, now);
@@ -74,7 +74,7 @@ export function SidebarSubagentRows(props: {
   const gt = useGT();
   if (!props.expanded || props.threads.length === 0) return null;
   return (
-    <ul aria-label={gt("Subagents")} className="mr-2 mb-1 ml-9 border-l border-sidebar-border pl-2">
+    <ul aria-label={gt`Subagents`} className="mr-2 mb-1 ml-9 border-l border-sidebar-border pl-2">
       {props.threads.map((thread) => {
         const ref = scopeThreadRef(thread.environmentId, thread.id);
         const selected = props.activeThreadKey === scopedThreadKey(ref);
