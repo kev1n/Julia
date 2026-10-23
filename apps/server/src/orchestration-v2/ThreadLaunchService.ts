@@ -124,6 +124,8 @@ export interface ThreadLaunchInput {
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   /** Start the thread snoozed; its initial message keeps it snoozed (fork). */
   readonly snoozedUntil?: string;
+  /** Fork (Owner): the thread on another machine this one is a subagent of (fork/fleet/remoteTasks.ts). */
+  readonly remoteParentThreadId?: ThreadId;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
     readonly ref: {
