@@ -1723,6 +1723,9 @@ const make = Effect.gen(function* () {
               ...(input.group === undefined ? {} : { group: input.group }),
               ...(input.chatGroupId === undefined ? {} : { chatGroupId: input.chatGroupId }),
               ...(input.snoozedUntil === undefined ? {} : { snoozedUntil: input.snoozedUntil }),
+              ...(input.remoteParentThreadId === undefined
+                ? {}
+                : { remoteParentThreadId: input.remoteParentThreadId }),
               ...(input.importedNativeThread === undefined
                 ? {}
                 : { importedNativeThread: input.importedNativeThread }),
