@@ -428,7 +428,8 @@ it.effect.each(forkCases)(
         updatedAt: now,
       };
       for (const [index, text] of [
-        "EXCLUDED_COMMENTARY",
+        // Larger than the general handoff cap: a fork still carries mid-thread work.
+        `EXCLUDED_COMMENTARY ${"x".repeat(40_000)}`,
         "INCLUDED_HEADING_AND_TABLE",
         "INCLUDED_FINAL_REPLY",
       ].entries()) {
