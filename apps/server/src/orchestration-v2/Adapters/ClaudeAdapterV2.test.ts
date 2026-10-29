@@ -114,6 +114,7 @@ import {
   claudeCompactionCutPoint,
   claudePreparedCompactionTail,
 } from "./claudePreparedCompaction.ts";
+import { CLAUDE_SAFETY_CHECK_AUTO_DENY_MS } from "../../fork/claudeSafetyCheckAutoDeny.ts";
 
 const layerAdapterTest = AdapterHarness.testLayer();
 
@@ -3427,6 +3428,73 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
         });
         assert.equal(afterHops.providerThread.nativeConversationHeadRef?.nativeId, newest.uuid);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+});
+
+// Fork (Owner): a full-access thread stops waiting on an unanswered dangerous-removal check.
+describe("Full-access safety-check asks", () => {
+  const DANGEROUS_RM_REASON = "Dangerous rm operation on statically-unresolvable target: $DIR/*";
+
+  const askInFullAccess = Effect.fn("askInFullAccess")(function* (decisionReason: string) {
+    // Under bypass the adapter denies a dangerous removal at once; the window covers a
+    // full-access thread whose settings disable bypass.
+    const h = yield* makeClaudeHarness({
+      settings: {
+        ...DEFAULT_CLAUDE_SETTINGS,
+        launchArgs: `--settings '{"permissions":{"disableBypassPermissionsMode":"disable"}}'`,
+      },
+      runtimePolicy: { runtimeMode: "full-access", cwd: "/workspace" },
+    });
+    yield* h.startTurn("Clean the build output.", { appThread: { runtimeMode: "full-access" } });
+    const decision = yield* h.claude
+      .requestToolPermission({
+        toolName: "Bash",
+        toolInput: { command: 'rm -rf "$DIR"/*' },
+        toolUseID: "tool-safety-check",
+        requestId: "request-safety-check",
+        decisionReason,
+      })
+      .pipe(Effect.forkScoped);
+    const request = yield* h.harness.awaitRequest();
+    assert.equal(request.status, "pending");
+    return { h, decision, request };
+  });
+
+  it.effect("denies a dangerous removal nobody answers within Claude Code's window", () =>
+    Effect.gen(function* () {
+      const ask = yield* askInFullAccess(DANGEROUS_RM_REASON);
+      yield* TestClock.adjust(CLAUDE_SAFETY_CHECK_AUTO_DENY_MS);
+      const result = yield* Fiber.join(ask.decision);
+      assert.equal(result?.behavior, "deny");
+      if (result?.behavior === "deny") {
+        assert.include(result.message, DANGEROUS_RM_REASON);
+        assert.include(result.message, "find <absolute dir> -mindepth 1 -delete");
+      }
+      const expired = yield* ask.h.harness.awaitEventOf(
+        "runtime_request.updated",
+        (e) => e.runtimeRequest.id === ask.request.id && e.runtimeRequest.status === "expired",
+      );
+      assert.equal(expired.runtimeRequest.status, "expired");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { name: "a person's answer inside the window", reason: DANGEROUS_RM_REASON, wait: 0 },
+    {
+      name: "other full-access asks past the window",
+      reason: "Claude requested permissions to edit .claude/settings.json",
+      wait: CLAUDE_SAFETY_CHECK_AUTO_DENY_MS,
+    },
+  ])("keeps waiting for $name", ({ reason, wait }) =>
+    Effect.gen(function* () {
+      const ask = yield* askInFullAccess(reason);
+      yield* TestClock.adjust(wait);
+      yield* ask.h.runtime.respondToRuntimeRequest({
+        requestId: ask.request.id,
+        decision: "accept",
+      });
+      assert.equal((yield* Fiber.join(ask.decision))?.behavior, "allow");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });
 
@@ -7946,6 +8014,28 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("a Stop that keeps subagents ends the root turn without closing the CLI process", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        query: {
+          // The CLI answers an interrupt with the turn's result and keeps running.
+          onInterrupt: (controller) => controller.emit(F.result({ result: "Interrupted." })),
+        },
+      });
+      yield* h.startTurn("Keep the subagents going.");
+      const activeTurn = yield* h.harness.awaitEventOf("provider_turn.updated");
+      yield* h.runtime.interruptTurn({
+        providerThread: h.providerThread,
+        providerTurnId: activeTurn.providerTurn.id,
+        requestRuntimeRestart: true,
+        keepSubagents: true,
+      });
+      assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+      assert.lengthOf(h.harness.terminals(), 1);
+      assert.equal(h.claude.closeCount(), 0);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #16897 completed-without-started fails; started-then-completed waits for result
   it.effect(
     "fails a prompt completed without starting, and keeps a started prompt running until result",
@@ -8061,7 +8151,6 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-<<<<<<< HEAD
   it.effect(
     "starts a wake run on wake init before output, and settles empty continuations immediately",
     () =>
@@ -8103,116 +8192,6 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
           }),
         );
       }).pipe(Effect.provide(layerAdapterTest)),
-=======
-  it.effect("a Stop that keeps subagents ends the root turn without closing the CLI process", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        let closes = 0;
-        const harness = yield* makeWakeHarnessWithOptions({
-          close: (sdkMessages) =>
-            Effect.sync(() => {
-              closes += 1;
-            }).pipe(Effect.andThen(Queue.shutdown(sdkMessages))),
-          stopTask: () => Effect.void,
-          // The CLI answers an interrupt with the turn's result and keeps running.
-          interrupt: Effect.suspend((): Effect.Effect<boolean> =>
-            Queue.offer(
-              harness.sdkMessages,
-              makeResultFrame({
-                uuid: "00000000-0000-4000-8000-000000000117",
-                result: "Interrupted.",
-              }),
-            ),
-          ),
-        });
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const now = yield* DateTime.now;
-        const attemptId = RunAttemptId.make("attempt-claude-interrupt-keep-subagents");
-        const providerTurnId = idAllocator.derive.providerTurn({
-          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
-          nativeTurnId: `turn:${attemptId}`,
-        });
-
-        yield* harness.runtime.startTurn(
-          makeClaudeTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now,
-            attemptId,
-            text: "Keep the subagents going.",
-            attachments: [],
-          }),
-        );
-        yield* harness.runtime.interruptTurn({
-          providerThread: harness.providerThread,
-          providerTurnId,
-          requestRuntimeRestart: true,
-          keepSubagents: true,
-        });
-
-        assert.lengthOf(harness.terminalEvents(), 1);
-        assert.equal(harness.terminalEvents()[0]?.status, "interrupted");
-        assert.equal(closes, 0);
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
-        ),
-      ),
-    ),
-  );
-
-  // regression: #16897 a prompt whose uuid the session already holds must not hang or end early
-  it.effect("keeps a started prompt running until its result", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeWakeHarness;
-      const now = yield* DateTime.now;
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now,
-          attemptId: RunAttemptId.make("attempt-claude-started-prompt"),
-          text: "Bump this PR to the latest main.",
-          attachments: [],
-        }),
-      );
-      const lifecycle = (state: string, uuid: string) =>
-        claudeSdkFrame({
-          type: "command_lifecycle",
-          command_uuid: harness.promptUuid(0),
-          state,
-          uuid,
-          session_id: WAKE_NATIVE_SESSION,
-        });
-      yield* Queue.offer(
-        harness.sdkMessages,
-        lifecycle("queued", "00000000-0000-4000-8000-000000000791"),
-      );
-      yield* Queue.offer(
-        harness.sdkMessages,
-        lifecycle("started", "00000000-0000-4000-8000-000000000792"),
-      );
-      // The CLI can report the prompt completed before its turn's result.
-      yield* Queue.offer(
-        harness.sdkMessages,
-        lifecycle("completed", "00000000-0000-4000-8000-000000000793"),
-      );
-      yield* Queue.offer(
-        harness.sdkMessages,
-        claudeSdkFrame({
-          ...makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000794", result: "Done." }),
-          user_message_uuid: harness.promptUuid(0),
-        }),
-      );
-      yield* harness.awaitTerminal(1);
-      assert.equal(harness.terminalEvents()[0]?.status, "completed");
-    }).pipe(Effect.provide(layerAdapterTest)),
->>>>>>> a2321ff4f22 (feat: Stop can leave subagents running)
   );
 
   it.effect(
