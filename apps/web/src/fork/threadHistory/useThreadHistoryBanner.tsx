@@ -1,5 +1,5 @@
 /**
- * Fork (Owner): opening a thread whose history is in Azure starts its restore; this says so, and
+ * Fork: opening a thread whose history is in Azure starts its restore; this says so, and
  * says plainly when it expired or Azure was unreachable. While restoring or failed, it takes the
  * composer's activity slot in place of "Syncing messages".
  */
@@ -36,24 +36,19 @@ export function useThreadHistoryBanner(
         variant: "info",
         group: "environment",
         icon: <CloudDownloadIcon />,
-        title: gt("Restoring this thread's history"),
-        description: gt("It was moved to Azure when the thread settled."),
+        title: gt`Restoring this thread's history`,
+        description: gt`It was moved to Azure when the thread settled.`,
       };
     case "expired":
       return {
         id: "fork-thread-history",
         variant: "warning",
         icon: <CloudOffIcon />,
-        title: gt("History expired"),
+        title: gt`History expired`,
         description:
           status.offloadedAt === undefined
-            ? gt("Kept 60 days after the thread settled, then deleted from Azure.")
-            : gt(
-                "Kept 60 days after the thread settled (settled {date}), then deleted from Azure.",
-                {
-                  date: new Date(status.offloadedAt).toLocaleDateString(),
-                },
-              ),
+            ? gt`Kept 60 days after the thread settled, then deleted from Azure.`
+            : gt`Kept 60 days after the thread settled (settled ${{ date: new Date(status.offloadedAt).toLocaleDateString() }}), then deleted from Azure.`,
       };
     case "unavailable":
       return {
@@ -61,8 +56,8 @@ export function useThreadHistoryBanner(
         variant: "error",
         group: "environment",
         icon: <CloudOffIcon />,
-        title: gt("History unavailable"),
-        description: status.message ?? gt("Azure could not be reached."),
+        title: gt`History unavailable`,
+        description: status.message ?? gt`Azure could not be reached.`,
         actions: (
           <InlineButton onClick={retry}>
             <T>Retry</T>

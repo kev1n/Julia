@@ -35,7 +35,6 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as Config from "../config.ts";
-import { readDiskBytes } from "../fork/freeDisk.ts";
 import { macAgentUsage } from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 
@@ -1222,9 +1221,9 @@ const make = Effect.fn("makeHostResources")(function* () {
       );
     }
     const { disk, disks } = yield* sampleDisks;
-    const forkDisk = yield* readDiskBytes;
     return {
-      ...forkDisk,
+      ...(disk?.free == null ? {} : { freeDiskBytes: disk.free }),
+      ...(disk?.total == null ? {} : { totalDiskBytes: disk.total }),
       sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
       cpuUtilization,
       cpuCount,

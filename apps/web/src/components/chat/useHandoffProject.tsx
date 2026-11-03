@@ -26,7 +26,10 @@ export function useHandoffProject(
     thread ? { environmentId: threadRef.environmentId, projectId: thread.projectId } : null,
   );
   const projects = useProjects();
-  const cloneTargets = useAddProjectTargets(source, useLogicalProjectEnvironments(source, false));
+  const cloneTargets = useAddProjectTargets(
+    source,
+    useLogicalProjectEnvironments(source, false, false),
+  );
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
   const synced = needsProject
     ? projects.filter((project) => project.environmentId === targetId)

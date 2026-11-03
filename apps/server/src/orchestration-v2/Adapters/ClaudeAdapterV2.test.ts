@@ -3431,7 +3431,7 @@ describe("ClaudeAdapterV2 attachments, native fork & background compaction", () 
   );
 });
 
-// Fork (Owner): a full-access thread stops waiting on an unanswered dangerous-removal check.
+// Fork: a full-access thread stops waiting on an unanswered dangerous-removal check.
 describe("Full-access safety-check asks", () => {
   const DANGEROUS_RM_REASON = "Dangerous rm operation on statically-unresolvable target: $DIR/*";
 
@@ -5225,7 +5225,7 @@ describe("ClaudeAdapterV2 streaming, thinking, tool outputs, errors, usage & com
       apiErrorStatus: 429,
       terminalReason: "api_error" as const,
       expected: "Claude API rate limit reached. Try again later.",
-      // Fork (Owner): without the CLI's rate-limit evidence, even a 429 is a provider error.
+      // Fork: without the CLI's rate-limit evidence, even a 429 is a provider error.
       expectedClass: "provider_error" as const,
       expectedCode: "api_error_429",
     },

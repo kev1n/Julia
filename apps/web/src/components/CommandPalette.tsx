@@ -1918,18 +1918,18 @@ function OpenCommandPaletteDialog(props: {
   }
 
   if (moveThread.choices.length > 0) {
-    // Fork (Owner): see fork/moveThread.
+    // Fork: see fork/moveThread.
     actionItems.push({
       kind: "submenu",
       value: "action:fork-move-thread",
       searchTerms: ["move thread to another machine", "move", "machine", "mini", "handoff"],
-      title: gt("Move thread to another machine..."),
+      title: gt`Move thread to another machine...`,
       icon: <ArrowRightLeftIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <ArrowRightLeftIcon className={ADDON_ICON_CLASS} />,
       groups: [
         {
           value: "machines",
-          label: gt("Machines"),
+          label: gt`Machines`,
           items: moveThread.choices.map(({ menuId, label, environmentId }) => ({
             kind: "action" as const,
             value: `action:${menuId}`,
@@ -2279,17 +2279,14 @@ function OpenCommandPaletteDialog(props: {
   ): ReadonlyArray<CommandPaletteGroup> => [
     {
       value: PROJECT_SETUP_GROUP,
-      label: gt("Set up {project} on {machine}", {
-        project: setup.sourceProject.title,
-        machine: environmentLabelById.get(setup.environmentId) ?? setup.environmentId,
-      }),
+      label: gt`Set up ${{ project: setup.sourceProject.title }} on ${{ machine: environmentLabelById.get(setup.environmentId) ?? setup.environmentId }}`,
       items: [
         {
           kind: "action",
           value: "project-setup:folder",
           searchTerms: ["folder", "register"],
-          title: gt("Use an existing folder"),
-          description: gt("Repository already here? Choose its project folder to register it."),
+          title: gt`Use an existing folder`,
+          description: gt`Repository already here? Choose its project folder to register it.`,
           icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
           keepOpen: true,
           run: async () => {
@@ -2300,8 +2297,8 @@ function OpenCommandPaletteDialog(props: {
           kind: "action",
           value: "project-setup:clone",
           searchTerms: ["clone", "repository"],
-          title: gt("Clone repository"),
-          description: gt("Repository missing? Clone and register it on this machine."),
+          title: gt`Clone repository`,
+          description: gt`Repository missing? Clone and register it on this machine.`,
           icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
           keepOpen: true,
           run: async () => {
@@ -2938,7 +2935,7 @@ function OpenCommandPaletteDialog(props: {
           toastManager.add(
             stackedThreadToast({
               type: "error",
-              title: gt("Clone failed"),
+              title: gt`Clone failed`,
               description: errorMessage(squashAtomCommandFailure(cloneResult)),
             }),
           );
@@ -2954,7 +2951,7 @@ function OpenCommandPaletteDialog(props: {
         await startAddProjectBrowse(addProjectCloneFlow.environmentId, cloneResult.value.cwd);
         return;
       }
-      await handleAddProject(projectCwd);
+      await submitBrowseFolder(projectCwd);
       return;
     }
 
@@ -3869,25 +3866,16 @@ function OpenCommandPaletteDialog(props: {
       {projectSetup ? (
         <div className="px-4 py-2 text-sm text-muted-foreground">
           {deriveRepositoryRelativeProjectPath(projectSetup.sourceProject)
-            ? gt(
-                "Set up {project} on {machine}. Choose the {path} project folder inside the repository.",
-                {
-                  project: projectSetup.sourceProject.title,
-                  machine:
-                    environmentLabelById.get(projectSetup.environmentId) ??
-                    projectSetup.environmentId,
-                  path: deriveRepositoryRelativeProjectPath(projectSetup.sourceProject),
-                },
-              )
-            : gt(
-                "Set up {project} on {machine}. Choose its existing folder, or clone the repository first.",
-                {
-                  project: projectSetup.sourceProject.title,
-                  machine:
-                    environmentLabelById.get(projectSetup.environmentId) ??
-                    projectSetup.environmentId,
-                },
-              )}
+            ? gt`Set up ${{ project: projectSetup.sourceProject.title }} on ${{
+                machine:
+                  environmentLabelById.get(projectSetup.environmentId) ??
+                  projectSetup.environmentId,
+              }}. Choose the ${{ path: deriveRepositoryRelativeProjectPath(projectSetup.sourceProject) }} project folder inside the repository.`
+            : gt`Set up ${{ project: projectSetup.sourceProject.title }} on ${{
+                machine:
+                  environmentLabelById.get(projectSetup.environmentId) ??
+                  projectSetup.environmentId,
+              }}. Choose its existing folder, or clone the repository first.`}
         </div>
       ) : null}
       {newProjectPathPreview !== null ? (

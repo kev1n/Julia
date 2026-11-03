@@ -1697,7 +1697,7 @@ const make = Effect.gen(function* () {
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
         const elsewhere = yield* threadsElsewhereInFolder(liveKeys);
         if (elsewhere > 0) return keep(`shared by ${members.length + elsewhere} threads`);
-        // Fork (Owner): threads sharing a worktree without a subagent lineage,
+        // Fork: threads sharing a worktree without a subagent lineage,
         // such as helper threads, are judged together instead of always kept.
         const owner = worktreeOwner(members);
         if (project === undefined) return keep("project is unavailable");

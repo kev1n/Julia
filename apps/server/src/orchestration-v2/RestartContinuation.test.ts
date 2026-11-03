@@ -149,7 +149,7 @@ it("continues a live turn whose session the adapter never marked running", () =>
     assert.isUndefined(restartContinuationRun(withSessionStatus(status), now), status);
 });
 
-// Fork (Owner): recovery queues this only for work that was live (fork/restartWake.ts), so
+// Fork: recovery queues this only for work that was live (fork/restartWake.ts), so
 // delivery wakes the settled run with the note alone.
 it.effect.each(["completed", "waiting", "cancelled"] as const)(
   "wakes a %s run whose provider turn settled with the note of the work it lost",
@@ -569,7 +569,7 @@ it.effect.each([
   ["completed", ProjectId.make("restart-project"), awaitedBuild, true, ""],
   ["completed", ProjectId.make("restart-project"), awaitedTaskBuild, true, ""],
 ] as const)(
-  // Fork (Owner): the work's session is live, so a shell wakes the run too (fork/restartWake.ts).
+  // Fork: the work's session is live, so a shell wakes the run too (fork/restartWake.ts).
   "cleans up background work of a $0 run in project $1 and wakes it$4",
   ([status, projectId, background, wakes, followUp]) =>
     Effect.gen(function* () {

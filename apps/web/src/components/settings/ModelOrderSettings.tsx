@@ -1,5 +1,5 @@
 /**
- * Fork (Owner): ordered model lists in Settings > General; the server runs the first with usage
+ * Fork: ordered model lists in Settings > General; the server runs the first with usage
  * left: the sync's auto-fix chat (`apps/server/src/fork/autofixAccount.ts`) and limited threads
  * (`apps/server/src/fork/limitFailover.ts`).
  */
@@ -67,14 +67,12 @@ export function SyncAutofixModelsRow() {
     <ModelOrderRow
       settingKey="syncAutofixModelSelections"
       searchId="sync-autofix-models"
-      description={gt(
-        "When the fork's daily sync fails, its auto-fix chat runs the first of these models whose provider has an account with usage left, on that provider's freest account.",
-      )}
+      description={gt`When the fork's daily sync fails, its auto-fix chat runs the first of these models whose provider has an account with usage left, on that provider's freest account.`}
       labels={{
-        reset: gt("Reset auto-fix models to default"),
-        notSaved: gt("Auto-fix model not saved"),
-        picker: (position) => gt("Auto-fix model {position}", { position }),
-        remove: (position) => gt("Remove auto-fix model {position}", { position }),
+        reset: gt`Reset auto-fix models to default`,
+        notSaved: gt`Auto-fix model not saved`,
+        picker: (position) => gt`Auto-fix model ${{ position }}`,
+        remove: (position) => gt`Remove auto-fix model ${{ position }}`,
       }}
     />
   );
@@ -89,14 +87,12 @@ export function LimitFailoverRow() {
     <ModelOrderRow
       settingKey="limitFailoverModelSelections"
       searchId="limit-failover"
-      description={gt(
-        "When a turn stops on a usage limit, fork the thread into a new tab and continue there on the first of these models whose provider has another account with usage left. With none left, auto-resume and snooze apply.",
-      )}
+      description={gt`When a turn stops on a usage limit, fork the thread into a new tab and continue there on the first of these models whose provider has another account with usage left. With none left, auto-resume and snooze apply.`}
       labels={{
-        reset: gt("Reset fallback models to default"),
-        notSaved: gt("Fallback model not saved"),
-        picker: (position) => gt("Fallback model {position}", { position }),
-        remove: (position) => gt("Remove fallback model {position}", { position }),
+        reset: gt`Reset fallback models to default`,
+        notSaved: gt`Fallback model not saved`,
+        picker: (position) => gt`Fallback model ${{ position }}`,
+        remove: (position) => gt`Remove fallback model ${{ position }}`,
       }}
       listHidden={!enabled}
       toggle={
@@ -106,7 +102,7 @@ export function LimitFailoverRow() {
           onCheckedChange={(checked) =>
             updateSettings({ continueLimitedThreadsElsewhere: Boolean(checked) })
           }
-          aria-label={gt("Continue limited threads on another account")}
+          aria-label={gt`Continue limited threads on another account`}
         />
       }
     />

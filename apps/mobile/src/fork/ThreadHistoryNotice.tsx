@@ -1,5 +1,5 @@
 /**
- * Fork (Owner): the phone's notice for a settled thread whose history is in
+ * Fork: the phone's notice for a settled thread whose history is in
  * Azure. Subscribing starts the restore; the notice shows while it runs, and
  * says plainly when the history has expired or Azure could not be reached.
  * The web twin is `apps/web/src/fork/threadHistory/useThreadHistoryBanner.tsx`.
@@ -29,23 +29,15 @@ export function ThreadHistoryNotice(props: {
   if (status === null || status.state === "local") return null;
   const [title, detail] =
     status.state === "restoring"
-      ? [
-          gt("Restoring this thread's history"),
-          gt("It was moved to Azure when the thread settled."),
-        ]
+      ? [gt`Restoring this thread's history`, gt`It was moved to Azure when the thread settled.`]
       : status.state === "expired"
         ? [
-            gt("History expired"),
+            gt`History expired`,
             status.offloadedAt === undefined
-              ? gt("Kept 60 days after the thread settled, then deleted from Azure.")
-              : gt(
-                  "Kept 60 days after the thread settled (settled {date}), then deleted from Azure.",
-                  {
-                    date: new Date(status.offloadedAt).toLocaleDateString(),
-                  },
-                ),
+              ? gt`Kept 60 days after the thread settled, then deleted from Azure.`
+              : gt`Kept 60 days after the thread settled (settled ${{ date: new Date(status.offloadedAt).toLocaleDateString() }}), then deleted from Azure.`,
           ]
-        : [gt("History unavailable"), status.message ?? gt("Azure could not be reached.")];
+        : [gt`History unavailable`, status.message ?? gt`Azure could not be reached.`];
   return (
     <View className="px-4 pb-3">
       <View className="flex-row items-start gap-3 rounded-[20px] border-continuous bg-card p-4">

@@ -1,5 +1,5 @@
 /**
- * Fork (Owner): Usage > Limits as one card per subscription account. Replaces
+ * Fork: Usage > Limits as one card per subscription account. Replaces
  * the rows of upstream's per-provider ledger (`UsageLimitLedger`) inside
  * `UsageLimitsSection`; the data and reset credits come from the same shared helpers.
  */
@@ -45,11 +45,8 @@ function WindowRow({
       </span>
       <span className="col-span-3 text-2xs text-muted-foreground tabular-nums sm:col-span-1">
         {window.resetsAt === null
-          ? gt("no reset reported")
-          : gt("resets in {duration} · {clock}", {
-              duration: formatDuration(window.resetsAt - now, m),
-              clock: formatClock(window.resetsAt),
-            })}
+          ? gt`no reset reported`
+          : gt`resets in ${{ duration: formatDuration(window.resetsAt - now, m) }} · ${{ clock: formatClock(window.resetsAt) }}`}
       </span>
     </div>
   );

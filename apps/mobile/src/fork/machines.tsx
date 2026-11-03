@@ -1,5 +1,5 @@
 /**
- * Fork (Owner): Usage > Machines on the phone. Cards come from the web fork's `machineCards.ts`;
+ * Fork: Usage > Machines on the phone. Cards come from the web fork's `machineCards.ts`;
  * this file reads the atoms and draws. Polls each server every 5 seconds only while the tab is on
  * screen and the app is in front, so the tab has no pull to refresh.
  */
@@ -125,7 +125,7 @@ function MeterRow(props: { readonly label: string; readonly meter: Meter | null 
       </View>
       <Text className="text-xs tabular-nums text-foreground-tertiary">
         {meter?.detail ??
-          gt("not reported", { $context: "a machine reading the server does not send" })}
+          gt({ context: "a machine reading the server does not send" })`not reported`}
       </Text>
     </View>
   );
@@ -163,8 +163,8 @@ export function MachinesSection(props: {
           {card.kind === "online" ? (
             <View className="gap-3">
               <MeterRow label="CPU" meter={card.cpu} />
-              <MeterRow label={gt("Memory", { $context: "RAM usage meter" })} meter={card.memory} />
-              <MeterRow label={gt("Disk", { $context: "disk usage meter" })} meter={card.disk} />
+              <MeterRow label={gt({ context: "RAM usage meter" })`Memory`} meter={card.memory} />
+              <MeterRow label={gt({ context: "disk usage meter" })`Disk`} meter={card.disk} />
             </View>
           ) : card.kind === "loading" ? (
             <Text className="text-xs text-foreground-muted">

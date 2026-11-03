@@ -27,10 +27,21 @@ vi.mock("../../hooks/useSettings", () => ({
 }));
 vi.mock("gt-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("gt-react")>()),
-  useGT:
-    () =>
-    (text: string, values: Record<string, unknown> = {}) =>
-      text.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key])),
+  useGT: () => {
+    type Gt = (
+      strings: TemplateStringsArray | { context: string },
+      ...values: Array<Record<string, unknown>>
+    ) => string | Gt;
+    const gt: Gt = (strings, ...values) =>
+      "raw" in strings
+        ? strings.reduce(
+            (text, part, index) =>
+              text + part + (index < values.length ? String(Object.values(values[index]!)[0]) : ""),
+            "",
+          )
+        : gt;
+    return gt;
+  },
   useMessages: () => (text: string) => text,
   T: ({ children }: { children: ReactNode }) => children,
   Var: ({ children }: { children: ReactNode }) => children,
@@ -52,7 +63,7 @@ vi.mock("./addProviderEverywhere", () => ({
   useAddProviderEverywhere: () => ({
     enabled: true,
     setEnabled: vi.fn(),
-    otherLabels: ["mac-a"],
+    otherLabels: ["studio-a"],
     addToOtherMachines: state.fanOut,
   }),
 }));
@@ -77,8 +88,8 @@ function render() {
   hooks.beginRender();
   return AddProviderInstanceDialog({
     open: true,
-    environmentId: EnvironmentId.make("build-mac"),
-    environmentLabel: "build-mac",
+    environmentId: EnvironmentId.make("studio-b"),
+    environmentLabel: "studio-b",
     onOpenChange: state.close,
   });
 }

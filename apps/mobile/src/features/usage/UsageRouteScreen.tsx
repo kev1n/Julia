@@ -75,7 +75,7 @@ const VIEW_OPTIONS = [
   { value: "cost", label: msg({ context: "usage view tab" })`Cost` },
   { value: "tokens", label: msg({ context: "usage view tab" })`Tokens` },
   { value: "limits", label: msg({ context: "usage view tab, subscription limits" })`Limits` },
-  // Fork (Owner): Usage > Machines
+  // Fork: Usage > Machines
   { value: "machines", label: msg({ context: "usage view tab" })`Machines` },
 ] as const satisfies readonly { value: UsageView; label: string | Msg }[];
 

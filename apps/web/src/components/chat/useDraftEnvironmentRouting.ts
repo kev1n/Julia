@@ -144,7 +144,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       (!composerHasAttachments &&
         !draftThread?.promotedTo &&
         environmentById.get(balancedId)?.connection.phase !== "connected"));
-  // Fork (Owner): kept while Auto is on, so a resolved draft can still say why.
+  // Fork: kept while Auto is on, so a resolved draft can still say why.
   const loadBalancingCandidates = automaticEnvironment
     ? logicalProjectEnvironments
         .filter((candidate) => {

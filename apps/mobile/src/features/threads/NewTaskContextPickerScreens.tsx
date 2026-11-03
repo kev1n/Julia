@@ -66,7 +66,7 @@ function EnvironmentPickerRow(props: {
   isLast: boolean;
   onPress: () => void;
   onTogglePinned: () => void;
-  /** Fork (Owner): the machine's CPU, memory and disk. */
+  /** Fork: the machine's CPU, memory and disk. */
   subtitle?: string | undefined;
 }) {
   const gt = useGT();
@@ -219,7 +219,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   const { onSetEnvironmentPinned } = useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  // Fork (Owner): each machine's live CPU, memory and disk under its name.
+  // Fork: each machine's live CPU, memory and disk under its name.
   const focused = useIsFocused();
   const machineUsage = useMachineSummaries(focused);
   const pinnedEnvironments = flow.environments.filter((environment) => environment.isPinned);

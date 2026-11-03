@@ -1,5 +1,5 @@
 /**
- * Fork (Owner): Usage > Machines. One card per paired environment with its
+ * Fork: Usage > Machines. One card per paired environment with its
  * picture, name and three bars (CPU, memory used of total, disk used of total).
  */
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -25,7 +25,7 @@ function MeterRow({ label, meter }: { readonly label: string; readonly meter: Me
       </span>
       <span className="col-start-2 col-end-4 text-2xs text-muted-foreground tabular-nums">
         {meter?.detail ??
-          gt("not reported", { $context: "a machine reading the server does not send" })}
+          gt({ context: "a machine reading the server does not send" })`not reported`}
       </span>
     </div>
   );
@@ -61,8 +61,8 @@ export function MachinesView({
           {card.kind === "online" ? (
             <div className="flex flex-col gap-2">
               <MeterRow label="CPU" meter={card.cpu} />
-              <MeterRow label={gt("Memory", { $context: "RAM usage meter" })} meter={card.memory} />
-              <MeterRow label={gt("Disk", { $context: "disk usage meter" })} meter={card.disk} />
+              <MeterRow label={gt({ context: "RAM usage meter" })`Memory`} meter={card.memory} />
+              <MeterRow label={gt({ context: "disk usage meter" })`Disk`} meter={card.disk} />
             </div>
           ) : card.kind === "loading" ? (
             <p className="text-xs text-muted-foreground">
