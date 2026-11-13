@@ -36,7 +36,7 @@ export interface SignInMachine {
  * the instance gets it from the source machine's entry, and a shared token is
  * removed first because it would override the new login.
  */
-export function useClaudeSignInEverywhere(
+function useClaudeSignInEverywhere(
   sourceEnvironmentId: EnvironmentId,
   instanceId: ProviderInstanceId,
 ) {
@@ -62,12 +62,12 @@ export function useClaudeSignInEverywhere(
     const environment = environments.find((entry) => entry.environmentId === environmentId);
     const source = environments.find((entry) => entry.environmentId === sourceEnvironmentId);
     const instances = environment?.serverConfig?.settings.providerInstances;
-    if (!instances) return gt("This machine is offline.");
+    if (!instances) return gt`This machine is offline.`;
     const existing = instances[instanceId];
     const sourceInstance = source?.serverConfig?.settings.providerInstances[instanceId];
     let instance: ProviderInstanceConfig | undefined;
     if (!existing) {
-      if (!sourceInstance) return gt("This account is missing on the source machine.");
+      if (!sourceInstance) return gt`This account is missing on the source machine.`;
       // Only the slot is copied; the source's secrets are redacted anyway.
       const { environment: _secrets, ...rest } = sourceInstance;
       instance = rest;
@@ -88,13 +88,13 @@ export function useClaudeSignInEverywhere(
           },
         },
       });
-      if (saved._tag !== "Success") return gt("Could not prepare this account here.");
+      if (saved._tag !== "Success") return gt`Could not prepare this account here.`;
     }
     const started = await startProviderAuth({
       environmentId,
       input: { instanceId, methodId: "claudeai" },
     });
-    return started._tag === "Success" ? null : gt("Could not start sign-in here.");
+    return started._tag === "Success" ? null : gt`Could not start sign-in here.`;
   };
 
   return { machines, signIn };
@@ -202,7 +202,7 @@ function MachineSignInRow({
     openedFlow.current = auth.flowId;
     void ensureLocalApi()
       .shell.openExternal(url)
-      .catch(() => setError(gt("Could not open the sign-in page. Use Open.")));
+      .catch(() => setError(gt`Could not open the sign-in page. Use Open.`));
   }, [auth?.flowId, url, gt]);
 
   async function submit() {
@@ -220,27 +220,27 @@ function MachineSignInRow({
     });
     setPending(false);
     if (result._tag === "Success") setCode("");
-    else setError(gt("Could not send the code. Retry sign-in."));
+    else setError(gt`Could not send the code. Retry sign-in.`);
   }
 
   const status = machine.skipped
     ? machine.skipped === "offline"
-      ? gt("Skipped (offline).")
-      : gt("Skipped (no permission).")
+      ? gt`Skipped (offline).`
+      : gt`Skipped (no permission).`
     : startError
       ? startError
       : startError === undefined || !auth || auth.phase === "idle" || auth.phase === "starting"
-        ? gt("Starting sign-in…")
+        ? gt`Starting sign-in…`
         : auth.phase === "waiting"
           ? url
-            ? gt("Open the sign-in page, then paste its code.")
-            : gt("Waiting for Claude…")
+            ? gt`Open the sign-in page, then paste its code.`
+            : gt`Waiting for Claude…`
           : auth.phase === "verifying"
-            ? gt("Checking your account…")
+            ? gt`Checking your account…`
             : auth.phase === "succeeded"
-              ? gt("Signed in.")
+              ? gt`Signed in.`
               : (auth.message ??
-                (auth.phase === "cancelled" ? gt("Cancelled.") : gt("Sign-in failed.")));
+                (auth.phase === "cancelled" ? gt`Cancelled.` : gt`Sign-in failed.`));
   const canRetry =
     machine.skipped === null &&
     (typeof startError === "string" ||
@@ -260,7 +260,7 @@ function MachineSignInRow({
             onClick={() =>
               void ensureLocalApi()
                 .shell.openExternal(url)
-                .catch(() => setError(gt("Could not open the sign-in page.")))
+                .catch(() => setError(gt`Could not open the sign-in page.`))
             }
           >
             <T context="verb, opens the sign-in page">Open</T>
@@ -293,8 +293,8 @@ function MachineSignInRow({
         >
           <Input
             size="sm"
-            aria-label={gt("Sign-in code for {machine}", { machine: machine.label })}
-            placeholder={gt("Paste code")}
+            aria-label={gt`Sign-in code for ${{ machine: machine.label }}`}
+            placeholder={gt`Paste code`}
             autoComplete="off"
             value={code}
             disabled={pending}
