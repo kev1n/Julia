@@ -115,7 +115,7 @@ export function useProactivePanels(input: {
         threadRef,
         pullRequestSurface(withPullRequestUrlHost(linkedThreadPullRequest)),
         userActionRevision,
-        true,
+        { activateExisting: true },
       );
     }
     if (!clientSettingsHydrated) return;
@@ -182,6 +182,7 @@ export function useProactivePanels(input: {
             ...(proactivePullRequestsKey === null ? {} : { key: proactivePullRequestsKey }),
           },
           userActionRevision,
+          { offerKey: proactivePullRequestsKey ?? undefined },
         );
       } else if (
         !followSelectedPullRequest &&
@@ -192,6 +193,7 @@ export function useProactivePanels(input: {
           threadRef,
           pullRequestSurface(withPullRequestUrlHost(linkedThreadPullRequest)),
           userActionRevision,
+          { offerKey: proactivePullRequestsKey ?? undefined },
         );
       }
     }
