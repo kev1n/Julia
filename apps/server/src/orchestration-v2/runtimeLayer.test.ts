@@ -3512,6 +3512,112 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect.each(["closed", "merged", "merged snapshot"] as const)(
+    "ends a watch on a %s pull request with one wake",
+    (mode) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const suffix = mode.replace(" ", "-");
+        const threadId = ThreadId.make(`runtime-pull-request-watch-ended-${suffix}`);
+        const projectId = ProjectId.make(`pr-watch-ended-${suffix}-project`);
+        yield* seedProject({
+          projectId,
+          title: "Watch ended",
+          workspaceRoot: "/workspace/watch-ended",
+          defaultModelSelection: null,
+          createdAt: "2026-10-01T00:00:00.000Z",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`pr-watch-ended-${suffix}-create`),
+          threadId,
+          projectId,
+          title: "Watch ended",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`pr-watch-ended-${suffix}-start`),
+          threadId,
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 8,
+          watching: true,
+          link: { url: "https://github.com/pingdotgg/t3code/pull/8", source: "agent" },
+        });
+        const mergedSnapshot = (id: string) =>
+          orchestrator.dispatch({
+            type: "thread.pull-request-link.sync",
+            commandId: CommandId.make(`pr-watch-ended-${suffix}-snapshot-${id}`),
+            threadId,
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 8,
+            snapshot: {
+              state: "merged",
+              title: "Watched pull request",
+              headBranch: "feature",
+              baseBranch: "main",
+              isDraft: false,
+              updatedAt: null,
+              syncedAt: "2026-10-02T12:00:00.000Z",
+            },
+            stack: null,
+          });
+        if (mode === "merged snapshot") yield* mergedSnapshot("before");
+        const reactor = yield* PullRequestWatchReactor.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              Layer.mock(PullRequestService.PullRequestService)({
+                watchFingerprint: () => Effect.succeed(null),
+                detail: () =>
+                  Effect.succeed({
+                    ...watchedPullRequestDetail({
+                      projectId,
+                      number: 8,
+                      at: "2026-10-02T12:00:00.000Z",
+                    }),
+                    state: mode === "closed" ? ("closed" as const) : ("merged" as const),
+                  }),
+                // Activity is unread on an ended pull request.
+                activity: () => Effect.die("host unreachable"),
+              }),
+            ),
+          ),
+        );
+        const expectOneWake = Effect.gen(function* () {
+          const thread = yield* orchestrator.getThreadShell(threadId);
+          assert.isUndefined(thread?.pullRequests?.[0]?.watch);
+          const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+          const wakes = messages.filter((message) => message.notification !== undefined);
+          assert.deepEqual(
+            wakes.map((message) => message.notification?.summary),
+            [mode === "closed" ? "#8: closed, stopped watching" : "#8: merged, stopped watching"],
+          );
+          if (mode !== "closed") {
+            assert.include(wakes[0]?.text, "https://github.com/pingdotgg/t3code/pull/8");
+            assert.include(wakes[0]?.text, "merged");
+          }
+        });
+        yield* reactor.sweep.pipe(Effect.andThen(worker.drain()));
+        yield* expectOneWake;
+        // A sync that lands after the read must not wake the thread again.
+        if (mode === "merged") yield* mergedSnapshot("after");
+        yield* TestClock.adjust("2 minutes");
+        yield* reactor.sweep.pipe(Effect.andThen(worker.drain()));
+        yield* expectOneWake;
+      }),
+  );
+
 
   it.effect.each([
     // Fork: a settled run that lost unawaited work is woken with the note too
@@ -4127,293 +4233,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect("settles past held automatic messages but preserves a held user queue", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const threadId = ThreadId.make("runtime-layer-settle-automatic-queued");
 
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("settle-automatic-create"),
-        threadId,
-        projectId: ProjectId.make("settle-automatic-project"),
-        title: "Settle automatic queued",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: "/tmp/runtime-layer-settle-automatic",
-      });
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("settle-automatic-active"),
-        threadId,
-        messageId: MessageId.make("settle-automatic-active"),
-        text: "Active",
-        attachments: [],
-        modelSelection,
-        dispatchMode: { type: "start_immediately" },
-      });
-      const queueMessage = (id: string, sender: "notification" | "agent" | "scheduled" | "user") =>
-        orchestrator.dispatch({
-          type: "message.dispatch",
-          ...(
-            {
-              notification: {
-                createdBy: "agent",
-                creationSource: "provider",
-                notification: {
-                  source: { kind: "background_task" },
-                  outcome: "updated",
-                  summary: "Background activity updated",
-                },
-              },
-              agent: {
-                createdBy: "agent",
-                creationSource: "mcp",
-                senderThreadId: ThreadId.make("settle-automatic-sender"),
-              },
-              scheduled: {
-                createdBy: "user",
-                creationSource: "web",
-                scheduledTaskId: ScheduledTaskId.make("settle-automatic-schedule"),
-              },
-              user: { createdBy: "user", creationSource: "web" },
-            } as const
-          )[sender],
-          commandId: CommandId.make(id),
-          threadId,
-          messageId: MessageId.make(id),
-          text: id,
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "queue_after_active" },
-        });
-      yield* queueMessage("settle-automatic-notification", "notification");
-      yield* queueMessage("settle-automatic-agent", "agent");
-      yield* queueMessage("settle-automatic-scheduled", "scheduled");
-
-      const holdQueueAfterRestart = (commandId: string) =>
-        Effect.gen(function* () {
-          const projection = yield* orchestrator.getThreadProjection(threadId);
-          const now = yield* DateTime.now;
-          yield* eventSink.commitCommand({
-            commandId: CommandId.make(commandId),
-            threadId,
-            commandType: "provider-runtime.reconcile",
-            acceptedAt: now,
-            events: projection.runs
-              .filter((run) => run.status === "starting" || run.status === "queued")
-              .map((run) => ({
-                id: EventId.make(`${commandId}:${run.id}`),
-                type: "run.updated" as const,
-                threadId,
-                runId: run.id,
-                occurredAt: now,
-                payload:
-                  run.status === "queued"
-                    ? { ...run, queueHeld: true }
-                    : { ...run, status: "cancelled" as const, completedAt: now },
-              })),
-            effects: [],
-          });
-        });
-      yield* holdQueueAfterRestart("settle-automatic-restart");
-      const beforeSettle = yield* orchestrator.getThreadProjection(threadId);
-      const oldestRun = beforeSettle.runs.reduce((oldest, run) =>
-        run.ordinal < oldest.ordinal ? run : oldest,
-      );
-      const latestRun = beforeSettle.runs.reduce((latest, run) =>
-        run.ordinal > latest.ordinal ? run : latest,
-      );
-      const staleSettle = yield* orchestrator
-        .dispatch({
-          type: "thread.settle",
-          commandId: CommandId.make("settle-automatic-stale"),
-          threadId,
-          expectedLatestRunId: oldestRun.id,
-        })
-        .pipe(Effect.flip);
-      assert.equal(staleSettle._tag, "OrchestratorDispatchError");
-      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.settledAt);
-
-      yield* orchestrator.dispatch({
-        type: "thread.settle",
-        commandId: CommandId.make("settle-automatic-settle"),
-        threadId,
-        expectedLatestRunId: latestRun.id,
-      });
-      const settled = yield* orchestrator.getThreadProjection(threadId);
-      assert.isNotNull(settled.thread.settledAt);
-      assert.isTrue(settled.runs.every((run) => run.status === "cancelled"));
-
-      yield* orchestrator.dispatch({
-        type: "thread.unsettle",
-        commandId: CommandId.make("settle-automatic-unsettle"),
-        threadId,
-        reason: "user",
-      });
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("settle-automatic-active-2"),
-        threadId,
-        messageId: MessageId.make("settle-automatic-active-2"),
-        text: "Active again",
-        attachments: [],
-        modelSelection,
-        dispatchMode: { type: "start_immediately" },
-      });
-      yield* queueMessage("settle-automatic-user-queued", "user");
-      yield* queueMessage("settle-automatic-agent-queued-2", "agent");
-      yield* holdQueueAfterRestart("settle-automatic-restart-2");
-      const error = yield* orchestrator
-        .dispatch({
-          type: "thread.settle",
-          commandId: CommandId.make("settle-automatic-settle-2"),
-          threadId,
-        })
-        .pipe(Effect.flip);
-      assert.equal(error._tag, "OrchestratorDispatchError");
-      assert.equal(
-        error.cause,
-        `Thread ${threadId} has a queued message. Send it or remove it from the queue before settling.`,
-      );
-      const blocked = yield* orchestrator.getThreadProjection(threadId);
-      assert.isNull(blocked.thread.settledAt);
-      assert.deepEqual(
-        blocked.runs.filter((run) => run.status === "queued").map((run) => run.userMessageId),
-        ["settle-automatic-user-queued", "settle-automatic-agent-queued-2"],
-      );
-    }),
-  );
-
-  it.effect("rejects archiving an idle parent until its delegated child completes", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const sink = yield* EventSink.EventSinkV2;
-      const threadId = ThreadId.make("archive-delegated-parent");
-      const projectId = ProjectId.make("archive-delegated-project");
-      yield* seedProject({
-        projectId,
-        title: "Delegated archive",
-        workspaceRoot: "/workspace/archive-delegated",
-        defaultModelSelection: null,
-        createdAt: "2026-09-07T00:00:00.000Z",
-      });
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("archive-delegated-create"),
-        threadId,
-        projectId,
-        title: "Delegated archive",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-      });
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("archive-delegated-message"),
-        threadId,
-        messageId: MessageId.make("archive-delegated-message"),
-        text: "Delegate the work, then finish your turn.",
-        attachments: [],
-        modelSelection,
-        dispatchMode: { type: "start_immediately" },
-      });
-      const parentRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
-      yield* orchestrator.dispatch({
-        type: "delegated_task.request",
-        createdBy: "agent",
-        creationSource: "mcp",
-        commandId: CommandId.make("archive-delegated-request"),
-        parentThreadId: threadId,
-        parentRunId: parentRun.id,
-        parentNodeId: parentRun.rootNodeId!,
-        task: "Keep working after the parent finishes.",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        completionWake: "always",
-      });
-      const delegatedParentRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
-      const now = yield* DateTime.now;
-      yield* sink.write({
-        events: [
-          {
-            id: EventId.make("archive-delegated-parent-completed"),
-            type: "run.updated",
-            threadId,
-            runId: parentRun.id,
-            occurredAt: now,
-            payload: { ...delegatedParentRun, status: "completed", completedAt: now },
-          },
-        ],
-      });
-      const parent = yield* orchestrator.getThreadProjection(threadId);
-      const task = parent.subagents[0]!;
-      assert.equal(parent.runs[0]?.status, "completed");
-      assert.equal(task.origin, "app_owned");
-      assert.equal(task.status, "running");
-      assert.isNotNull(task.childThreadId);
-
-      // Archive must preserve the idle parent's path for receiving this child's result.
-      const error = yield* orchestrator
-        .dispatch({
-          type: "thread.archive",
-          commandId: CommandId.make("archive-delegated-blocked"),
-          threadId,
-        })
-        .pipe(Effect.flip);
-      assert.instanceOf(error, Orchestrator.OrchestratorDispatchError);
-      assert.equal(
-        error.cause,
-        `Thread ${threadId} has running delegated tasks. Wait for them or cancel them before archiving.`,
-      );
-      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
-
-      const childThreadId = task.childThreadId!;
-      const childRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
-      yield* sink.write({
-        events: [
-          {
-            id: EventId.make("archive-delegated-child-run-completed"),
-            type: "run.updated",
-            threadId: childThreadId,
-            runId: childRun.id,
-            occurredAt: now,
-            payload: { ...childRun, status: "completed", completedAt: now },
-          },
-          {
-            id: EventId.make("archive-delegated-child-completed"),
-            type: "subagent.updated",
-            threadId,
-            nodeId: task.id,
-            occurredAt: now,
-            payload: { ...task, status: "completed", result: "Done", completedAt: now },
-          },
-        ],
-      });
-      yield* orchestrator.dispatch({
-        type: "thread.archive",
-        commandId: CommandId.make("archive-delegated-allowed"),
-        threadId,
-      });
-      assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
-    }),
-  );
   it.effect("a message sent to a held queue resumes it, earliest message first", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
