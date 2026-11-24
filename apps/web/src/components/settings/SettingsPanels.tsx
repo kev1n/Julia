@@ -879,13 +879,11 @@ export function GeneralSettingsPanel() {
           serverScoped
           settingKeys={["threadAlertsEnabled"]}
           {...setting("project-thread-alerts")}
-          description={gt(
-            "Sound, notifications, and toasts when a thread finishes, fails, or needs you. Turn off for a project of unattended automation threads.",
-          )}
+          description={gt`Sound, notifications, and toasts when a thread finishes, fails, or needs you. Turn off for a project of unattended automation threads.`}
           resetAction={
             settings.threadAlertsEnabled !== DEFAULT_UNIFIED_SETTINGS.threadAlertsEnabled ? (
               <SettingResetButton
-                ariaLabel={gt("Reset thread alerts to default")}
+                ariaLabel={gt`Reset thread alerts to default`}
                 onClick={() =>
                   updateSettings({
                     threadAlertsEnabled: DEFAULT_UNIFIED_SETTINGS.threadAlertsEnabled,
@@ -901,7 +899,7 @@ export function GeneralSettingsPanel() {
               onCheckedChange={(checked) =>
                 updateSettings({ threadAlertsEnabled: Boolean(checked) })
               }
-              aria-label={gt("Thread alerts")}
+              aria-label={gt`Thread alerts`}
             />
           }
         />
@@ -2568,8 +2566,9 @@ export function AboutSettingsPanel() {
         <SettingsRow
           {...setting("privacy-policy")}
           description={
+            // Fork: nothing is collected (FORK.md, No telemetry).
             telemetryOff === undefined
-              ? gt`How we handle your data, including the pseudonymous product usage data Julia collects.`
+              ? undefined
               : gt`How we handle your data. ${{ telemetryOff }}`
           }
           control={
