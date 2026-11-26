@@ -89,10 +89,10 @@ export function useMoveThread(threadRef: ScopedThreadRef | null) {
         })
       : [];
   const disabledReason = !canOperate
-    ? gt("This connection cannot move threads.")
+    ? gt`This connection cannot move threads.`
     : thread
       ? threadMoveRefusal(thread, m)
-      : gt("This thread is no longer available.");
+      : gt`This thread is no longer available.`;
 
   async function move(environmentId: EnvironmentId, onMoved: (ref: ScopedThreadRef) => void) {
     if (!threadRef || !source || !driver || isMoving) return;
@@ -118,6 +118,7 @@ export function useMoveThread(threadRef: ScopedThreadRef | null) {
         messages: (detail?.messages ?? []).map(({ role, text }) => ({ role, text })),
         threadId: ThreadId.make(uuidv4()),
         messageId: MessageId.make(uuidv4()),
+        // oxlint-disable-next-line react/purity -- runs in the move handler, not during render
         now: Date.now(),
         creationSource: "mobile",
         receive: async (input) => {
@@ -182,7 +183,7 @@ export function useMoveThread(threadRef: ScopedThreadRef | null) {
       label: environment.entry.target.label,
       machine: resolveEnvironmentMachineKind(environment.serverConfig),
     })),
-    currentLabel: source?.entry.target.label ?? gt("This machine"),
+    currentLabel: source?.entry.target.label ?? gt`This machine`,
     disabledReason,
     isMoving,
     move,

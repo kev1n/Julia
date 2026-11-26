@@ -3338,7 +3338,7 @@ it.effect("completes a run that saw its turn end but could not write it at first
     yield* Deferred.await(firstWriteFailed);
     yield* TestClock.adjust("1 second");
     const { observed } = yield* Fiber.join(capture);
-    assert.deepEqual(observed, ["run:waiting", "pull-requests-refreshed"]);
+    assert.deepEqual(observed, ["run:completed", "pull-requests-refreshed"]);
   }),
 );
 

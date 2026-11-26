@@ -7860,6 +7860,24 @@ describe("ClaudeAdapterV2 background tasks, wakes, ScheduleWakeup, Monitor, Stop
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it("recognizes background Bash commands that wait on something finite", () => {
+    const waits = (command: string, runInBackground = true) =>
+      ClaudeAdapterV2.claudeBashCallWaitsForFinish({
+        name: "Bash",
+        input: { command, run_in_background: runInBackground },
+      });
+    assert.isTrue(waits("gh pr checks 17 --watch"));
+    assert.isTrue(waits("gh run watch 123 --exit-status"));
+    assert.isTrue(waits("sleep 300; date"));
+    assert.isFalse(waits("sleep 5 && npm run dev"));
+    assert.isTrue(waits("until gh pr checks 17 >/dev/null; do sleep 30; done"));
+    assert.isTrue(waits("while kill -0 4242; do sleep 5; done"));
+    assert.isFalse(waits("gh pr checks 17 --watch", false));
+    assert.isFalse(waits("vp run dev"));
+    assert.isFalse(waits("while true; do curl localhost:3000; sleep 5; done"));
+    assert.isFalse(waits("tail -f server.log"));
+  });
+
   it.effect(
     "preserves settled background work against session replacement until an explicit Stop",
     () =>
