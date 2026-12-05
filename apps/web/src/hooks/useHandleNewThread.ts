@@ -20,6 +20,7 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { newDraftId, newThreadId } from "../lib/utils";
+import { setChatTabOrigin } from "../components/chat/chatTabOrigins";
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -86,6 +87,15 @@ interface NewThreadWorkspaceOptions {
 // id, so it never joins unrelated chats that share its checkout.
 function newThreadChatGroupId(options: NewThreadWorkspaceOptions | undefined, threadId: ThreadId) {
   return options && "chatGroupId" in options ? options.chatGroupId : threadId;
+}
+
+// An empty new-tab draft belongs to the strip it was opened from. A plain new
+// thread must not reuse it as is, or its first send joins that strip.
+function draftLeavesItsTabStrip(
+  options: NewThreadWorkspaceOptions | undefined,
+  draft: Pick<DraftThreadState, "chatGroupId" | "threadId">,
+) {
+  return !(options && "chatGroupId" in options) && draft.chatGroupId !== draft.threadId;
 }
 
 function pickExplicitWorkspaceOptions(
@@ -322,9 +332,10 @@ export function createNewThreadHandler(router: AnyRouter) {
         let applyProjectFile: ((draftId: DraftId) => void) | null = null;
         if (hasExplicitWorkspaceOption) {
           workspaceContext = pickExplicitWorkspaceOptions(options, emptyStoredDraftThread.threadId);
-        } else if (!isDraftAlreadyOpen) {
+        } else if (!isDraftAlreadyOpen || draftLeavesItsTabStrip(options, emptyStoredDraftThread)) {
           const defaultEnvMode = resolveDefaultEnvMode();
           applyProjectFile = defaultEnvMode.applyProjectFile;
+          setChatTabOrigin(emptyStoredDraftThread.draftId, null);
           workspaceContext = {
             branch: null,
             worktreePath: null,
@@ -398,6 +409,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       // An open group draft stays that group's draft; an ordinary draft does not become one.
       latestActiveDraftThread.group?.id === group?.id &&
       latestActiveDraftThread.promotedTo == null &&
+      !draftLeavesItsTabStrip(options, latestActiveDraftThread) &&
       !composerDraftHasUserContent(getComposerDraft(currentRouteTarget.draftId))
     ) {
       if (
