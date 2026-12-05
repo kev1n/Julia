@@ -8,22 +8,44 @@ import {
   type WorkspaceChatSection,
 } from "./workspaceChatSessions.ts";
 
-it("shares tabs only within the same environment, project and checkout", () => {
-  const root = {
-    environmentId: EnvironmentId.make("local"),
-    projectId: ProjectId.make("repo"),
-    worktreePath: null,
+const root = { relationshipToParent: null, parentThreadId: null } as {
+  relationshipToParent: "fork" | "subagent" | null;
+  parentThreadId: ThreadId | null;
+  sideChat?: boolean;
+};
+
+it("groups chats by their tab strip, never by a shared checkout", () => {
+  const local = EnvironmentId.make("local");
+  const strip = { environmentId: local, id: ThreadId.make("a"), lineage: root };
+  const own = { ...strip, id: ThreadId.make("b") };
+  const tab = { ...strip, id: ThreadId.make("c"), chatGroupId: ThreadId.make("a") };
+  const threads = [strip, own, tab];
+  expect(workspaceChatKey(tab, threads)).toBe(workspaceChatKey(strip, threads));
+  expect(workspaceChatKey(own, threads)).not.toBe(workspaceChatKey(strip, threads));
+  expect(
+    workspaceChatKey({ ...tab, environmentId: EnvironmentId.make("remote") }, threads),
+  ).not.toBe(workspaceChatKey(strip, threads));
+});
+
+it("keeps a fork made before chats carried a strip in its parent's strip", () => {
+  const local = EnvironmentId.make("local");
+  const parent = { environmentId: local, id: ThreadId.make("parent"), lineage: root };
+  const fork = {
+    environmentId: local,
+    id: ThreadId.make("fork"),
+    lineage: { relationshipToParent: "fork" as const, parentThreadId: parent.id },
   };
-  const worktree = { ...root, worktreePath: "/repo/worktrees/feature" };
-  expect(workspaceChatKey({ ...worktree, worktreePath: worktree.worktreePath + "/" })).toBe(
-    workspaceChatKey(worktree),
-  );
-  expect(workspaceChatKey(worktree)).not.toBe(workspaceChatKey(root));
-  expect(workspaceChatKey({ ...worktree, environmentId: EnvironmentId.make("remote") })).not.toBe(
-    workspaceChatKey(worktree),
-  );
-  expect(workspaceChatKey({ ...worktree, projectId: ProjectId.make("other-repo") })).not.toBe(
-    workspaceChatKey(worktree),
+  const forkOfFork = {
+    ...fork,
+    id: ThreadId.make("fork of fork"),
+    lineage: { relationshipToParent: "fork" as const, parentThreadId: fork.id },
+  };
+  const threads = [parent, fork, forkOfFork];
+  expect(workspaceChatKey(fork, threads)).toBe(workspaceChatKey(parent, threads));
+  expect(workspaceChatKey(forkOfFork, threads)).toBe(workspaceChatKey(parent, threads));
+  // An archived parent is gone from the list; its forks still share one strip.
+  expect(workspaceChatKey(fork, [fork, forkOfFork])).toBe(
+    workspaceChatKey(forkOfFork, [fork, forkOfFork]),
   );
 });
 
@@ -36,6 +58,8 @@ function chatDefaults(id: string) {
     environmentId: EnvironmentId.make("local"),
     projectId: ProjectId.make("repo"),
     id: ThreadId.make(id),
+    chatGroupId: ThreadId.make("strip") as ThreadId | undefined,
+    lineage: root,
     title: id,
     worktreePath: "/repo/feature" as string | null,
     createdAt: "2026-10-07T10:00:00Z",
@@ -73,7 +97,7 @@ it("moves the session on a send in any tab, not on an assistant update or tab se
   const original = chat("original", { latestUserMessageAt: "2026-10-07T11:00:00Z" });
   const followup = chat("followup", { createdAt: "2026-10-07T10:30:00Z" });
   const other = chat("other", {
-    worktreePath: "/repo/other",
+    chatGroupId: ThreadId.make("other"),
     latestUserMessageAt: "2026-10-07T12:00:00Z",
   });
   const group = (threads: (typeof original)[]) =>
@@ -113,50 +137,46 @@ it("keeps all tabs together across lifecycle shelves and settles only when all a
   expect(group([settled, { ...working, section: "pinned" }, active])[0]?.section).toBe("pinned");
 });
 
-it("does not merge sessions from different environments, projects, or checkouts", () => {
+it("does not merge chats that only share an environment, project or checkout", () => {
   const first = chat("first");
   const threads = [
     first,
-    chat("same checkout", { worktreePath: "/repo/feature/" }),
+    chat("same strip", { worktreePath: "/repo/elsewhere" }),
     chat("remote", { environmentId: EnvironmentId.make("remote") }),
-    chat("other project", { projectId: ProjectId.make("other") }),
-    chat("root", { worktreePath: null }),
+    chat("own strip", { chatGroupId: undefined }),
+    chat("agent-made", { chatGroupId: ThreadId.make("agent-made") }),
   ];
   const sessions = groupWorkspaceChatSessions(threads, null, (thread) => thread.section);
   expect(sessions).toHaveLength(4);
-  expect(sessions.find((session) => session.key === workspaceChatKey(first))?.chats).toHaveLength(
-    2,
-  );
+  expect(
+    sessions.find((session) => session.key === workspaceChatKey(first, threads))?.chats,
+  ).toHaveLength(2);
 });
 
-it("keeps a new-thread fork separate on the same checkout, and its tab forks together", () => {
+it("keeps a new-thread fork separate, and its tab forks together", () => {
   const source = chat("source");
   const tab = chat("tab fork");
-  const thread = { ...chat("thread fork"), chatGroupId: ThreadId.make("thread fork") };
-  const nestedTab = { ...chat("nested tab"), chatGroupId: thread.chatGroupId };
-  const nestedThread = { ...chat("nested thread"), chatGroupId: ThreadId.make("nested thread") };
-  const groups = groupWorkspaceChatSessions(
-    [source, tab, thread, nestedTab, nestedThread],
-    null,
-    (item) => item.section,
-  );
+  const thread = chat("thread fork", { chatGroupId: ThreadId.make("thread fork") });
+  const nestedTab = chat("nested tab", { chatGroupId: thread.chatGroupId });
+  const nestedThread = chat("nested thread", { chatGroupId: ThreadId.make("nested thread") });
+  const all = [source, tab, thread, nestedTab, nestedThread];
+  const groups = groupWorkspaceChatSessions(all, null, (item) => item.section);
   expect(groups).toHaveLength(3);
-  expect(groups.find((group) => group.key === workspaceChatKey(source))?.chats).toEqual([
+  expect(groups.find((group) => group.key === workspaceChatKey(source, all))?.chats).toEqual([
     source,
     tab,
   ]);
-  expect(groups.find((group) => group.key === workspaceChatKey(thread))?.chats).toEqual([
+  expect(groups.find((group) => group.key === workspaceChatKey(thread, all))?.chats).toEqual([
     nestedTab,
     thread,
   ]);
-  expect(workspaceChatKey(nestedThread)).not.toBe(workspaceChatKey(thread));
+  expect(workspaceChatKey(nestedThread, all)).not.toBe(workspaceChatKey(thread, all));
 });
 
-it("lists one strip's open chats, leaving out archived chats, subagents and other checkouts", () => {
+it("lists one strip's open chats, leaving out archived chats, subagents, side chats and other strips", () => {
   const tab = (id: string, overrides: Partial<ReturnType<typeof chatDefaults>> = {}) => ({
     ...chat(id, overrides),
     archivedAt: null as string | null,
-    lineage: { relationshipToParent: null as "subagent" | "fork" | null },
   });
   const first = tab("first");
   const second = tab("second", { createdAt: "2026-10-07T11:00:00Z" });
@@ -164,8 +184,9 @@ it("lists one strip's open chats, leaving out archived chats, subagents and othe
     second,
     first,
     { ...tab("archived"), archivedAt: "2026-10-07T12:00:00Z" },
-    { ...tab("subagent"), lineage: { relationshipToParent: "subagent" as const } },
-    tab("other checkout", { worktreePath: "/repo/other" }),
+    tab("subagent", { lineage: { ...root, relationshipToParent: "subagent" } }),
+    tab("side chat", { lineage: { ...root, sideChat: true } }),
+    tab("other strip", { chatGroupId: ThreadId.make("other") }),
   ];
-  expect(workspaceChatTabs(threads, workspaceChatKey(first))).toEqual([first, second]);
+  expect(workspaceChatTabs(threads, first)).toEqual([first, second]);
 });

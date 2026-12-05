@@ -206,6 +206,7 @@ export interface EnvironmentThreadShell {
   readonly branch: string | null;
   readonly worktreePath: string | null;
   readonly chatGroupId?: ThreadId | undefined;
+  readonly tabClosedAt?: string | null | undefined;
   readonly lineage: OrchestrationV2ThreadShell["lineage"];
   readonly forkedFrom: OrchestrationV2ThreadShell["forkedFrom"];
   readonly linkOrigin: OrchestrationV2ThreadShell["linkOrigin"] | null;
@@ -409,6 +410,7 @@ export function presentThreadShell(
     branch: thread.branch,
     worktreePath: thread.worktreePath,
     chatGroupId: thread.chatGroupId,
+    tabClosedAt: thread.tabClosedAt === undefined ? null : nullableIso(thread.tabClosedAt),
     pullRequests,
     linkedPullRequest: thread.linkedPullRequest ?? null,
     branchPullRequest:

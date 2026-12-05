@@ -63,6 +63,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import {
   groupWorkspaceChatSessions,
+  sessionSortAnchor,
   type WorkspaceChatSection,
 } from "@t3tools/client-runtime/state/workspace-chat-sessions";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
@@ -803,14 +804,33 @@ export function buildThreadListV2Items(input: {
   );
   const tabsOf = (thread: EnvironmentThreadShell) =>
     sessionByThread.get(thread)?.chats ?? [thread];
-  const partition =
+  // Switching tabs must not move a session, so each strip sorts by its anchor.
+  const shownBySortProxy = new Map<EnvironmentThreadShell, EnvironmentThreadShell>();
+  const sectionByProxy = new Map<EnvironmentThreadShell, WorkspaceChatSection>();
+  for (const thread of ungrouped.visibleThreads) {
+    const session = sessionByThread.get(thread);
+    if (!session) continue;
+    const proxy = sessionSortAnchor(session);
+    shownBySortProxy.set(proxy, thread);
+    sectionByProxy.set(proxy, session.section);
+  }
+  const shown = (list: readonly EnvironmentThreadShell[]) =>
+    list.map((thread) => shownBySortProxy.get(thread) ?? thread);
+  const sorted =
     sessionByThread.size === ungrouped.visibleThreads.length
       ? ungrouped
       : partitionThreadList({
           ...partitionInput,
-          threads: ungrouped.visibleThreads.filter((thread) => sessionByThread.has(thread)),
-          overrideThread: (thread) => ({ section: sessionByThread.get(thread)!.section, thread }),
+          threads: [...sectionByProxy.keys()],
+          overrideThread: (thread) => ({ section: sectionByProxy.get(thread)!, thread }),
         });
+  const partition = {
+    pinnedThreads: shown(sorted.pinnedThreads),
+    activeThreads: shown(sorted.activeThreads),
+    workingThreads: shown(sorted.workingThreads),
+    snoozedThreads: shown(sorted.snoozedThreads),
+    settledThreads: shown(sorted.settledThreads),
+  };
 
   if (foldSearchQuery(input.searchQuery).length > 0) {
     // Searching lists every match by rank across shelves, as the palette and

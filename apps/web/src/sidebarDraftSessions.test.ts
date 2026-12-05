@@ -102,3 +102,33 @@ it("counts attachment-only drafts and keeps the count subscription stable during
     true,
   );
 });
+
+it("excludes chat-tab drafts attached to a live strip, and shows them if the strip is gone", () => {
+  const standalone = start("standalone");
+  useComposerDraftStore.getState().setPrompt(standalone, "Standalone work");
+  const tabDraft = DraftId.make("tab-draft");
+  const stripId = ThreadId.make("strip-owner");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(local, projectId), tabDraft, {
+      threadId: ThreadId.make("thread-tab-draft"),
+      chatGroupId: stripId,
+      createdAt: "2026-10-07T12:05:00.000Z",
+    });
+  useComposerDraftStore.getState().setPrompt(tabDraft, "Second tab prompt");
+
+  const liveStripKeys = new Set([JSON.stringify([local, stripId])]);
+  expect(
+    selectSidebarDraftSessionKeys(useComposerDraftStore.getState(), {
+      ...all,
+      routeDraftId: tabDraft,
+      liveStripKeys,
+    }),
+  ).toEqual([standalone]);
+  expect(
+    selectSidebarDraftSessionKeys(useComposerDraftStore.getState(), {
+      ...all,
+      liveStripKeys: new Set(),
+    }),
+  ).toEqual([tabDraft, standalone]);
+});

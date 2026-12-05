@@ -78,6 +78,7 @@ function threadDetailToShell(
     branch: thread.branch,
     worktreePath: thread.worktreePath,
     chatGroupId: thread.chatGroupId,
+    ...(thread.tabClosedAt === undefined ? {} : { tabClosedAt: thread.tabClosedAt }),
     linkedPullRequest: thread.linkedPullRequest ?? null,
     pullRequests: thread.pullRequests,
     branchPullRequest: thread.branchPullRequest ?? null,
