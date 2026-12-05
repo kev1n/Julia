@@ -50,6 +50,7 @@ import { subagentResultForRun } from "@t3tools/provider-core/server/subagentProj
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import {
   DEFAULT_WAIT_MS,
   FleetHttpError,
@@ -385,6 +386,7 @@ export const makePeerHandlers = Effect.gen(function* () {
   const launches = launchesOption.value;
   const projects = projectsOption.value;
   const resolver = resolverOption.value;
+  const gitOption = yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver);
   const unavailable = () => fail("orchestration_error", "Thread state is unavailable.");
 
   const project = Effect.fn("remoteTasks.project")(function* (repoKey: string) {
@@ -530,6 +532,20 @@ export const makePeerHandlers = Effect.gen(function* () {
     return config === null ? null : config.userdataDir;
   };
 
+  // With no base from the parent, the project checkout's HEAD here may be weeks
+  // old (nothing pulls it), so start from the remote's default branch instead.
+  const defaultBranchStart = Effect.fn("remoteTasks.defaultBranchStart")(function* (cwd: string) {
+    const fallback = { baseRef: "HEAD", startFromOrigin: false };
+    if (Option.isNone(gitOption)) return fallback;
+    const git = gitOption.value;
+    const remote = yield* git.resolvePrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => null));
+    if (remote === null) return fallback;
+    const branch = yield* git
+      .resolveDefaultBranchName(cwd, remote)
+      .pipe(Effect.orElseSucceed(() => null));
+    return branch === null ? fallback : { baseRef: `${remote}/${branch}`, startFromOrigin: true };
+  });
+
   const acceptDelegation = Effect.fn("remoteTasks.acceptDelegation")(function* (body: unknown) {
     const input = yield* decode(PeerDelegate)(body);
     const descriptor = yield* environment.getDescriptor;
@@ -544,6 +560,12 @@ export const makePeerHandlers = Effect.gen(function* () {
         .digest("hex")
         .slice(0, 32)}`,
     );
+    const workspaceStrategy = {
+      type: "worktree" as const,
+      ...(input.baseRef !== null
+        ? { baseRef: input.baseRef, startFromOrigin: true }
+        : yield* defaultBranchStart(target.workspaceRoot)),
+    };
     const launched = yield* launches
       .launch({
         commandId,
@@ -552,15 +574,11 @@ export const makePeerHandlers = Effect.gen(function* () {
         modelSelection: selection,
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
-        workspaceStrategy: {
-          type: "worktree",
-          baseRef: input.baseRef ?? "HEAD",
-          startFromOrigin: input.baseRef !== null,
-        },
+        workspaceStrategy,
         remoteParentThreadId: ThreadId.make(input.source.threadId),
         initialMessage: {
           messageId: MessageId.make(commandId),
-          text: `[Delegated task from ${input.source.label}, thread "${input.source.title}". Your final message is sent back to that thread as the task result. You run in a fresh worktree of ${input.baseRef ?? "this checkout's HEAD"}: the parent's uncommitted or unpushed work is not here.]\n\n${input.task}`,
+          text: `[Delegated task from ${input.source.label}, thread "${input.source.title}". Your final message is sent back to that thread as the task result. You run in a fresh worktree of ${workspaceStrategy.baseRef}: the parent's uncommitted or unpushed work is not here.]\n\n${input.task}`,
           attachments: [],
         },
         createdBy: "agent",

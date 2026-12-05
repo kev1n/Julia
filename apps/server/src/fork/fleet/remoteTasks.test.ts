@@ -19,6 +19,7 @@ import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import type { FleetSnapshot } from "./model.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import { makePeerHandlers, remoteChildrenToSettle } from "./remoteTasks.ts";
 
 const REPO = "github.com/example/t3code";
@@ -141,6 +142,29 @@ describe("delegated tasks on another machine", () => {
       expect(retry!.commandId).toBe(first!.commandId);
       expect(second!.commandId).not.toBe(first!.commandId);
     }).pipe(Effect.provide(child.layer));
+  });
+
+  it.effect("start from the remote's default branch when the parent sends no base", () => {
+    const child = machine([]);
+    return Effect.gen(function* () {
+      const delegate = (yield* makePeerHandlers).get("peer/delegate")!;
+      yield* delegate({ ...delegation("no-base"), baseRef: null });
+      expect(child.launches[0]?.workspaceStrategy).toEqual({
+        type: "worktree",
+        baseRef: "origin/main",
+        startFromOrigin: true,
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          child.layer,
+          Layer.mock(GitVcsDriver.GitVcsDriver)({
+            resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+            resolveDefaultBranchName: () => Effect.succeed("main"),
+          }),
+        ),
+      ),
+    );
   });
 
   it.effect("refuse a model this machine does not offer and modes above the parent's", () => {
