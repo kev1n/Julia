@@ -1,53 +1,54 @@
-import type { EnvironmentThreadShell } from "./shell.ts";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { threadRuntimeCanArchive, type EnvironmentThreadShell } from "./models.ts";
+import { canSnooze, effectiveSnoozed, threadWokeAt } from "./threadSettled.ts";
+import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { chatStripId, isChatStripTab, type ChatStripMember } from "@t3tools/shared/chatStrip";
 
-/** Tabs share a checkout and, when explicitly separated by a fork, a chat group. */
-export function workspaceChatKey(
-  thread: Pick<
-    EnvironmentThreadShell,
-    "environmentId" | "projectId" | "worktreePath" | "chatGroupId"
-  >,
-): string {
-  return JSON.stringify([
-    thread.environmentId,
-    thread.projectId,
-    thread.worktreePath?.replace(/[\\/]+$/, "") ?? null,
-    ...(thread.chatGroupId === undefined ? [] : [thread.chatGroupId]),
-  ]);
+type StripThread = ChatStripMember & Pick<EnvironmentThreadShell, "environmentId">;
+
+/** Keys each chat by its tab strip (`chatStripId`), resolving older forks
+ * through `threads`. Membership is explicit: sharing a checkout never makes
+ * two chats tabs of each other. */
+function workspaceChatKeyer(threads: readonly StripThread[]) {
+  const stripOf = workspaceChatStripResolver(threads);
+  return (thread: StripThread): string => JSON.stringify([thread.environmentId, stripOf(thread)]);
 }
 
-/** Every open chat in one tab strip (by `workspaceChatKey`), oldest first.
- * The strip is one thread to the user, so lifecycle actions move all of it. */
+function workspaceChatStripResolver(threads: readonly StripThread[]) {
+  const byId = new Map<string, StripThread>();
+  for (const thread of threads) byId.set(JSON.stringify([thread.environmentId, thread.id]), thread);
+  return (thread: StripThread): ThreadId =>
+    chatStripId(thread, (id) => byId.get(JSON.stringify([thread.environmentId, id])));
+}
+
+export function workspaceChatKey(thread: StripThread, threads: readonly StripThread[]): string {
+  return workspaceChatKeyer(threads)(thread);
+}
+
+/** The `chatGroupId` a new tab of `thread`'s strip should carry. */
+export function workspaceChatStripId(
+  thread: StripThread,
+  threads: readonly StripThread[],
+): ThreadId {
+  return workspaceChatStripResolver(threads)(thread);
+}
+
+/** Every open chat in `thread`'s tab strip, oldest first. The strip is one
+ * thread to the user, so lifecycle actions move all of it. */
 export function workspaceChatTabs<
-  T extends WorkspaceChat &
-    Pick<EnvironmentThreadShell, "archivedAt"> & {
-      readonly lineage: Pick<EnvironmentThreadShell["lineage"], "relationshipToParent">;
-    },
->(threads: readonly T[], key: string): T[] {
+  T extends WorkspaceChat & Pick<EnvironmentThreadShell, "archivedAt">,
+>(threads: readonly T[], thread: StripThread): T[] {
+  const keyOf = workspaceChatKeyer(threads);
+  const key = keyOf(thread);
   return threads
-    .filter(
-      (chat) =>
-        chat.archivedAt === null &&
-        chat.lineage.relationshipToParent !== "subagent" &&
-        workspaceChatKey(chat) === key,
-    )
+    .filter((chat) => chat.archivedAt === null && isChatStripTab(chat) && keyOf(chat) === key)
     .sort(
       (left, right) =>
         left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
     );
 }
 
-type WorkspaceChat = Pick<
-  EnvironmentThreadShell,
-  | "environmentId"
-  | "id"
-  | "projectId"
-  | "worktreePath"
-  | "chatGroupId"
-  | "title"
-  | "createdAt"
-  | "latestUserMessageAt"
->;
+type WorkspaceChat = StripThread &
+  Pick<EnvironmentThreadShell, "title" | "createdAt" | "latestUserMessageAt">;
 
 export type WorkspaceChatSection = "pinned" | "active" | "working" | "snoozed" | "settled";
 const sectionPriority: Record<WorkspaceChatSection, number> = {
@@ -65,15 +66,17 @@ export function groupWorkspaceChatSessions<T extends WorkspaceChat>(
   activeThread: ScopedThreadRef | null,
   sectionForThread: (thread: T) => WorkspaceChatSection,
 ) {
-  const buckets = new Map<string, T[]>();
+  const stripOf = workspaceChatStripResolver(threads);
+  const buckets = new Map<string, { readonly stripId: ThreadId; readonly members: T[] }>();
   for (const thread of threads) {
-    const key = workspaceChatKey(thread);
+    const stripId = stripOf(thread);
+    const key = JSON.stringify([thread.environmentId, stripId]);
     const bucket = buckets.get(key);
-    if (bucket) bucket.push(thread);
-    else buckets.set(key, [thread]);
+    if (bucket) bucket.members.push(thread);
+    else buckets.set(key, { stripId, members: [thread] });
   }
   return [...buckets]
-    .map(([key, members]) => {
+    .map(([key, { stripId, members }]) => {
       const chats = [...members].sort(
         (left, right) =>
           left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
@@ -95,7 +98,9 @@ export function groupWorkspaceChatSessions<T extends WorkspaceChat>(
         .reduce((left, right) => (sectionPriority[right] < sectionPriority[left] ? right : left));
       return {
         key,
+        stripId,
         title: first.title,
+        primary: first,
         chats,
         thread,
         latest,
@@ -107,6 +112,67 @@ export function groupWorkspaceChatSessions<T extends WorkspaceChat>(
       (left, right) =>
         right.latestSentAt.localeCompare(left.latestSentAt) || left.key.localeCompare(right.key),
     );
+}
+
+/**
+ * The tab whose sort metadata anchors a session's row position so switching
+ * tabs never jumps the row in the sidebar on web or mobile.
+ */
+export function sessionSortAnchor<
+  T extends Pick<EnvironmentThreadShell, "pinnedAt" | "pinOrderKey" | "activeOrderKey">,
+>(session: {
+  readonly section: WorkspaceChatSection;
+  readonly chats: readonly T[];
+  readonly latest: T;
+}): T {
+  if (session.section === "pinned" && session.latest.pinnedAt == null) {
+    return session.chats.findLast((chat) => chat.pinnedAt != null) ?? session.latest;
+  }
+  if (session.section === "active" && session.latest.activeOrderKey == null) {
+    return session.chats.findLast((chat) => chat.activeOrderKey != null) ?? session.latest;
+  }
+  return session.latest;
+}
+
+/** Unified strip-level lifecycle state across all tabs in a session. */
+export function workspaceChatStripState(
+  tabs: readonly EnvironmentThreadShell[],
+  options: { readonly now: string; readonly configLoaded: boolean },
+) {
+  const { now, configLoaded } = options;
+  const isPinned = tabs.some((tab) => tab.pinnedAt != null);
+  const isSettled =
+    configLoaded && tabs.length > 0 && tabs.every((tab) => tab.settledOverride === "settled");
+  const snoozedTabs = configLoaded ? tabs.filter((tab) => effectiveSnoozed(tab, { now })) : [];
+  const isSnoozed =
+    configLoaded &&
+    !isPinned &&
+    snoozedTabs.length > 0 &&
+    tabs.every((tab) => tab.settledOverride === "settled" || effectiveSnoozed(tab, { now }));
+  let snoozedUntil: string | null = null;
+  for (const tab of snoozedTabs) {
+    if (tab.snoozedUntil == null) continue;
+    if (snoozedUntil === null || tab.snoozedUntil < snoozedUntil) snoozedUntil = tab.snoozedUntil;
+  }
+  let wokeAt: string | null = null;
+  for (const tab of tabs) {
+    const tabWokeAt = threadWokeAt(tab, { now });
+    if (tabWokeAt !== null && (wokeAt === null || tabWokeAt > wokeAt)) wokeAt = tabWokeAt;
+  }
+  const nonSettled = tabs.filter((tab) => tab.settledOverride !== "settled");
+  const canSnoozeNow = nonSettled.length > 0 && nonSettled.every((tab) => canSnooze(tab, { now }));
+  const isRunning = tabs.some((tab) => !threadRuntimeCanArchive(tab.runtime));
+  const hasCompletedRun = tabs.some((tab) => tab.latestRun?.completedAt != null);
+  return {
+    isPinned,
+    isSettled,
+    isSnoozed,
+    snoozedUntil,
+    wokeAt,
+    canSnoozeNow,
+    isRunning,
+    hasCompletedRun,
+  };
 }
 
 export type WorkspaceChatSession = ReturnType<

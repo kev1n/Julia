@@ -257,6 +257,7 @@ import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceSt
 import { WorkspaceChatTabs } from "./chat/WorkspaceChatTabs";
 import { useChatTabs } from "../fork/chatTabs/useChatTabs";
 import { useFollowLimitFailover } from "../fork/limitFailover/useFollowLimitFailover";
+import { isChatTabDraft } from "@t3tools/shared/chatStrip";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
@@ -1405,11 +1406,15 @@ export default function ChatView(props: ChatViewProps) {
       hasRuntime: activeRuntime !== null,
       activeProviderThreadId: serverThread?.activeProviderThreadId ?? null,
     });
-  // onEnvironmentChange only retargets an unsent draft. envLocked alone does not
-  // rule out a started thread: one whose machine is offline never loads its
-  // messages, so it would otherwise be offered a machine picker that does nothing.
+  const isActiveChatTabDraft = draftThread !== null && isChatTabDraft(draftThread);
+  // onEnvironmentChange only retargets an unsent standalone draft. A tab draft
+  // stays on its strip's host so it never teleports out of its tab strip.
   const canChangeEnvironment =
-    hasMultipleEnvironments && !envLocked && draftId !== null && !draftThread?.promotedTo;
+    hasMultipleEnvironments &&
+    !envLocked &&
+    draftId !== null &&
+    !draftThread?.promotedTo &&
+    !isActiveChatTabDraft;
 
   const loadBalancingSettings = useClientSettings((settings) => ({
     loadBalancingEnabled: settings.loadBalancingEnabled,
@@ -1419,6 +1424,7 @@ export default function ChatView(props: ChatViewProps) {
     clientSettingsHydrated &&
     draftId &&
     !envLocked &&
+    !isActiveChatTabDraft &&
     canAutoBalanceEnvironments &&
     loadBalancingSettings.loadBalancingEnabled &&
     draftThread?.environmentSelection !== "manual" &&
@@ -3149,8 +3155,13 @@ export default function ChatView(props: ChatViewProps) {
     forkRunId: canForkChat ? (activeLatestRun?.runId ?? null) : null,
     onForkFromRun: onForkFromRunStable,
   });
+  const showWorkspaceChatTabs =
+    !embedded &&
+    !isSubagentThread &&
+    activeThread?.lineage.sideChat !== true &&
+    (isServerThread || isActiveChatTabDraft);
   const openNewChatTab = useEffectEvent(() => {
-    if (!canOperateThread || activeEnvironmentUnavailable) return;
+    if (!showWorkspaceChatTabs || !canOperateThread || activeEnvironmentUnavailable) return;
     void chatTabs.newChatTab();
   });
   const onCompactContext = () => {
@@ -3712,14 +3723,17 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
-        <WorkspaceChatTabs
-          activeThread={activeThread}
-          isServerThread={isServerThread}
-          canCreate={!activeEnvironmentUnavailable && canOperateThread}
-          canFork={canForkChat}
-          onNewChat={() => void chatTabs.newChatTab()}
-          onForkChat={chatTabs.forkChat}
-        />
+        {showWorkspaceChatTabs ? (
+          <WorkspaceChatTabs
+            activeThread={activeThread}
+            activeDraftId={draftId}
+            isServerThread={isServerThread}
+            canCreate={!activeEnvironmentUnavailable && canOperateThread}
+            canFork={canForkChat}
+            onNewChat={() => void chatTabs.newChatTab()}
+            onForkChat={chatTabs.forkChat}
+          />
+        ) : null}
 
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas

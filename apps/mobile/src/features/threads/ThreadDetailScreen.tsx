@@ -1,4 +1,5 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
+import { ThreadChatTabsBar, useVisibleChatStripTabs } from "./ThreadChatTabsBar";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
@@ -536,6 +537,7 @@ function ThreadDetailBody(
   // Fork: follow limit failover into the new tab when it happens while this
   // thread is open. Reopening a thread that already moved on stays put.
   const selectDetail = useSelectWorkspaceDetail();
+  const visibleChatTabs = useVisibleChatStripTabs(props.draftMode ? null : props.selectedThread);
   const continuedInThreadId = props.selectedThread.limitRecovery?.continuedIn;
   const continuedInShell = useThreadShell(
     continuedInThreadId === undefined
@@ -1655,12 +1657,29 @@ function ThreadDetailBody(
       )}
 
       {showContent ? (
+        <ThreadChatTabsBar
+          tabs={visibleChatTabs}
+          activeThreadId={props.selectedThread.id}
+          top={navigationHeaderHeight + 4}
+          onSelectTab={(tab) => {
+            selectDetail({
+              name: "Thread",
+              params: {
+                environmentId: String(tab.environmentId),
+                threadId: String(tab.id),
+              },
+            });
+          }}
+        />
+      ) : null}
+
+      {showContent ? (
         <ThreadBrowserFloat
           key={selectedThreadKey}
           environmentId={props.environmentId}
           threadId={props.selectedThread.id}
           enabled={serverBrowserEnabled}
-          top={navigationHeaderHeight + 8}
+          top={navigationHeaderHeight + (visibleChatTabs.length > 1 ? 44 : 8)}
           onOpen={openBrowserPreview}
         />
       ) : null}

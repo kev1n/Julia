@@ -399,6 +399,10 @@
       "types": "./src/chatList.ts",
       "import": "./src/chatList.ts"
     },
+    "./chatStrip": {
+      "types": "./src/chatStrip.ts",
+      "import": "./src/chatStrip.ts"
+    },
     "./nodeRuntime": {
       "types": "./src/nodeRuntime.ts",
       "import": "./src/nodeRuntime.ts"

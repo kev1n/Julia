@@ -13,7 +13,7 @@ import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import {
   composerDraftHasUserContent,
   markPromotedDraftThreadByRef,
-  type DraftId,
+  DraftId,
   type DraftThreadEnvMode,
   type DraftThreadState,
   useComposerDraftStore,
@@ -290,7 +290,54 @@ export function createNewThreadHandler(router: AnyRouter) {
     const hasWorktreePathOption = options?.worktreePath !== undefined;
     const hasEnvModeOption = options?.envMode !== undefined;
     const hasStartFromOriginOption = options?.startFromOrigin !== undefined;
-    const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey);
+    const isOpeningTabDraft =
+      options !== undefined && "chatGroupId" in options && options.chatGroupId !== undefined;
+    if (isOpeningTabDraft) {
+      const targetChatGroupId = options.chatGroupId!;
+      const existingEmptyTabDraft = Object.entries(
+        useComposerDraftStore.getState().draftThreadsByThreadKey,
+      ).find(
+        ([draftKey, session]) =>
+          session.promotedTo == null &&
+          session.environmentId === projectRef.environmentId &&
+          session.chatGroupId === targetChatGroupId &&
+          session.chatGroupId !== session.threadId &&
+          !composerDraftHasUserContent(getComposerDraft(DraftId.make(draftKey))),
+      );
+      if (existingEmptyTabDraft) {
+        const [existingDraftKey, existingSession] = existingEmptyTabDraft;
+        const existingDraftId = DraftId.make(existingDraftKey);
+        return (async () => {
+          const isAlreadyOpen =
+            currentRouteTarget?.kind === "draft" && currentRouteTarget.draftId === existingDraftId;
+          const workspaceContext = pickExplicitWorkspaceOptions(options, existingSession.threadId);
+          setDraftThreadContext(existingDraftId, {
+            ...workspaceContext,
+            ...(!isAlreadyOpen ? { runtimeMode: defaultRuntimeMode } : {}),
+            ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
+          });
+          if (!hasExplicitComposerModelSelection(getComposerDraft(existingDraftId))) {
+            applyStickyState(existingDraftId);
+            const modelSelectionOverride = resolveModelSelectionOverride(existingDraftId);
+            if (modelSelectionOverride) {
+              setModelSelection(existingDraftId, modelSelectionOverride, { replaceOptions: true });
+            }
+          }
+          seedPrompt(existingDraftId);
+          const opened = { draftId: existingDraftId, threadId: existingSession.threadId };
+          if (isAlreadyOpen) return opened;
+          await router.navigate({
+            to: "/draft/$draftId",
+            params: { draftId: existingDraftId },
+            replace: options?.replace ?? false,
+          });
+          return opened;
+        })();
+      }
+    }
+    const storedDraftThread = isOpeningTabDraft
+      ? null
+      : getDraftSessionByLogicalProjectKey(logicalProjectKey);
     const storedDraftThreadRef = storedDraftThread
       ? scopeThreadRef(storedDraftThread.environmentId, storedDraftThread.threadId)
       : null;
@@ -393,6 +440,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     }
 
     if (
+      !isOpeningTabDraft &&
       latestActiveDraftThread &&
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&

@@ -116,7 +116,7 @@ const planFork = (
     readonly sideChat?: boolean;
     readonly destination?: "tab" | "thread";
     readonly chatGroupId?: ThreadId | null;
-    readonly sourceChatGroupId?: ThreadId;
+    readonly sourceChatGroupId?: ThreadId | undefined;
     readonly keepSnoozed?: boolean;
     readonly createdAt?: DateTime.Utc;
   } = {},
@@ -414,10 +414,12 @@ it.effect.each([
   },
   {
     destination: "tab" as const,
-    sourceChatGroupId: sourceThreadId,
+    sourceChatGroupId: ThreadId.make("source-strip"),
     chatGroupId: null,
-    expected: undefined,
+    expected: ThreadId.make("source-strip"),
   },
+  // A source made before every thread named its strip is its own strip.
+  { destination: "tab" as const, sourceChatGroupId: undefined, expected: sourceThreadId },
 ])(
   "places a $destination fork in its selected conversation group without changing the checkout",
   (options) =>

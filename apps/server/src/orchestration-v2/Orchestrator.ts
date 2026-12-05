@@ -88,6 +88,7 @@ import {
   managedRuntimeModeCeilingMessage,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { chatStripId, isChatStripTab } from "@t3tools/shared/chatStrip";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -2036,6 +2037,57 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     (effect, threadId) =>
       effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
+
+  /** Live sibling tabs sharing `target`'s tab strip in `projectId` (excluding `target.id`). */
+  const liveStripSiblings = Effect.fn("Orchestrator.liveStripSiblings")(
+    function* (
+      projectId: ProjectId,
+      target: {
+        readonly id: ThreadId;
+        readonly chatGroupId?: ThreadId | undefined;
+        readonly lineage?: OrchestrationV2AppThread["lineage"];
+      },
+    ) {
+      if (!isChatStripTab(target)) return { stripId: target.id, siblingIds: [] as Array<ThreadId> };
+      const active = yield* projectionStore.listActiveThreads(projectId);
+      const byId = new Map(active.map((entry) => [entry.id, entry]));
+      const stripOf = (entry: {
+        readonly id: ThreadId;
+        readonly chatGroupId?: ThreadId | undefined;
+        readonly lineage?: OrchestrationV2AppThread["lineage"];
+      }) => chatStripId(entry, (id) => byId.get(id));
+      const stripId = stripOf(target);
+      const siblingIds = active
+        .filter(
+          (entry) => entry.id !== target.id && isChatStripTab(entry) && stripOf(entry) === stripId,
+        )
+        .map((entry) => entry.id);
+      return { stripId, siblingIds };
+    },
+    (effect, _projectId, target) =>
+      effect.pipe(
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId: target.id, cause })),
+      ),
+  );
+
+  const liveStripSiblingsForThread = Effect.fn("Orchestrator.liveStripSiblingsForThread")(
+    function* (threadId: ThreadId) {
+      const thread = yield* findThread(threadId);
+      if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) {
+        return [] as Array<ThreadId>;
+      }
+      const { siblingIds } = yield* liveStripSiblings(thread.projectId, thread);
+      return siblingIds;
+    },
+  );
+
+  const withSortedThreadLocks = <A, E, R>(
+    threadIds: ReadonlyArray<ThreadId>,
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> =>
+    [...new Set(threadIds)]
+      .toSorted((left, right) => left.localeCompare(right))
+      .reduceRight((locked, id) => threadDispatch.withLock(id, locked), effect);
 
   const getProjectionWithPendingEvents =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -4195,6 +4247,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    stripSiblingIds: ReadonlyArray<ThreadId> = [],
   ) {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -4214,6 +4267,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
+    const liveSiblings: Array<OrchestrationV2AppThread> = [];
+    for (const siblingId of stripSiblingIds) {
+      const sibling = yield* findThread(siblingId);
+      if (sibling !== null && sibling.deletedAt === null && sibling.archivedAt === null) {
+        liveSiblings.push(sibling);
+      }
+    }
+    const pinnedSibling = liveSiblings.find((sibling) => sibling.pinnedAt != null);
+    const orderedActiveSibling =
+      pinnedSibling === undefined
+        ? liveSiblings.find((sibling) => sibling.activeOrderKey != null)
+        : undefined;
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -4228,7 +4293,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       branch: command.branch,
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
-      ...(command.chatGroupId === undefined ? {} : { chatGroupId: command.chatGroupId }),
+      // Fork: every thread names its tab strip, so no creator can join another chat's by omission.
+      chatGroupId: command.chatGroupId ?? command.threadId,
+      tabClosedAt: null,
       activeProviderThreadId: null,
       pullRequests: [],
       ...(command.linkOrigin === undefined ? {} : { linkOrigin: command.linkOrigin }),
@@ -4249,6 +4316,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       archivedAt: null,
       settledOverride: null,
       settledAt: null,
+      ...(pinnedSibling !== undefined
+        ? {
+            pinnedAt: pinnedSibling.pinnedAt,
+            pinOrderKey: pinnedSibling.pinOrderKey ?? null,
+          }
+        : orderedActiveSibling !== undefined
+          ? { activeOrderKey: orderedActiveSibling.activeOrderKey ?? null }
+          : {}),
       ...createdSnooze(command.snoozedUntil, now),
       lastVisitedAt: null,
       deletedAt: null,
@@ -4261,6 +4336,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: thread,
     });
+    if (command.snoozedUntil === undefined) {
+      for (const sibling of liveSiblings) {
+        let current = sibling;
+        if (current.settledOverride === "settled") {
+          current = {
+            ...current,
+            settledOverride: "active",
+            settledAt: null,
+            unsettledAt: now,
+            updatedAt: now,
+          };
+          yield* emitEvent({
+            type: "thread.unsettled",
+            threadId: current.id,
+            providerInstanceId: current.providerInstanceId,
+            occurredAt: now,
+            payload: current,
+          });
+        }
+        if (current.snoozedUntil != null) {
+          current = {
+            ...current,
+            snoozedUntil: null,
+            snoozedAt: null,
+            lastSnoozeWakeAt: now,
+            updatedAt: now,
+          };
+          yield* emitEvent({
+            type: "thread.unsnoozed",
+            threadId: current.id,
+            providerInstanceId: current.providerInstanceId,
+            occurredAt: now,
+            payload: current,
+          });
+        }
+      }
+    }
     if (command.importedNativeThread !== undefined) {
       const providerThreadId = nativeImportProviderThreadId(
         command.modelSelection.instanceId,
@@ -5087,6 +5199,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    let parsedTabClosedAt: DateTime.Utc | null | undefined;
+    if (command.type === "thread.metadata.update" && command.tabClosedAt !== undefined) {
+      const parsed =
+        command.tabClosedAt === null ? Option.some(null) : DateTime.make(command.tabClosedAt);
+      if (Option.isNone(parsed)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} tabClosedAt ${command.tabClosedAt} is not a valid time.`,
+        });
+      }
+      parsedTabClosedAt = parsed.value;
+    }
     let restoredUnsettledAt: DateTime.Utc | null | undefined;
     if (command.type === "thread.unsettle" && command.restoreUnsettledAt !== undefined) {
       const parsed =
@@ -5361,6 +5486,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.settleAfterRunId === undefined
               ? {}
               : { settleAfterRunId: command.settleAfterRunId }),
+            ...(parsedTabClosedAt === undefined ? {} : { tabClosedAt: parsedTabClosedAt }),
             ...(command.limitRecovery !== undefined &&
             limitRecovery?.snooze === true &&
             Date.parse(limitRecovery.resetAt) > DateTime.toEpochMillis(now)
@@ -5410,7 +5536,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : command.regenerateTitle === false || command.title !== undefined
                 ? { titleRegeneration: null }
                 : {}),
-            updatedAt: now,
+            updatedAt:
+              parsedTabClosedAt !== undefined &&
+              command.title === undefined &&
+              command.regenerateTitle === undefined &&
+              command.branch === undefined &&
+              command.worktreePath === undefined &&
+              command.limitRecovery === undefined &&
+              command.settleAfterRunId === undefined &&
+              command.linkedPullRequest === undefined
+                ? thread.updatedAt
+                : now,
           };
         }
         case "thread.pull-request.link":
@@ -6252,6 +6388,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchThreadFork = Effect.fn("orchestrationV2.dispatch.threadFork")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.fork" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    stripSiblingIds: ReadonlyArray<ThreadId> = [],
   ) {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -6343,7 +6480,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "fork",
       }),
     );
-    const { targetThread, transfer } = yield* threadForkService
+    const joinsTabStrip = !command.sideChat && command.destination !== "thread";
+    const resolvedForkChatGroupId =
+      joinsTabStrip && command.chatGroupId == null
+        ? (yield* liveStripSiblings(sourceProjection.thread.projectId, sourceProjection.thread))
+            .stripId
+        : command.chatGroupId;
+    const { targetThread: plannedTargetThread, transfer } = yield* threadForkService
       .plan({
         sourceProjection,
         sourceRun,
@@ -6362,13 +6505,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.sideChat ? { sideChat: true } : {}),
         ...(command.contextMode === undefined ? {} : { contextMode: command.contextMode }),
         ...(command.destination === undefined ? {} : { destination: command.destination }),
-        ...(command.chatGroupId === undefined ? {} : { chatGroupId: command.chatGroupId }),
+        ...(resolvedForkChatGroupId === undefined ? {} : { chatGroupId: resolvedForkChatGroupId }),
         ...(command.keepSnoozed === undefined ? {} : { keepSnoozed: command.keepSnoozed }),
         createdBy: command.createdBy,
         creationSource: command.creationSource,
         createdAt: now,
       })
       .pipe(mapDispatchError(command));
+
+    const liveSiblings: Array<OrchestrationV2AppThread> = [];
+    if (joinsTabStrip) {
+      for (const siblingId of stripSiblingIds) {
+        const sibling =
+          siblingId === sourceProjection.thread.id
+            ? sourceProjection.thread
+            : yield* findThread(siblingId);
+        if (sibling !== null && sibling.deletedAt === null && sibling.archivedAt === null) {
+          liveSiblings.push(sibling);
+        }
+      }
+    }
+    const pinnedSibling = liveSiblings.find((sibling) => sibling.pinnedAt != null);
+    const orderedActiveSibling =
+      pinnedSibling === undefined
+        ? liveSiblings.find((sibling) => sibling.activeOrderKey != null)
+        : undefined;
+    const targetThread: OrchestrationV2AppThread = joinsTabStrip
+      ? {
+          ...plannedTargetThread,
+          ...(pinnedSibling !== undefined
+            ? {
+                pinnedAt: pinnedSibling.pinnedAt,
+                pinOrderKey: pinnedSibling.pinOrderKey ?? null,
+              }
+            : orderedActiveSibling !== undefined
+              ? { activeOrderKey: orderedActiveSibling.activeOrderKey ?? null }
+              : {}),
+        }
+      : plannedTargetThread;
 
     yield* emitEvent({
       type: "thread.created",
@@ -6384,6 +6558,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: transfer,
     });
+    if (joinsTabStrip && command.keepSnoozed !== true) {
+      for (const sibling of liveSiblings) {
+        let current = sibling;
+        if (current.settledOverride === "settled") {
+          current = {
+            ...current,
+            settledOverride: "active",
+            settledAt: null,
+            unsettledAt: now,
+            updatedAt: now,
+          };
+          yield* emitEvent({
+            type: "thread.unsettled",
+            threadId: current.id,
+            providerInstanceId: current.providerInstanceId,
+            occurredAt: now,
+            payload: current,
+          });
+        }
+        if (current.snoozedUntil != null) {
+          current = {
+            ...current,
+            snoozedUntil: null,
+            snoozedAt: null,
+            lastSnoozeWakeAt: now,
+            updatedAt: now,
+          };
+          yield* emitEvent({
+            type: "thread.unsnoozed",
+            threadId: current.id,
+            providerInstanceId: current.providerInstanceId,
+            occurredAt: now,
+            payload: current,
+          });
+        }
+      }
+    }
   });
 
   const dispatchThreadMergeBack = Effect.fn("orchestrationV2.dispatch.threadMergeBack")(function* (
@@ -7442,6 +7653,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    stripSiblingIds: ReadonlyArray<ThreadId> = [],
   ) {
     // A compacted thread reads every run, but attempts, nodes, messages, provider turns and prompts
     // only for its recent runs and the runs this command names. An idle compaction reads in full:
@@ -7701,6 +7913,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : run.id === command.restartContinuationOfRunId,
     )?.delegatedTaskId;
 
+    if (projection.thread.tabClosedAt != null) {
+      const now = yield* DateTime.now;
+      const thread: OrchestrationV2AppThread = {
+        ...projection.thread,
+        tabClosedAt: null,
+      };
+      const event = yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: thread,
+      });
+      projection = applyToProjection(projection, event);
+    }
+    const wokeFromSettled = projection.thread.settledOverride === "settled";
     if (projection.thread.settledOverride !== null) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
@@ -7731,7 +7962,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.notification !== undefined ||
       command.delegatedCompletion !== undefined ||
       command.scheduledTaskId !== undefined;
-    if (projection.thread.snoozedUntil != null && !automaticWake && command.keepSnoozed !== true) {
+    const wokeFromSnooze =
+      projection.thread.snoozedUntil != null && !automaticWake && command.keepSnoozed !== true;
+    if (wokeFromSnooze) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
@@ -7750,6 +7983,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: thread,
       });
       projection = applyToProjection(projection, event);
+    }
+    if ((wokeFromSettled || wokeFromSnooze) && stripSiblingIds.length > 0) {
+      const now = yield* DateTime.now;
+      const emitEvent = emit(events, command);
+      for (const siblingId of stripSiblingIds) {
+        const sibling = yield* findThread(siblingId);
+        if (sibling === null || sibling.deletedAt !== null || sibling.archivedAt !== null) continue;
+        let current = sibling;
+        if (wokeFromSettled && current.settledOverride === "settled") {
+          current = {
+            ...current,
+            settledOverride: "active",
+            settledAt: null,
+            unsettledAt: now,
+            updatedAt: now,
+          };
+          yield* emitEvent({
+            type: "thread.unsettled",
+            threadId: current.id,
+            providerInstanceId: current.providerInstanceId,
+            occurredAt: now,
+            payload: current,
+          });
+        }
+        if (wokeFromSnooze && current.snoozedUntil != null) {
+          current = {
+            ...current,
+            snoozedUntil: null,
+            snoozedAt: null,
+            lastSnoozeWakeAt: now,
+            updatedAt: now,
+          };
+          yield* emitEvent({
+            type: "thread.unsnoozed",
+            threadId: current.id,
+            providerInstanceId: current.providerInstanceId,
+            occurredAt: now,
+            payload: current,
+          });
+        }
+      }
     }
     const userMessages = projection.messages.filter((message) => message.role === "user");
     // The recent runs of a compacted thread can hold only a `/compact` while an older prompt
@@ -16370,6 +16644,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchOnce = Effect.fn("orchestrationV2.dispatch.once")(function* (
     command: OrchestrationV2ServerCommand,
     sideChatIds: ReadonlyArray<ThreadId>,
+    stripSiblingIds: ReadonlyArray<ThreadId> = [],
   ): Effect.fn.Return<
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -16399,7 +16674,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
     switch (command.type) {
       case "thread.create": {
-        yield* dispatchThreadCreate(command, events);
+        yield* dispatchThreadCreate(command, events, stripSiblingIds);
         const initialMessage = threadCreateInitialMessage(command);
         if (initialMessage !== undefined) {
           cancelUnsettledEffects = yield* dispatchMessage(
@@ -16512,14 +16787,272 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         break;
       }
-      case "thread.settle":
-      case "thread.unsettle":
-      case "thread.snooze":
-      case "thread.unsnooze":
-      case "thread.pin":
-      case "thread.unpin":
-      case "thread.pin.reorder":
-      case "thread.active.reorder":
+      case "thread.settle": {
+        yield* dispatchThreadMutation(command, events, effects);
+        for (const siblingId of stripSiblingIds) {
+          const sibling = yield* findThread(siblingId);
+          if (
+            sibling === null ||
+            sibling.deletedAt !== null ||
+            sibling.archivedAt !== null ||
+            sibling.settledOverride === "settled"
+          ) {
+            continue;
+          }
+          const { expectedLatestRunId: _expectedLatestRunId, ...rest } = command;
+          yield* dispatchThreadMutation(
+            {
+              ...rest,
+              commandId: CommandId.make(`${command.commandId}:tab:${siblingId}`),
+              threadId: siblingId,
+            },
+            events,
+            effects,
+          );
+        }
+        break;
+      }
+      case "thread.unsettle": {
+        yield* dispatchThreadMutation(command, events, effects);
+        for (const siblingId of stripSiblingIds) {
+          const sibling = yield* findThread(siblingId);
+          if (
+            sibling === null ||
+            sibling.deletedAt !== null ||
+            sibling.archivedAt !== null ||
+            sibling.settledOverride !== "settled"
+          ) {
+            continue;
+          }
+          const { restoreUnsettledAt: _restoreUnsettledAt, ...rest } = command;
+          yield* dispatchThreadMutation(
+            {
+              ...rest,
+              commandId: CommandId.make(`${command.commandId}:tab:${siblingId}`),
+              threadId: siblingId,
+            },
+            events,
+            effects,
+          );
+        }
+        break;
+      }
+      case "thread.snooze": {
+        yield* dispatchThreadMutation(command, events, effects);
+        for (const siblingId of stripSiblingIds) {
+          const sibling = yield* findThread(siblingId);
+          if (
+            sibling === null ||
+            sibling.deletedAt !== null ||
+            sibling.archivedAt !== null ||
+            sibling.settledOverride === "settled"
+          ) {
+            continue;
+          }
+          yield* dispatchThreadMutation(
+            {
+              ...command,
+              commandId: CommandId.make(`${command.commandId}:tab:${siblingId}`),
+              threadId: siblingId,
+            },
+            events,
+            effects,
+          );
+        }
+        break;
+      }
+      case "thread.unsnooze": {
+        yield* dispatchThreadMutation(command, events, effects);
+        for (const siblingId of stripSiblingIds) {
+          const sibling = yield* findThread(siblingId);
+          if (
+            sibling === null ||
+            sibling.deletedAt !== null ||
+            sibling.archivedAt !== null ||
+            sibling.snoozedUntil == null
+          ) {
+            continue;
+          }
+          yield* dispatchThreadMutation(
+            {
+              ...command,
+              commandId: CommandId.make(`${command.commandId}:tab:${siblingId}`),
+              threadId: siblingId,
+            },
+            events,
+            effects,
+          );
+        }
+        break;
+      }
+      case "thread.pin": {
+        const stripThreads: Array<OrchestrationV2AppThread> = [];
+        const target = yield* findThread(command.threadId);
+        if (target !== null) stripThreads.push(target);
+        for (const siblingId of stripSiblingIds) {
+          const sibling = yield* findThread(siblingId);
+          if (sibling !== null && sibling.deletedAt === null && sibling.archivedAt === null) {
+            stripThreads.push(sibling);
+          }
+        }
+        const orderKey =
+          command.orderKey ??
+          stripThreads.find((entry) => entry.pinnedAt != null && entry.pinOrderKey != null)
+            ?.pinOrderKey ??
+          undefined;
+        if (
+          target !== null &&
+          target.pinnedAt != null &&
+          orderKey !== undefined &&
+          target.pinOrderKey !== orderKey
+        ) {
+          yield* dispatchThreadMutation(
+            {
+              type: "thread.pin.reorder",
+              commandId: command.commandId,
+              threadId: command.threadId,
+              orderKey,
+            },
+            events,
+            effects,
+          );
+        } else {
+          yield* dispatchThreadMutation(
+            {
+              ...command,
+              ...(orderKey === undefined ? {} : { orderKey }),
+            },
+            events,
+            effects,
+          );
+        }
+        for (const siblingId of stripSiblingIds) {
+          const sibling = yield* findThread(siblingId);
+          if (sibling === null || sibling.deletedAt !== null || sibling.archivedAt !== null) {
+            continue;
+          }
+          if (sibling.pinnedAt != null) {
+            if (orderKey !== undefined && sibling.pinOrderKey !== orderKey) {
+              yield* dispatchThreadMutation(
+                {
+                  type: "thread.pin.reorder",
+                  commandId: CommandId.make(`${command.commandId}:tab:${siblingId}`),
+                  threadId: siblingId,
+                  orderKey,
+                },
+                events,
+                effects,
+              );
+            }
+            continue;
+          }
+          yield* dispatchThreadMutation(
+            {
+              ...command,
+              commandId: CommandId.make(`${command.commandId}:tab:${siblingId}`),
+              threadId: siblingId,
+              ...(orderKey === undefined ? {} : { orderKey }),
+            },
+            events,
+            effects,
+          );
+        }
+        break;
+      }
+      case "thread.unpin": {
+        yield* dispatchThreadMutation(command, events, effects);
+        for (const siblingId of stripSiblingIds) {
+          const sibling = yield* findThread(siblingId);
+          if (
+            sibling === null ||
+            sibling.deletedAt !== null ||
+            sibling.archivedAt !== null ||
+            sibling.pinnedAt == null
+          ) {
+            continue;
+          }
+          yield* dispatchThreadMutation(
+            {
+              ...command,
+              commandId: CommandId.make(`${command.commandId}:tab:${siblingId}`),
+              threadId: siblingId,
+            },
+            events,
+            effects,
+          );
+        }
+        break;
+      }
+      case "thread.pin.reorder": {
+        const target = yield* findThread(command.threadId);
+        const siblings: Array<OrchestrationV2AppThread> = [];
+        for (const siblingId of stripSiblingIds) {
+          const sibling = yield* findThread(siblingId);
+          if (sibling !== null && sibling.deletedAt === null && sibling.archivedAt === null) {
+            siblings.push(sibling);
+          }
+        }
+        const stripIsPinned =
+          target?.pinnedAt != null || siblings.some((sibling) => sibling.pinnedAt != null);
+        if (target !== null && target.pinnedAt == null && stripIsPinned) {
+          yield* dispatchThreadMutation(
+            {
+              type: "thread.pin",
+              commandId: command.commandId,
+              threadId: command.threadId,
+              orderKey: command.orderKey,
+            },
+            events,
+            effects,
+          );
+        } else {
+          yield* dispatchThreadMutation(command, events, effects);
+        }
+        for (const sibling of siblings) {
+          yield* dispatchThreadMutation(
+            sibling.pinnedAt != null
+              ? {
+                  ...command,
+                  commandId: CommandId.make(`${command.commandId}:tab:${sibling.id}`),
+                  threadId: sibling.id,
+                }
+              : {
+                  type: "thread.pin",
+                  commandId: CommandId.make(`${command.commandId}:tab:${sibling.id}`),
+                  threadId: sibling.id,
+                  orderKey: command.orderKey,
+                },
+            events,
+            effects,
+          );
+        }
+        break;
+      }
+      case "thread.active.reorder": {
+        yield* dispatchThreadMutation(command, events, effects);
+        for (const siblingId of stripSiblingIds) {
+          const sibling = yield* findThread(siblingId);
+          if (
+            sibling === null ||
+            sibling.deletedAt !== null ||
+            sibling.archivedAt !== null ||
+            sibling.pinnedAt != null ||
+            sibling.settledOverride === "settled"
+          ) {
+            continue;
+          }
+          yield* dispatchThreadMutation(
+            {
+              ...command,
+              commandId: CommandId.make(`${command.commandId}:tab:${siblingId}`),
+              threadId: siblingId,
+            },
+            events,
+            effects,
+          );
+        }
+        break;
+      }
       case "thread.tag.set":
       case "thread.tool-overrides.set":
       case "thread.mark-unread":
@@ -16580,7 +17113,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 text: guestSend.text,
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
-        cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
+        cancelUnsettledEffects = yield* dispatchMessage(
+          dispatched,
+          events,
+          effects,
+          stripSiblingIds,
+        );
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
         break;
       }
@@ -16770,7 +17308,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchInterruptUnresponsive(command, events);
         break;
       case "thread.fork":
-        yield* dispatchThreadFork(command, events);
+        yield* dispatchThreadFork(command, events, stripSiblingIds);
         break;
       case "thread.merge_back":
         yield* dispatchThreadMergeBack(command, events);
@@ -16871,11 +17409,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   });
 
-  /** `sideChatIds` are the live side chats a delete, archive, or unarchive cascades to, read under their locks. */
+  /** `sideChatIds` and `stripSiblingIds` are the related live threads a command cascades to, read under their locks. */
   const dispatchWithReceiptEffect = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
     command: OrchestrationV2ServerCommand,
     sideChatIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
+    stripSiblingIds: ReadonlyArray<ThreadId> = [],
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -16928,7 +17467,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
-    const plan = yield* dispatchOnce(command, sideChatIds).pipe(
+    const plan = yield* dispatchOnce(command, sideChatIds, stripSiblingIds).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.filterOrFail(
         (planned) =>
@@ -17184,6 +17723,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       commandThreadId(command),
       dispatchWithReceiptEffect(command),
     );
+    if (
+      command.type === "thread.create" &&
+      command.importedNativeThread === undefined &&
+      command.remoteParentThreadId === undefined &&
+      command.chatGroupId !== undefined &&
+      command.chatGroupId !== command.threadId
+    ) {
+      const { siblingIds } = yield* liveStripSiblings(command.projectId, {
+        id: command.threadId,
+        chatGroupId: command.chatGroupId,
+      });
+      if (siblingIds.length > 0) {
+        return yield* withSortedThreadLocks(
+          [command.threadId, ...siblingIds],
+          dispatchWithReceiptEffect(command, [], undefined, siblingIds),
+        );
+      }
+    }
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
       return yield* nativeImportLocks.withLock(
@@ -17192,6 +17749,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.importedNativeThread.ref,
         ),
         dispatch,
+      );
+    }
+    if (
+      command.type === "thread.settle" ||
+      command.type === "thread.unsettle" ||
+      command.type === "thread.snooze" ||
+      command.type === "thread.unsnooze" ||
+      command.type === "thread.pin" ||
+      command.type === "thread.unpin" ||
+      command.type === "thread.pin.reorder" ||
+      command.type === "thread.active.reorder"
+    ) {
+      const siblingIds = yield* liveStripSiblingsForThread(command.threadId);
+      return yield* withSortedThreadLocks(
+        [command.threadId, ...siblingIds],
+        dispatchWithReceiptEffect(command, [], undefined, siblingIds),
       );
     }
     // A fork holds its source's lock, so a source deletion and its fork never interleave. A
@@ -17204,9 +17777,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         source === null ||
         target !== null ||
         (command.sideChat === true && source.lineage.sideChat === true);
-      return yield* skipsSourceLock
-        ? dispatch
-        : threadDispatch.withLock(command.sourceThreadId, dispatch);
+      if (skipsSourceLock) return yield* dispatch;
+      if (!command.sideChat && command.destination !== "thread" && isChatStripTab(source)) {
+        const { siblingIds } = yield* liveStripSiblings(source.projectId, {
+          id: command.targetThreadId,
+          chatGroupId: command.chatGroupId ?? source.chatGroupId,
+          lineage: {
+            parentThreadId: source.id,
+            relationshipToParent: "fork",
+            rootThreadId: source.lineage.rootThreadId,
+          },
+        });
+        const allSiblings = [...new Set([source.id, ...siblingIds])];
+        return yield* withSortedThreadLocks(
+          [command.targetThreadId, ...allSiblings],
+          dispatchWithReceiptEffect(command, [], undefined, allSiblings),
+        );
+      }
+      return yield* threadDispatch.withLock(command.sourceThreadId, dispatch);
     }
     if (
       command.type === "thread.delete" ||
@@ -17232,13 +17820,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // place ahead of later messages to the same thread.
     const message =
       command.type === "thread.metadata.update" ? metadataUpdateContinuation(command) : command;
-    if (message?.type === "message.dispatch")
+    if (message?.type === "message.dispatch") {
+      const wakeTarget =
+        command.type === "message.dispatch" &&
+        message.notification === undefined &&
+        message.delegatedCompletion === undefined &&
+        message.scheduledTaskId === undefined &&
+        message.keepSnoozed !== true
+          ? yield* findThread(message.threadId)
+          : null;
+      if (
+        wakeTarget !== null &&
+        isChatStripTab(wakeTarget) &&
+        (wakeTarget.settledOverride === "settled" || wakeTarget.snoozedUntil != null)
+      ) {
+        const siblingIds = yield* liveStripSiblingsForThread(message.threadId);
+        if (siblingIds.length > 0) {
+          return yield* messageIntake.withLock(
+            message.threadId,
+            withSortedThreadLocks(
+              [message.threadId, ...siblingIds],
+              dispatchWithReceiptEffect(command, [], undefined, siblingIds),
+            ),
+          );
+        }
+      }
       return yield* messageIntake.withLock(
         message.threadId,
         mayStartSubagentFollowup(message)
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
       );
+    }
     // Answering a message-mode question can also start a follow-up.
     return yield* command.type === "runtime-request.respond"
       ? withSubagentParentLock(command.threadId, dispatch)

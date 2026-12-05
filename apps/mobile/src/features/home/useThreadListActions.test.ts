@@ -769,27 +769,31 @@ describe("tabbed threads", () => {
     });
   const calls = () => state.requests.map(({ action, input }) => ({ action, ...input }));
 
-  it("pins every tab into the slot the strip already holds", async () => {
+  it("pins a strip into the slot it already holds with one command", async () => {
     const thread = tab("thread");
     state.shells = [
       thread,
       tab("second", { pinnedAt: "2026-09-02T00:00:00.000Z", pinOrderKey: "m" }),
     ];
     expect(await useThreadListActions().pinThread(thread)).toBe(true);
-    expect(calls()).toEqual([
-      { action: "pin", threadId: "thread", orderKey: "m" },
-      { action: "pin", threadId: "second", orderKey: "m" },
-    ]);
+    expect(calls()).toEqual([{ action: "pin", threadId: "thread", orderKey: "m" }]);
   });
 
-  it("unpins every pinned tab", async () => {
+  it("unpins a strip with one command", async () => {
     const pinnedAt = "2026-09-02T00:00:00.000Z";
     const thread = tab("thread", { pinnedAt, pinOrderKey: "a" });
     state.shells = [thread, tab("second", { pinnedAt, pinOrderKey: "a" }), tab("third")];
     expect(await useThreadListActions().unpinThread(thread)).toBe(true);
+    expect(calls()).toEqual([{ action: "unpin", threadId: "thread" }]);
+  });
+
+  it("archives every tab in a strip", async () => {
+    const thread = tab("thread");
+    state.shells = [thread, tab("second")];
+    expect(await useThreadListActions().archiveThread(thread)).toBe(true);
     expect(calls()).toEqual([
-      { action: "unpin", threadId: "thread" },
-      { action: "unpin", threadId: "second" },
+      { action: "archive", threadId: "thread" },
+      { action: "archive", threadId: "second" },
     ]);
   });
 });

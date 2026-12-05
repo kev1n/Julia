@@ -35,6 +35,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import {
   groupWorkspaceChatSessions,
+  sessionSortAnchor,
   type WorkspaceChatSection,
 } from "@t3tools/client-runtime/state/workspace-chat-sessions";
 import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
@@ -866,23 +867,29 @@ export function buildThreadListV2Items(input: {
     ).map((session) => [session.thread, session] as const),
   );
   const tabsByThread = new Map<EnvironmentThreadShell, ReadonlyArray<EnvironmentThreadShell>>();
+  const shownBySortProxy = new Map<EnvironmentThreadShell, EnvironmentThreadShell>();
   const sections = { pinned, active, working, snoozed, settled };
   // Input order, not session order: the section sorts break ties by it.
+  // Switching tabs must not move a session, so each strip sorts by its anchor.
   for (const thread of visible) {
     const session = sessionByThread.get(thread);
     if (!session) continue;
     tabsByThread.set(thread, session.chats);
-    sections[session.section].push(thread);
+    const proxy = sessionSortAnchor(session);
+    if (proxy !== thread) shownBySortProxy.set(proxy, thread);
+    sections[session.section].push(proxy);
   }
+  const shown = (list: readonly EnvironmentThreadShell[]) =>
+    list.map((thread) => shownBySortProxy.get(thread) ?? thread);
   const tabsOf = (thread: EnvironmentThreadShell) => tabsByThread.get(thread) ?? [thread];
 
   if (rankedMatches !== null) {
     // Searching lists every match by rank across shelves, as the palette and
     // the web sidebar do, then threads listed for their messages in the
     // server's order. Each row keeps its shelf's look.
-    const slim = new Set([...snoozed, ...settled]);
-    const snoozedThreads = new Set(snoozed);
-    const pinnedThreads = new Set(pinned);
+    const slim = new Set([...shown(snoozed), ...shown(settled)]);
+    const snoozedThreads = new Set(shown(snoozed));
+    const pinnedThreads = new Set(shown(pinned));
     const threadByKey = new Map(
       listedThreads.map((thread) => [
         threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
@@ -917,13 +924,17 @@ export function buildThreadListV2Items(input: {
     };
   }
 
-  const orderedActive = workingShelfEnabled
-    ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
-    : applyPendingThreadOrder(sortThreadsForListV2(active), "active", pending);
-  const orderedWorking = sortWorkingThreadsBySend(working);
-  const orderedSnoozed = [...snoozed].sort(
-    (left, right) =>
-      parseTimestampMs(left.snoozedUntil ?? "") - parseTimestampMs(right.snoozedUntil ?? ""),
+  const orderedActive = shown(
+    workingShelfEnabled
+      ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
+      : applyPendingThreadOrder(sortThreadsForListV2(active), "active", pending),
+  );
+  const orderedWorking = shown(sortWorkingThreadsBySend(working));
+  const orderedSnoozed = shown(
+    [...snoozed].sort(
+      (left, right) =>
+        parseTimestampMs(left.snoozedUntil ?? "") - parseTimestampMs(right.snoozedUntil ?? ""),
+    ),
   );
   const selectedThreadKey = input.selectedThreadKey ?? null;
   const visibleWorking =
@@ -938,7 +949,7 @@ export function buildThreadListV2Items(input: {
       : orderedSnoozed.filter(
           (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
         );
-  const orderedSettled = sortSettledThreadsReusingLast(settled);
+  const orderedSettled = shown(sortSettledThreadsReusingLast(settled));
   const listedSettled =
     input.isListedSettled === undefined
       ? orderedSettled
@@ -964,10 +975,8 @@ export function buildThreadListV2Items(input: {
         );
 
   const items: ThreadListV2Item[] = [];
-  for (const thread of applyPendingThreadOrder(
-    sortPinnedThreadsByOrderKey(pinned),
-    "pinned",
-    pending,
+  for (const thread of shown(
+    applyPendingThreadOrder(sortPinnedThreadsByOrderKey(pinned), "pinned", pending),
   )) {
     items.push({
       thread,

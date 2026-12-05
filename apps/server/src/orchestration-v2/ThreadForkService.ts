@@ -1,3 +1,4 @@
+import { chatStripId } from "@t3tools/shared/chatStrip";
 import {
   ContextTransferId,
   OrchestrationV2Actor,
@@ -137,9 +138,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         chatGroupId:
           input.destination === "thread"
             ? input.targetThreadId
-            : input.chatGroupId === null
-              ? undefined
-              : (input.chatGroupId ?? input.sourceProjection.thread.chatGroupId),
+            : (input.chatGroupId ?? chatStripId(input.sourceProjection.thread)),
+        tabClosedAt: null,
         title: input.title ?? `${input.sourceProjection.thread.title} fork`,
         // The source's title job and rename stay with the source thread.
         titleRegeneration: null,
@@ -167,9 +167,18 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         settledAt: null,
         ...forkSnooze(input),
         lastSnoozeWakeAt: null,
-        pinnedAt: null,
-        pinOrderKey: null,
-        activeOrderKey: null,
+        pinnedAt:
+          input.destination === "tab" && !input.sideChat
+            ? (input.sourceProjection.thread.pinnedAt ?? null)
+            : null,
+        pinOrderKey:
+          input.destination === "tab" && !input.sideChat
+            ? (input.sourceProjection.thread.pinOrderKey ?? null)
+            : null,
+        activeOrderKey:
+          input.destination === "tab" && !input.sideChat
+            ? (input.sourceProjection.thread.activeOrderKey ?? null)
+            : null,
         autoSettleDisabledAt: null,
         // A guest link belongs to the thread it was made for.
         guestShare: null,

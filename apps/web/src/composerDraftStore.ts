@@ -4,6 +4,7 @@ import {
   rememberComposerImageBytes,
 } from "./components/chat/composerAttachmentFiles";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
+import { isChatTabDraft } from "@t3tools/shared/chatStrip";
 import {
   ResponseContextRecord,
   ElementContextDetails,
@@ -2981,12 +2982,16 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               existingThread,
               options,
             );
-            const hasSameLogicalMapping = previousThreadKeyForLogicalProject === draftId;
+            const isTabDraft = isChatTabDraft(nextDraftThread);
+            const hasSameLogicalMapping = isTabDraft
+              ? previousThreadKeyForLogicalProject !== draftId
+              : previousThreadKeyForLogicalProject === draftId;
             const hasNoStaleMappingsForDraft = Object.entries(
               state.logicalProjectDraftThreadKeyByLogicalProjectKey,
             ).every(
               ([logicalKey, mappedDraftId]) =>
-                mappedDraftId !== draftId || logicalKey === normalizedLogicalProjectKey,
+                mappedDraftId !== draftId ||
+                (!isTabDraft && logicalKey === normalizedLogicalProjectKey),
             );
             if (
               hasSameLogicalMapping &&
@@ -2999,11 +3004,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               Object.fromEntries(
                 Object.entries(state.logicalProjectDraftThreadKeyByLogicalProjectKey).filter(
                   ([logicalKey, mappedDraftId]) =>
-                    mappedDraftId !== draftId || logicalKey === normalizedLogicalProjectKey,
+                    mappedDraftId !== draftId ||
+                    (!isTabDraft && logicalKey === normalizedLogicalProjectKey),
                 ),
               );
-            nextLogicalProjectDraftThreadKeyByLogicalProjectKey[normalizedLogicalProjectKey] =
-              draftId;
+            if (!isTabDraft) {
+              nextLogicalProjectDraftThreadKeyByLogicalProjectKey[normalizedLogicalProjectKey] =
+                draftId;
+            }
             const nextDraftThreadsByThreadKey: Record<string, DraftThreadState> = {
               ...state.draftThreadsByThreadKey,
               [draftId]: nextDraftThread,

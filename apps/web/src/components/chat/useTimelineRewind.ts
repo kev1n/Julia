@@ -27,7 +27,8 @@ import { newThreadId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { threadEnvironment } from "../../state/threads";
-import { waitForThreadShell } from "../../state/entities";
+import { workspaceChatStripId } from "@t3tools/client-runtime/state/workspace-chat-sessions";
+import { readThreadShells, waitForThreadShell } from "../../state/entities";
 import { openRevertConfirm } from "./ChatOverlayHosts";
 import { assetEnvironment } from "../../state/assets";
 import { readEnvironmentScope } from "../../state/session";
@@ -205,7 +206,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
         title: `${activeThread.title} fork`,
         contextMode: "without_tool_results",
         destination: input.destination,
-        chatGroupId: activeThread.chatGroupId ?? null,
+        chatGroupId: workspaceChatStripId(activeThread, readThreadShells()),
       },
     });
     if (result._tag === "Failure") {
@@ -231,9 +232,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       return;
     }
     // The unsent message travels with the fork; it is what the user forked to send.
-    useComposerDraftStore
-      .getState()
-      .moveComposerContent(baseComposerDraftTarget, targetThreadRef);
+    useComposerDraftStore.getState().moveComposerContent(baseComposerDraftTarget, targetThreadRef);
     await navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(targetThreadRef),

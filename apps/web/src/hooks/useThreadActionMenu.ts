@@ -10,6 +10,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
+  workspaceChatStripState,
+  workspaceChatTabs,
+} from "@t3tools/client-runtime/state/workspace-chat-sessions";
+import {
   AuthOrchestrationOperateScope,
   type ScopedThreadRef,
   type ThreadId,
@@ -34,7 +38,12 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
-import { readEnvironmentServerConfigLoaded, readThreadShell, useProjects } from "../state/entities";
+import {
+  readEnvironmentServerConfigLoaded,
+  readThreadShell,
+  readThreadShells,
+  useProjects,
+} from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -129,6 +138,11 @@ export function useThreadActionMenu(input: {
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
+    const stripTabs = workspaceChatTabs(readThreadShells(), thread);
+    const stripState =
+      stripTabs.length > 1
+        ? workspaceChatStripState(stripTabs, { now: now.toISOString(), configLoaded })
+        : null;
     const items = buildThreadActionMenuItems({
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
@@ -136,10 +150,16 @@ export function useThreadActionMenu(input: {
       canRename: onStartRename !== undefined,
       branch: thread.branch ?? null,
       projectFilter: null,
-      isPinned: thread.pinnedAt != null,
-      isSettled: supports.settlement && thread.settledOverride === "settled",
-      isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
-      canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
+      isPinned: stripState ? stripState.isPinned : thread.pinnedAt != null,
+      isSettled: stripState
+        ? stripState.isSettled
+        : supports.settlement && thread.settledOverride === "settled",
+      isSnoozed: stripState
+        ? stripState.isSnoozed
+        : supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
+      canSnoozeNow: stripState
+        ? stripState.canSnoozeNow
+        : canSnooze(thread, { now: now.toISOString() }),
       isRegeneratingTitle,
       isRunning: !threadRuntimeCanArchive(thread.runtime),
       hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),

@@ -8168,7 +8168,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const eventSink = yield* EventSink.EventSinkV2;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const projectId = ProjectId.make("runtime-layer-settle-strip-project");
-      const create = (id: string, worktreePath: string) =>
+      const create = (id: string, worktreePath: string, chatGroupId?: ThreadId) =>
         orchestrator.dispatch({
           type: "thread.create",
           createdBy: "user",
@@ -8182,12 +8182,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           interactionMode: "default",
           branch: null,
           worktreePath,
+          ...(chatGroupId === undefined ? {} : { chatGroupId }),
         });
       const threadId = ThreadId.make("runtime-layer-settle-strip-agent");
       const siblingId = ThreadId.make("runtime-layer-settle-strip-sibling");
       const otherId = ThreadId.make("runtime-layer-settle-strip-other");
       yield* create(siblingId, "/tmp/runtime-layer-settle-strip/");
-      yield* create(threadId, "/tmp/runtime-layer-settle-strip");
+      yield* create(threadId, "/tmp/runtime-layer-settle-strip", siblingId);
       yield* create(otherId, "/tmp/runtime-layer-settle-strip-other");
       yield* orchestrator.dispatch({
         type: "message.dispatch",

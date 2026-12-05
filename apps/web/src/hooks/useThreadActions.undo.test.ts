@@ -488,6 +488,7 @@ describe("tabbed threads", () => {
   const tab = (id: string, settledOverride: "settled" | null = null) => ({
     ...threadShell,
     id,
+    chatGroupId: "thread",
     environmentId: target.environmentId,
     worktreePath: "/repo/worktrees/feature",
     createdAt: `2026-10-08T10:00:0${tabs.length}Z`,
@@ -505,68 +506,58 @@ describe("tabbed threads", () => {
     pinOrderKey,
   });
 
-  it("settles every open tab in one action and restores them with one Undo", async () => {
+  it("settles a strip in one server command and restores it with one Undo", async () => {
     tabs.push(tab("thread"), tab("second"), tab("already settled", "settled"));
-    tabs.push({ ...tab("other checkout"), worktreePath: "/repo/worktrees/other" });
+    tabs.push({ ...tab("other checkout"), chatGroupId: "other checkout" });
     await useThreadActions().settleThread(target);
-    expect(settleCalls()).toEqual([{ threadId: "thread" }, { threadId: "second" }]);
+    expect(settleCalls()).toEqual([{ threadId: "thread" }]);
     expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Settled", count: 1 });
     await currentUndo()();
     expect(
       commands.unsettle.mock.calls.map(([call]) => (call as { input: unknown }).input),
-    ).toEqual([
-      { threadId: "thread", reason: "user", restoreUnsettledAt: null },
-      { threadId: "second", reason: "user", restoreUnsettledAt: null },
-    ]);
+    ).toEqual([{ threadId: "thread", reason: "user", restoreUnsettledAt: null }]);
   });
 
-  it("un-settles the whole strip from any tab", async () => {
+  it("un-settles the whole strip with one command from any tab", async () => {
     tabs.push(tab("thread", "settled"), tab("second", "settled"));
     await useThreadActions().unsettleThread(target);
-    expect(commands.unsettle).toHaveBeenCalledTimes(2);
+    expect(commands.unsettle).toHaveBeenCalledTimes(1);
   });
 
-  it("pins every tab into the dropped slot", async () => {
+  it("pins a strip into the dropped slot with one command", async () => {
     tabs.push(tab("thread"), pinned("second", "a5"));
     await useThreadActions().pinThread(target, { orderKey: "m" });
     expect(inputs(commands.pin)).toEqual([{ threadId: "thread", orderKey: "m" }]);
-    // Pinning a pinned tab keeps its key, so it moves by reorder instead.
-    expect(inputs(commands.reorderPin)).toEqual([{ threadId: "second", orderKey: "m" }]);
+    expect(commands.reorderPin).not.toHaveBeenCalled();
   });
 
   it("pins a new tab into the slot its strip already holds", async () => {
     tabs.push(tab("thread"), pinned("second", "a5"));
     await useThreadActions().pinThread(target);
-    expect(inputs(commands.pin)).toEqual([
-      { threadId: "thread", orderKey: "a5" },
-      { threadId: "second", orderKey: "a5" },
-    ]);
+    expect(inputs(commands.pin)).toEqual([{ threadId: "thread", orderKey: "a5" }]);
     expect(commands.reorderPin).not.toHaveBeenCalled();
   });
 
-  it("unpins every pinned tab and re-pins them with one Undo", async () => {
-    tabs.push(pinned("thread", "a1"), pinned("second", "a2"), tab("unpinned"));
+  it("unpins a strip and re-pins it to its previous slot with one Undo", async () => {
+    tabs.push(tab("thread"), pinned("second", "a2"));
     await useThreadActions().unpinThread(target);
-    expect(inputs(commands.unpin)).toEqual([{ threadId: "thread" }, { threadId: "second" }]);
+    expect(inputs(commands.unpin)).toEqual([{ threadId: "thread" }]);
     await currentUndo()();
-    expect(inputs(commands.pin)).toEqual([
-      { threadId: "thread", orderKey: "a1" },
-      { threadId: "second", orderKey: "a2" },
-    ]);
+    expect(inputs(commands.pin)).toEqual([{ threadId: "thread", orderKey: "a2" }]);
   });
 
-  it("reorders a pinned strip from its unpinned failover tab", async () => {
+  it("reorders a pinned strip with one command", async () => {
     tabs.push(tab("thread"), pinned("second", "a5"));
-    commands.reorderPin.mockImplementation(async ({ input }: { input: { threadId: string } }) =>
-      input.threadId === "second"
-        ? { _tag: "Success", value: undefined }
-        : { _tag: "Failure", cause: new Error("not pinned") },
-    );
     const result = await useThreadActions().reorderPinnedThread(target, "b");
     expect(result._tag).toBe("Success");
-    expect(inputs(commands.reorderPin)).toEqual([
-      { threadId: "thread", orderKey: "b" },
-      { threadId: "second", orderKey: "b" },
-    ]);
+    expect(inputs(commands.reorderPin)).toEqual([{ threadId: "thread", orderKey: "b" }]);
+  });
+
+  it("archives every tab in a strip when scope is strip and restores them with one Undo", async () => {
+    tabs.push(tab("thread"), tab("second"));
+    await useThreadActions().archiveThread(target, { scope: "strip" });
+    expect(inputs(commands.archive)).toEqual([{ threadId: "thread" }, { threadId: "second" }]);
+    await currentUndo()();
+    expect(inputs(commands.unarchive)).toEqual([{ threadId: "thread" }, { threadId: "second" }]);
   });
 });

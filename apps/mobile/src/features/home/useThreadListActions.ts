@@ -3,7 +3,7 @@ import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
-import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope, type ScopedProjectRef } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
@@ -16,10 +16,7 @@ import { m } from "../../i18n/messages";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
-import {
-  workspaceChatKey,
-  workspaceChatTabs,
-} from "@t3tools/client-runtime/state/workspace-chat-sessions";
+import { workspaceChatTabs } from "@t3tools/client-runtime/state/workspace-chat-sessions";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
@@ -81,7 +78,7 @@ function withOtherTabs(
     thread,
     ...workspaceChatTabs(
       appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
-      workspaceChatKey(thread),
+      thread,
     ).filter((chat) => chat.id !== thread.id && include(chat)),
   ];
 }
@@ -250,19 +247,31 @@ function confirmThreadDeletion(
   thread: EnvironmentThreadShell,
 ) {
   if (!checkThreadOperationPermission(thread, actionFailureTitle("delete"))) return;
+  const tabs = withOtherTabs(thread, () => true);
   const title = m(msg("Delete thread?"));
-  const message = m(
-    msg("“{title}” will be permanently deleted, including its terminal history.", {
-      title: thread.title,
-    }),
-  );
+  const message =
+    tabs.length > 1
+      ? m(
+          msg(
+            "“{title}” and its {count} chat tabs will be permanently deleted, including their terminal history.",
+            {
+              title: thread.title,
+              count: tabs.length,
+            },
+          ),
+        )
+      : m(
+          msg("“{title}” will be permanently deleted, including its terminal history.", {
+            title: thread.title,
+          }),
+        );
   Dialog.confirm({
     title,
     message,
     confirmText: m(msg("Delete", { $context: "verb, confirms deleting a thread" })),
     destructive: true,
     onConfirm: () => {
-      void executeAction("delete", thread);
+      void actOnTabs(tabs, (chat) => executeAction("delete", chat));
     },
   });
 }
@@ -294,27 +303,12 @@ export function useThreadListActions(): {
   const reorderActiveMutation = useAtomCommand(threadEnvironment.reorderActive, {
     reportFailure: false,
   });
-  const pinTabs = async (thread: EnvironmentThreadShell, orderKey: string | undefined) => {
-    const results = await Promise.all(
-      withOtherTabs(thread, () => true).map((chat) =>
-        // Pinning a pinned thread keeps its key, so the strip's other pinned tabs move by
-        // reorder. The target itself is pinned outright: an undo may see its stale pin.
-        chat.id !== thread.id &&
-        chat.pinnedAt != null &&
-        orderKey !== undefined &&
-        chat.pinOrderKey !== orderKey
-          ? reorderPinnedMutation({
-              environmentId: chat.environmentId,
-              input: { threadId: chat.id, orderKey },
-            })
-          : pinMutation({
-              environmentId: chat.environmentId,
-              input: { threadId: chat.id, ...(orderKey !== undefined ? { orderKey } : {}) },
-            }),
-      ),
-    );
-    return results.find((result) => result._tag === "Failure") ?? results[0]!;
-  };
+  const pinTabs = (thread: EnvironmentThreadShell, orderKey: string | undefined) =>
+    // The server atomically pins every tab in the strip with this key.
+    pinMutation({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id, ...(orderKey !== undefined ? { orderKey } : {}) },
+    });
   const unpinMutation = useAtomCommand(threadEnvironment.unpin, { reportFailure: false });
   const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
@@ -325,7 +319,11 @@ export function useThreadListActions(): {
   const snoozeInFlightThreadKeys = useRef(new Set<string>());
   const titleRegenerationInFlightThreadKeys = useRef(new Set<string>());
 
-  const archiveThread = (thread: EnvironmentThreadShell) => executeAction("archive", thread);
+  const archiveThread = (thread: EnvironmentThreadShell) =>
+    actOnTabs(
+      withOtherTabs(thread, () => true),
+      (chat) => executeAction("archive", chat),
+    );
   const offerUndo = (
     thread: EnvironmentThreadShell,
     action: "Settled" | "Snoozed" | "Unpinned",
@@ -409,12 +407,20 @@ export function useThreadListActions(): {
       },
     });
   const settleChat = async (thread: EnvironmentThreadShell) => {
+    const stripTabs = withOtherTabs(thread, () => true);
     const key = scopedThreadKey(thread.environmentId, thread.id);
-    const plan = ThreadUndo.planThreadUndo("settle", thread);
+    const undoAnchor =
+      stripTabs.find((chat) => chat.pinnedAt != null) ??
+      stripTabs.find((chat) => chat.snoozedUntil != null) ??
+      thread;
+    const plan = ThreadUndo.planThreadUndo("settle", undoAnchor);
     let claim: ReturnType<typeof ThreadUndo.begin> | undefined;
     const succeeded = await executeAction("settle", thread, () => {
-      ThreadUndo.invalidate("pin", key);
-      ThreadUndo.invalidate("snooze", key);
+      for (const chat of stripTabs) {
+        const chatKey = scopedThreadKey(chat.environmentId, chat.id);
+        ThreadUndo.invalidate("pin", chatKey);
+        ThreadUndo.invalidate("snooze", chatKey);
+      }
       claim = ThreadUndo.begin("settle", key);
     });
     if (claim) {
@@ -423,13 +429,8 @@ export function useThreadListActions(): {
     }
     return succeeded;
   };
-  // Only the target offers Undo; undoing it unsettles every tab again.
-  const settleThread = (thread: EnvironmentThreadShell) =>
-    actOnTabs(
-      withOtherTabs(thread, (chat) => chat.settledOverride !== "settled"),
-      async (chat) =>
-        chat === thread ? settleChat(chat) : (await executeAction("settle", chat)) === true,
-    );
+  // The server atomically settles every tab in the strip.
+  const settleThread = (thread: EnvironmentThreadShell) => settleChat(thread);
   const snoozeChat = async (
     thread: EnvironmentThreadShell,
     snoozedUntil: string,
@@ -502,18 +503,11 @@ export function useThreadListActions(): {
   };
   const snoozeThread = (thread: EnvironmentThreadShell, snoozedUntil: string) => {
     const now = nowIso();
-    // Blocked-on-you work and starting turns stay out, matching web.
-    return actOnTabs(
-      withOtherTabs(
-        thread,
-        (chat) =>
-          chat.settledOverride !== "settled" &&
-          !effectiveSnoozed(chat, { now }) &&
-          canSnooze(chat, { now }),
-      ),
-      // Undoing the target's snooze wakes every tab.
-      (chat) => snoozeChat(chat, snoozedUntil, chat === thread),
+    const blocked = withOtherTabs(thread, (chat) => chat.settledOverride !== "settled").find(
+      (chat) => !canSnooze(chat, { now }),
     );
+    // The server atomically snoozes every non-settled tab in the strip.
+    return snoozeChat(blocked ?? thread, snoozedUntil, true);
   };
   const unsnoozeChat = async (thread: EnvironmentThreadShell) => {
     if (!checkThreadOperationPermission(thread, m(msg("Could not wake thread")), true)) {
@@ -563,30 +557,14 @@ export function useThreadListActions(): {
     snoozeInFlightThreadKeys.current.delete(key);
     return succeeded;
   };
-  const unsnoozeThread = (thread: EnvironmentThreadShell) => {
-    const now = nowIso();
-    return actOnTabs(
-      withOtherTabs(thread, (chat) => effectiveSnoozed(chat, { now })),
-      unsnoozeChat,
-    );
-  };
+  // The server atomically wakes every snoozed tab in the strip.
+  const unsnoozeThread = (thread: EnvironmentThreadShell) => unsnoozeChat(thread);
+  // The server atomically unsettles every settled tab in the strip.
   const unsettleThread = (
     thread: EnvironmentThreadShell,
     restoreUnsettledAt?: string | null,
     onSucceeded?: (value: unknown) => void,
-  ) =>
-    actOnTabs(
-      withOtherTabs(thread, (chat) => chat.settledOverride === "settled"),
-      async (chat) =>
-        // Only the target's own earlier state is known to the undo step.
-        (await executeAction(
-          "unsettle",
-          chat,
-          undefined,
-          chat === thread ? restoreUnsettledAt : undefined,
-          chat === thread ? onSucceeded : undefined,
-        )) === true,
-    );
+  ) => executeAction("unsettle", thread, undefined, restoreUnsettledAt, onSucceeded);
   const pinThread = async (thread: EnvironmentThreadShell, restoreOrderKey?: string) => {
     if (!checkThreadOperationPermission(thread, m(msg("Could not pin thread")))) return false;
     if (!environmentConfigLoaded(thread.environmentId)) {
@@ -651,22 +629,20 @@ export function useThreadListActions(): {
       return false;
     }
     selectionHaptic();
-    const plan = ThreadUndo.planThreadUndo("unpin", thread);
+    const pinnedAnchor =
+      withOtherTabs(thread, (chat) => chat.pinnedAt != null).find(
+        (chat) => chat.pinnedAt != null,
+      ) ?? thread;
+    const plan = ThreadUndo.planThreadUndo("unpin", pinnedAnchor);
     const claim = ThreadUndo.begin("pin", scopedThreadKey(thread.environmentId, thread.id));
     const result = await withThreadDismissal(
       scopedThreadKey(thread.environmentId, thread.id),
-      async () => {
-        // A strip stays pinned while any tab is, so every pinned tab has to go.
-        const results = await Promise.all(
-          withOtherTabs(thread, (chat) => chat.pinnedAt != null).map((chat) =>
-            unpinMutation({
-              environmentId: chat.environmentId,
-              input: { threadId: chat.id },
-            }),
-          ),
-        );
-        return results.find((each) => each._tag === "Failure") ?? results[0]!;
-      },
+      () =>
+        // The server atomically unpins every tab in the strip.
+        unpinMutation({
+          environmentId: thread.environmentId,
+          input: { threadId: thread.id },
+        }),
       (result) => result._tag === "Success",
     );
     if (result._tag === "Failure") {
@@ -904,18 +880,11 @@ export function useThreadListActions(): {
         if (target === undefined) continue;
         if (!checkThreadOperationPermission(target, m(msg("Could not move thread")))) return false;
         ThreadUndo.invalidate("pin", scopedThreadKey(target.environmentId, target.id));
-        // A strip sorts as one row, so every tab takes the key. The server
-        // rejects tabs outside the order (a fresh failover tab in a pinned
-        // strip), so the move lands when any tab took it.
-        const results = await Promise.all(
-          withOtherTabs(target, () => true).map((chat) =>
-            reorder({
-              environmentId: chat.environmentId,
-              input: { threadId: chat.id, orderKey: assignment.orderKey },
-            }),
-          ),
-        );
-        const result = results.find((each) => each._tag === "Success") ?? results[0]!;
+        // The server atomically reorders every tab in the strip.
+        const result = await reorder({
+          environmentId: target.environmentId,
+          input: { threadId: target.id, orderKey: assignment.orderKey },
+        });
         if (result._tag === "Failure") {
           const error = Cause.squash(result.cause);
           Dialog.alert(

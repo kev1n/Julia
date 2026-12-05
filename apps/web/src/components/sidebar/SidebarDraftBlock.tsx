@@ -29,6 +29,7 @@ import {
 } from "../../composerDraftStore";
 import { JumpHintBadge } from "./SidebarThreadRow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { isAttachedChatTabDraft } from "../../sidebarDraftSessions";
 
 const EMPTY_COMPOSER_PARTS = {
   prompt: "",
@@ -179,22 +180,22 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
               </span>
             )}
             <SharedTooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={gt("Discard draft")}
-                    onClick={handleDiscard}
-                    className="pointer-events-none absolute inset-0 inline-flex cursor-pointer items-center justify-end rounded-md bg-transparent px-1 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100"
-                  >
-                    <XIcon className="size-3" />
-                  </button>
-                }
-                label={
-                  <>
-                    <T>Discard draft</T>
-                  </>
-                }
-              />
+              render={
+                <button
+                  type="button"
+                  aria-label={gt("Discard draft")}
+                  onClick={handleDiscard}
+                  className="pointer-events-none absolute inset-0 inline-flex cursor-pointer items-center justify-end rounded-md bg-transparent px-1 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100"
+                >
+                  <XIcon className="size-3" />
+                </button>
+              }
+              label={
+                <>
+                  <T>Discard draft</T>
+                </>
+              }
+            />
           </span>
         </div>
       </div>
@@ -220,6 +221,7 @@ export function useSidebarDrafts(
   scopedProjectKeys: ReadonlySet<string> | null,
   routeDraftId: string | null,
   terminalLabels: ReadonlyMap<string, string>,
+  liveStripKeys?: ReadonlySet<string> | undefined,
 ): { draftIds: readonly DraftId[]; routeDraftComposer: ComposerThreadDraftState | null } {
   const [frozenRoute, setFrozenRoute] = useState<{
     routeDraftId: string | null;
@@ -235,6 +237,7 @@ export function useSidebarDrafts(
       const listed: [string, DraftSessionState][] = [];
       for (const [draftKey, session] of Object.entries(store.draftThreadsByThreadKey)) {
         if (session.promotedTo != null) continue;
+        if (isAttachedChatTabDraft(session, liveStripKeys)) continue;
         if (
           scopedProjectKeys !== null &&
           !scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)
@@ -295,7 +298,9 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
       return [];
     }
     const composer =
-      draftId === props.routeDraftId ? props.routeDraftComposer : (draftsByThreadKey[draftId] ?? null);
+      draftId === props.routeDraftId
+        ? props.routeDraftComposer
+        : (draftsByThreadKey[draftId] ?? null);
     return [{ draftId, session, composer }];
   });
   if (drafts.length === 0) {

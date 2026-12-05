@@ -47,8 +47,12 @@ import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSear
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   groupWorkspaceChatSessions,
+  sessionSortAnchor,
+  workspaceChatKey,
+  workspaceChatStripState,
   type WorkspaceChatSection,
 } from "@t3tools/client-runtime/state/workspace-chat-sessions";
+import { isChatStripTab, isChatTabDraft } from "@t3tools/shared/chatStrip";
 import {
   threadRuntimeCanArchive,
   type EnvironmentThreadShell,
@@ -843,12 +847,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const shownBySortProxy = new Map<EnvironmentThreadShell, EnvironmentThreadShell>();
   const sortProxyByThreadKey = new Map<string, EnvironmentThreadShell>();
   const sortProxy = (session: (typeof sessions)[number]) => {
-    // A pinned strip sorts by a pinned tab: a fresh failover tab is the
-    // latest but has no pin slot, and must not drop the strip out of order.
-    const proxy =
-      session.section === "pinned" && session.latest.pinnedAt == null
-        ? (session.chats.findLast((chat) => chat.pinnedAt != null) ?? session.latest)
-        : session.latest;
+    const proxy = sessionSortAnchor(session);
     if (proxy === session.thread) return session.thread;
     shownBySortProxy.set(proxy, session.thread);
     sortProxyByThreadKey.set(threadShellKey(session.thread), proxy);
@@ -891,13 +890,31 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   // Switching tabs must not move a session, so it sorts as its latest tab.
   const shown = (list: readonly EnvironmentThreadShell[]) =>
     list.map((thread) => shownBySortProxy.get(thread) ?? thread);
+  // Any tab returning to the inbox refreshes the strip's return timestamp.
+  const stripReturnedAtByKey = new Map<string, number>();
+  for (const session of sessions) {
+    if (session.chats.length <= 1) continue;
+    let latestReturn: number | undefined;
+    for (const chat of session.chats) {
+      const returned = inboxObservation.returnedAt(chat);
+      if (returned !== undefined && (latestReturn === undefined || returned > latestReturn)) {
+        latestReturn = returned;
+      }
+    }
+    if (latestReturn !== undefined) {
+      stripReturnedAtByKey.set(threadShellKey(sessionSortAnchor(session)), latestReturn);
+      stripReturnedAtByKey.set(threadShellKey(session.thread), latestReturn);
+    }
+  }
+  const stripReturnedAt = (thread: EnvironmentThreadShell): number | undefined =>
+    stripReturnedAtByKey.get(threadShellKey(thread)) ?? inboxObservation.returnedAt(thread);
   // A loaded config gates dragging only; the sort must not depend on it, so web and mobile agree.
   const sortedPinned = shown(sortPinnedThreadsForSidebar(pinned));
   const sortedActive = shown(
     sortActiveBySend
       ? sortWorkingThreadsBySend(active)
       : workingShelfEnabled
-        ? sortInboxThreadsByReturn(active, inboxObservation.returnedAt)
+        ? sortInboxThreadsByReturn(active, stripReturnedAt)
         : sortThreadsForSidebar(active),
   );
   return {
@@ -1404,10 +1421,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? asLaunchingThread(thread)
             : thread,
         );
-  const routeRowThreadKey =
-    routeThreadRef === null
-      ? null
-      : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
+  const liveStripKeys = new Set(
+    listedThreads
+      .filter((thread) => thread.archivedAt === null && isChatStripTab(thread))
+      .map((thread) => workspaceChatKey(thread, listedThreads)),
+  );
+  const routeRowThreadRef = (() => {
+    if (routeThreadRef !== null) return resolveListedAncestorThreadRef(routeThreadRef, threads);
+    if (
+      routeDraftThread !== null &&
+      routeDraftThread.promotedTo == null &&
+      isChatTabDraft(routeDraftThread)
+    ) {
+      const targetKey = JSON.stringify([
+        routeDraftThread.environmentId,
+        routeDraftThread.chatGroupId,
+      ]);
+      const member = listedThreads.find(
+        (thread) =>
+          thread.archivedAt === null &&
+          isChatStripTab(thread) &&
+          workspaceChatKey(thread, listedThreads) === targetKey,
+      );
+      if (member) return scopeThreadRef(member.environmentId, member.id);
+    }
+    return null;
+  })();
+  const routeRowThreadKey = routeRowThreadRef === null ? null : scopedThreadKey(routeRowThreadRef);
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
@@ -1490,6 +1530,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         routeDraftId: routeDraftIdForRows,
         scopedProjectKeys,
         terminalLabels: draftTerminalLabels,
+        liveStripKeys,
       }),
     ),
   );
@@ -1645,7 +1686,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     optimisticDrop,
     projectGroups,
     scopedProjectGroups,
-    routeThreadRef,
+    routeThreadRef: routeRowThreadRef,
     draftCountsByProjectKey,
     threads: listedThreads,
     delegatedUnderParent,
@@ -1740,6 +1781,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scopedProjectKeys,
     routeDraftIdForRows,
     draftTerminalLabels,
+    liveStripKeys,
   );
   // Draft rows sit above the threads, so jumps and traversal reach them first.
   // Search hides them, so they drop out while it is open.
@@ -2933,8 +2975,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         delete: async ({ threadKey }, deletedThreadKeys) => {
           const thread = threadByKeyRef.current.get(threadKey);
           if (!thread) return null;
+          const session = sessionByThreadKey.get(threadKey);
           return deleteThread(scopeThreadRef(thread.environmentId, thread.id), {
             deletedThreadKeys,
+            ...(session && session.chats.length > 1 ? { scope: "strip" as const } : {}),
           });
         },
       });
@@ -3133,17 +3177,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           threadByKeyRef.current.get(threadKey) ??
           searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
         if (!thread) return;
+        const session = !fromSearch ? sessionByThreadKey.get(threadKey) : undefined;
+        const isStripRow = session !== undefined && session.chats.length > 1;
         const threadWorkspacePath =
           thread.worktreePath ??
           projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
           null;
         const configLoaded = serverConfigs.has(thread.environmentId);
+        const nowIso = new Date().toISOString();
+        const stripState = isStripRow
+          ? workspaceChatStripState(session.chats, { now: nowIso, configLoaded })
+          : null;
         const isRegeneratingTitle = thread.titleRegeneration != null;
-        // Hidden tabs are not on a shelf, so read their own lifecycle state.
-        const isSettled = configLoaded && thread.settledOverride === "settled";
-        const isSnoozed =
-          configLoaded && effectiveSnoozed(thread, { now: new Date().toISOString() });
-        const isPinned = thread.pinnedAt != null;
+        const isSettled = stripState
+          ? stripState.isSettled
+          : configLoaded && thread.settledOverride === "settled";
+        const isSnoozed = stripState
+          ? stripState.isSnoozed
+          : configLoaded && effectiveSnoozed(thread, { now: nowIso });
+        const isPinned = stripState ? stripState.isPinned : thread.pinnedAt != null;
         const snoozePresets = resolveSnoozePresets(
           new Date(),
           timestampFormat,
@@ -3177,10 +3229,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               isPinned,
               isSettled,
               isSnoozed,
-              canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
+              canSnoozeNow: stripState
+                ? stripState.canSnoozeNow
+                : canSnooze(thread, { now: nowIso }),
               isRegeneratingTitle,
-              isRunning: !threadRuntimeCanArchive(thread.runtime),
-              hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
+              isRunning: stripState
+                ? stripState.isRunning
+                : !threadRuntimeCanArchive(thread.runtime),
+              hasCompletedRun: stripState
+                ? stripState.hasCompletedRun
+                : canMarkLatestRunUnread(thread.latestRun),
               canShareWithGuest: appAtomRegistry.get(
                 canShareWithGuestAtom(threadRef.environmentId),
               ),
@@ -3292,7 +3350,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           }
           case "rename":
-            startThreadRename(threadRef, thread.title);
+            if (isStripRow) {
+              startThreadRename(
+                scopeThreadRef(session.primary.environmentId, session.primary.id),
+                session.primary.title,
+              );
+            } else {
+              startThreadRename(threadRef, thread.title);
+            }
             return;
           case "share-guest":
             openGuestShareDialog(threadRef);
@@ -3340,12 +3405,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "archive": {
             if (confirmThreadArchive) {
               const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(gt('Archive thread "{title}"?', { title: thread.title })),
+                api.dialogs.confirm(
+                  isStripRow
+                    ? gt('Archive thread "{title}" and its {count} chat tabs?', {
+                        title: session.title,
+                        count: session.chats.length,
+                      })
+                    : gt('Archive thread "{title}"?', { title: thread.title }),
+                ),
               );
               if (confirmed._tag === "Failure" || !confirmed.value) return;
             }
             let didArchive = false;
             const result = await archiveThread(threadRef, {
+              ...(isStripRow ? { scope: "strip" as const } : {}),
               onArchived: () => {
                 didArchive = true;
               },
@@ -3370,7 +3443,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               const confirmed = await settlePromise(() =>
                 api.dialogs.confirm(
                   [
-                    gt('Delete thread "{title}"?', { title: thread.title }),
+                    isStripRow
+                      ? gt('Delete thread "{title}" and its {count} chat tabs?', {
+                          title: session.title,
+                          count: session.chats.length,
+                        })
+                      : gt('Delete thread "{title}"?', { title: thread.title }),
                     gt("This permanently clears conversation history for this thread."),
                   ].join("\n"),
                   { variant: "destructive" },
@@ -3378,7 +3456,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               );
               if (confirmed._tag === "Failure" || !confirmed.value) return;
             }
-            const result = await deleteThread(threadRef);
+            const result = await deleteThread(
+              threadRef,
+              isStripRow ? { scope: "strip" } : undefined,
+            );
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);
               toastManager.add(
@@ -4056,15 +4137,42 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     ) => {
                       const thread = session.thread;
                       const threadKey = threadShellKey(thread);
+                      const primaryKey = threadShellKey(session.primary);
                       const projectKey = `${thread.environmentId}:${thread.projectId}` as const;
+                      const stripState = workspaceChatStripState(session.chats, {
+                        now: snoozeNow,
+                        configLoaded: serverConfigs.has(thread.environmentId),
+                      });
+                      const isRenamingSession =
+                        renamingThreadKey === primaryKey || renamingThreadKey === threadKey;
                       return {
                         session,
                         dimmed: dimmed(section, projectKeyByThreadProject.get(projectKey)),
+                        dropVerb:
+                          dragState?.activeKey === threadKey
+                            ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)
+                            : null,
+                        dragOverPinned:
+                          dragState?.activeKey === threadKey && dragTargetSection === "pinned",
+                        sweepAction: actionSweep?.keys.has(threadKey) ? actionSweep.action : null,
+                        snoozeWakeLabelText:
+                          section === "snoozed" && stripState.snoozedUntil != null
+                            ? snoozeWakeLabel(stripState.snoozedUntil, { now: snoozeNow }, messages)
+                            : null,
+                        wokeAt: stripState.wokeAt,
                         projectIcon:
                           section === "pinned" ? (projectByKey.get(projectKey) ?? null) : null,
                         activeThreadKey: routeThreadKey,
                         isActive: routeRowThreadKey === threadKey,
+                        revealRef: routeRowThreadKey === threadKey ? revealActiveRow : undefined,
                         jumpLabel: showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null,
+                        isRenaming: isRenamingSession,
+                        renamingTitle: isRenamingSession ? renamingTitle : "",
+                        onRenameTitleChange: setRenamingTitle,
+                        onCommitRename: commitThreadRename,
+                        onCancelRename: cancelThreadRename,
+                        onThreadClick: handleThreadClick,
+                        onAcknowledgeWoke: acknowledgeWoke,
                         onNavigate: navigateToThread,
                         onContextMenu: handleThreadContextMenu,
                         primaryAction: tabSessionPrimaryAction(session),
@@ -4076,13 +4184,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       folderRow?: string,
                     ) => {
                       const threadKey = threadShellKey(thread);
-                      const sortableDisabled =
-                        projectFolders !== null ||
-                        renamingThreadKey === threadKey ||
-                        !draggableThreadKeys.has(threadKey) ||
-                        optimisticDrop !== null;
                       // A workspace with several chat tabs is one row.
                       const session = sessionByThreadKey.get(threadKey);
+                      const isRenamingRow =
+                        renamingThreadKey === threadKey ||
+                        (session !== undefined &&
+                          renamingThreadKey === threadShellKey(session.primary));
+                      const sortableDisabled =
+                        projectFolders !== null ||
+                        isRenamingRow ||
+                        !draggableThreadKeys.has(threadKey) ||
+                        optimisticDrop !== null;
                       if (session && session.chats.length > 1) {
                         return (
                           <SortableTabSessionRow

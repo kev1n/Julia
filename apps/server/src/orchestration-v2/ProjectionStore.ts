@@ -504,6 +504,7 @@ export type ActiveThreadListEntry = Pick<
   | "id"
   | "projectId"
   | "title"
+  | "chatGroupId"
   | "lineage"
   | "delegatedFrom"
   | "settledOverride"
@@ -2380,6 +2381,9 @@ function shellFromState(input: {
     ...(input.state.thread.chatGroupId === undefined
       ? {}
       : { chatGroupId: input.state.thread.chatGroupId }),
+    ...(input.state.thread.tabClosedAt === undefined
+      ? {}
+      : { tabClosedAt: input.state.thread.tabClosedAt }),
     pullRequests: threadPullRequestsOf(input.state.thread),
     ...(input.state.thread.linkedPullRequest === undefined
       ? {}
@@ -10032,6 +10036,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly project_id: string;
         readonly title: string;
         readonly updated_at: string;
+        readonly chat_group_id: string | null;
         readonly relationship_to_parent: string | null;
         readonly parent_thread_id: string | null;
         readonly root_thread_id: string;
@@ -10049,6 +10054,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           t.project_id,
           t.title,
           t.updated_at,
+          json_extract(t.payload_json, '$.chatGroupId') AS chat_group_id,
           json_extract(t.payload_json, '$.lineage.relationshipToParent') AS relationship_to_parent,
           json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_thread_id,
           json_extract(t.payload_json, '$.lineage.rootThreadId') AS root_thread_id,
@@ -10068,6 +10074,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         id: ThreadId.make(row.thread_id),
         projectId: ProjectId.make(row.project_id),
         title: row.title,
+        ...(row.chat_group_id === null ? {} : { chatGroupId: ThreadId.make(row.chat_group_id) }),
         lineage: {
           ...shellIndexLineage(row),
           ...(row.workflow_step === 1 ? { workflowStep: true } : {}),

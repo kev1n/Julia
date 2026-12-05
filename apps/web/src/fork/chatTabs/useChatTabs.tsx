@@ -7,6 +7,11 @@ import type { RunId, ScopedProjectRef, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  workspaceChatStripId,
+  workspaceChatTabs,
+} from "@t3tools/client-runtime/state/workspace-chat-sessions";
+import { isChatStripTab } from "@t3tools/shared/chatStrip";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -21,7 +26,7 @@ import { toastManager } from "../../components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { newThreadId } from "../../lib/utils";
-import { waitForThreadShell } from "../../state/entities";
+import { readThreadShells, waitForThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { m } from "../../i18n/messages";
@@ -29,10 +34,11 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 
 export function useChatTabs(input: {
   readonly activeThread:
-    | Pick<
+    | (Pick<
         EnvironmentThreadShell,
         "environmentId" | "id" | "title" | "branch" | "worktreePath" | "chatGroupId"
-      >
+      > &
+        Partial<Pick<EnvironmentThreadShell, "lineage">>)
     | null
     | undefined;
   readonly activeProjectRef: ScopedProjectRef | null;
@@ -54,12 +60,18 @@ export function useChatTabs(input: {
   });
 
   const newChatTab = async () => {
-    if (!activeThread || !activeProjectRef) return;
+    if (!activeThread || !activeProjectRef || !isChatStripTab(activeThread)) return;
+    const shells = readThreadShells();
+    const serverTabs = workspaceChatTabs(shells, activeThread);
+    // Standalone unsent drafts have no live server workspace/strip yet.
+    const anchor = input.isServerThread ? activeThread : serverTabs.at(-1);
+    if (!anchor) return;
+    const chatGroupId = workspaceChatStripId(anchor, shells);
     const created = await handleNewThread(activeProjectRef, {
-      branch: activeThread.branch,
-      worktreePath: activeThread.worktreePath,
-      chatGroupId: activeThread.chatGroupId,
-      envMode: activeThread.worktreePath ? "worktree" : "local",
+      branch: anchor.branch,
+      worktreePath: anchor.worktreePath,
+      chatGroupId,
+      envMode: anchor.worktreePath ? "worktree" : "local",
     });
     // A tab opened from a draft keeps whatever origin that draft already had.
     if (!created || !input.isServerThread) return;
@@ -70,7 +82,7 @@ export function useChatTabs(input: {
             threadRef: scopeThreadRef(activeThread.environmentId, activeThread.id),
             runId: forkRunId,
             title: activeThread.title,
-            chatGroupId: activeThread.chatGroupId ?? null,
+            chatGroupId,
           }
         : null,
     );
@@ -90,7 +102,7 @@ export function useChatTabs(input: {
     if (!chatTabOrigin || draftId === null || isBringingInContext) return;
     const origin = chatTabOrigin;
     setIsBringingInContext(true);
-    try {
+    const run = async () => {
       const targetThreadRef = scopeThreadRef(origin.threadRef.environmentId, newThreadId());
       const result = await forkThreadFromRun({
         environmentId: origin.threadRef.environmentId,
@@ -132,9 +144,10 @@ export function useChatTabs(input: {
       });
       draftStore.clearDraftThread(draftId);
       setChatTabOrigin(draftId, null);
-    } finally {
+    };
+    await run().finally(() => {
       setIsBringingInContext(false);
-    }
+    });
   };
 
   return {
