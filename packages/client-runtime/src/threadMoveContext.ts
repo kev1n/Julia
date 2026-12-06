@@ -70,3 +70,39 @@ export function buildMoveMessage(input: {
     "Continue from where the conversation left off. If the last request was already finished, say briefly what state the work is in and wait for the next instruction.",
   ].join("\n");
 }
+
+export interface ParsedMoveMessage {
+  readonly fromMachine: string;
+  readonly toMachine: string;
+  /** `offset` is where the message starts in the text, a stable key for each one. */
+  readonly messages: ReadonlyArray<MoveContextMessage & { readonly offset: number }>;
+  readonly omitted: number;
+}
+
+const MOVE_HEADER = /^This thread \(".*"\) was moved here from (.+) to (.+)\.$/;
+const HISTORY_START =
+  /\nEarlier conversation, oldest first(?: \((\d+) messages? in the middle omitted\))?:\n\n/;
+const HISTORY_END = "\n\nContinue from where the conversation left off.";
+
+/** Reads back what `buildMoveMessage` wrote, so clients can draw the move instead of the prompt. */
+export function parseMoveMessage(text: string): ParsedMoveMessage | null {
+  const header = MOVE_HEADER.exec(text.split("\n", 1)[0]!);
+  const start = HISTORY_START.exec(text);
+  const end = text.lastIndexOf(HISTORY_END);
+  if (!header || !start || end < start.index) return null;
+  const body = text.slice(start.index + start[0].length, end);
+  const chunks = body.split(/\n\n(?=\[(?:user|assistant)\]\n)/);
+  const messages: Array<MoveContextMessage & { readonly offset: number }> = [];
+  let offset = start.index + start[0].length;
+  for (const chunk of chunks) {
+    const match = /^\[(user|assistant)\]\n([\s\S]*)$/.exec(chunk);
+    if (match) messages.push({ role: match[1] as "user" | "assistant", text: match[2]!, offset });
+    offset += chunk.length + 2;
+  }
+  return {
+    fromMachine: header[1]!,
+    toMachine: header[2]!,
+    messages,
+    omitted: start[1] ? Number(start[1]) : 0,
+  };
+}

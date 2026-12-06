@@ -10,7 +10,7 @@ import * as DateTime from "effect/DateTime";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { chooseAutoInstance } from "@t3tools/shared/accountChoice";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import type { StartThreadTurnInput } from "./operations/commands.ts";
 import type { EnvironmentProject, EnvironmentThreadShell } from "./state/models.ts";
@@ -19,8 +19,10 @@ import { buildMoveMessage, type MoveContextMessage } from "./threadMoveContext.t
 
 export {
   buildMoveMessage,
+  parseMoveMessage,
   selectMoveHistory,
   type MoveContextMessage,
+  type ParsedMoveMessage,
 } from "./threadMoveContext.ts";
 
 export type ThreadMoveSource = Pick<
@@ -36,10 +38,7 @@ export type ThreadMoveSource = Pick<
 >;
 
 /** Both clients explain the same constraint before any files or threads change. */
-export function threadMoveRefusal(
-  thread: ThreadMoveSource,
-  resolve: MFunctionType = mFallback,
-): string | null {
+export function threadMoveRefusal(thread: ThreadMoveSource, resolve: M = mFallback): string | null {
   const active = (status: string | undefined) =>
     status === "preparing" ||
     status === "queued" ||

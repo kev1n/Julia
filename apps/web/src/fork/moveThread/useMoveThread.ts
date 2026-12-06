@@ -51,7 +51,7 @@ import {
   threadMoveProviders,
   threadMoveRefusal,
 } from "@t3tools/client-runtime/thread-move";
-import { recordMovedThread } from "./movedThreads";
+import { recordMovedThread, setThreadMoving } from "./movedThreads";
 import { openMovedThread } from "./openMovedThread";
 
 const MENU_PREFIX = "fork-move:";
@@ -164,7 +164,7 @@ export function useMoveThread(unstableThreadRef: ScopedThreadRef | null) {
       menuId: `${MENU_PREFIX}${environment.environmentId}`,
       label:
         environment.environmentId === auto.environmentId
-          ? gt("{machine} (Auto)", { machine: environment.label })
+          ? gt`${{ machine: environment.label }} (Auto)`
           : environment.label,
     }));
   })();
@@ -180,7 +180,7 @@ export function useMoveThread(unstableThreadRef: ScopedThreadRef | null) {
     return [
       {
         id: `${MENU_PREFIX}menu`,
-        label: gt("Move to another machine"),
+        label: gt`Move to another machine`,
         separatorBefore: true,
         children: choices.map(({ menuId, label, environmentId }) => ({
           id: menuId,
@@ -258,12 +258,12 @@ async function runMove(input: {
   if (!driver) throw new Error("This thread's provider is no longer available.");
   setIsMoving(true);
   const toMachine = target.environment.label;
-  toast(`Moving to ${toMachine}…`, `Sending ${current.branch} to ${toMachine}.`, "info");
   const projection = Option.getOrNull(
     registry.get(environmentThreadDetails.stateAtom(threadRef)).data,
   );
   const nextThreadId = newThreadId();
   const moved = scopeThreadRef(target.environment.environmentId, nextThreadId);
+  setThreadMoving(threadRef, toMachine);
   await performThreadMove({
     source: current,
     sourceEnvironmentId: threadRef.environmentId,
@@ -318,7 +318,7 @@ async function runMove(input: {
       const settled = await settleThread(threadRef);
       if (settled._tag === "Failure") throw squashAtomCommandFailure(settled);
     },
-  });
+  }).finally(() => setThreadMoving(threadRef, null));
   const opened = await openMovedThread({
     registry,
     shell: environmentThreadShells.threadShellAtom(moved),

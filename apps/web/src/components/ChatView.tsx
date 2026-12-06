@@ -55,6 +55,7 @@ import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import { useThreadHistoryBanner } from "../fork/threadHistory/useThreadHistoryBanner";
+import { useMovedThreadSendBlockReason } from "../fork/moveThread/movedThreads";
 import { useComposerAutoAccount } from "../fork/autoPlacement/useAutoAccount";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
@@ -1645,6 +1646,9 @@ export default function ChatView(props: ChatViewProps) {
     movedThreadRef: isServerThread ? activeThreadRef : null,
   });
   const threadHistoryBanner = useThreadHistoryBanner(isServerThread ? activeThreadRef : null);
+  const movedThreadSendBlockReason = useMovedThreadSendBlockReason(
+    isServerThread ? activeThreadRef : null,
+  );
   const systemComposerBannerItems = threadHistoryBanner
     ? [...machineComposerBannerItems, threadHistoryBanner]
     : machineComposerBannerItems;
@@ -4484,7 +4488,8 @@ export default function ChatView(props: ChatViewProps) {
                                 sendDisabledReason={
                                   !canOperateThread
                                     ? gt`This connection cannot change threads.`
-                                    : ((missingWorkspace && !queuedRunEdit.isEditing
+                                    : (movedThreadSendBlockReason ??
+                                      ((missingWorkspace && !queuedRunEdit.isEditing
                                         ? gt`Workspace folder missing`
                                         : null) ??
                                       threadHandoffSendBlockReason(activeThreadShell, messages) ??
@@ -4498,7 +4503,7 @@ export default function ChatView(props: ChatViewProps) {
                                               ? gt`Messages loading`
                                               : worktreeSetupBlocksSend
                                                 ? gt`Preparing worktree`
-                                                : projectCloneSendBlockReason))
+                                                : projectCloneSendBlockReason)))
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 scrollToEndShown={showScrollToBottom && !isThreadFindActive}

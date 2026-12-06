@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildMoveMessage, selectMoveHistory, type MoveContextMessage } from "./moveContext";
+import {
+  buildMoveMessage,
+  parseMoveMessage,
+  selectMoveHistory,
+  type MoveContextMessage,
+} from "./moveContext";
 
 const message = (role: MoveContextMessage["role"], text: string): MoveContextMessage => ({
   role,
@@ -43,5 +48,54 @@ describe("buildMoveMessage", () => {
     expect(text).toContain("branch t3/fix-login");
     expect(text).toContain("[user]\nRemember the word lantern.\n\n[assistant]\nNoted.");
     expect(text).not.toContain("omitted");
+  });
+});
+
+describe("parseMoveMessage", () => {
+  it("reads back the machines and the carried conversation", () => {
+    const messages = [
+      message("user", "fix the bug\n\nin [user] land"),
+      message("assistant", "done.\n\n[assistant]\nnot a real header, but close"),
+      message("user", "now ship it"),
+    ];
+    const text = buildMoveMessage({
+      title: 'Fix "the" bug',
+      fromMachine: "Office Mac",
+      toMachine: "MacBook",
+      branch: "t3/fix",
+      messages,
+    });
+    const parsed = parseMoveMessage(text);
+    expect(parsed).toMatchObject({ fromMachine: "Office Mac", toMachine: "MacBook", omitted: 0 });
+    expect(parsed?.messages.map(({ role, text }) => ({ role, text }))).toEqual([
+      messages[0],
+      message("assistant", "done."),
+      message("assistant", "not a real header, but close"),
+      messages[2],
+    ]);
+    expect(text.slice(parsed!.messages[3]!.offset)).toMatch(/^\[user\]\nnow ship it/);
+  });
+
+  it("counts the messages the move left out", () => {
+    const text = buildMoveMessage({
+      title: "t",
+      fromMachine: "A",
+      toMachine: "B",
+      branch: "b",
+      messages: [
+        message("user", "first"),
+        message("assistant", "x".repeat(200)),
+        message("user", "last"),
+      ],
+      budgetBytes: 40,
+    });
+    expect(parseMoveMessage(text)).toMatchObject({
+      omitted: 1,
+      messages: [{ text: "first" }, { text: "last" }],
+    });
+  });
+
+  it("ignores ordinary messages", () => {
+    expect(parseMoveMessage("This thread was moved here from A to B.")).toBeNull();
   });
 });
