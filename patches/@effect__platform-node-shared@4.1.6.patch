@@ -1,5 +1,5 @@
 diff --git a/dist/NodeChildProcessSpawner.d.ts b/dist/NodeChildProcessSpawner.d.ts
-index ac7b044..0ad793f 100644
+index ac7b04423778ade34fa967d28731d0f128610759..0ad793f0c33d802d4663af1f20f383120522f62c 100644
 --- a/dist/NodeChildProcessSpawner.d.ts
 +++ b/dist/NodeChildProcessSpawner.d.ts
 @@ -35,6 +35,8 @@
@@ -32,7 +32,7 @@ index ac7b044..0ad793f 100644
      readonly currentPid: Effect.Effect<Option.Option<ProcessId>>;
  }>;
 diff --git a/dist/NodeChildProcessSpawner.js b/dist/NodeChildProcessSpawner.js
-index 0257098..f166bc3 100644
+index 025709824cffb7bb2a8f4c20b79806dea794c34e..f166bc3b5244f76c2e8fa0a673e8420a0e6645c3 100644
 --- a/dist/NodeChildProcessSpawner.js
 +++ b/dist/NodeChildProcessSpawner.js
 @@ -88,20 +88,36 @@ const isProcessAlive = (command, childProcess) => {
@@ -94,18 +94,58 @@ index 0257098..f166bc3 100644
    if (globalThis.process.platform === "win32") {
      return yield* Effect.fail(PlatformError.systemError({
 diff --git a/dist/internal/proxyProcess.js b/dist/internal/proxyProcess.js
-index edd291c..a70868f 100644
+index edd291c8c09466ff05c45f9b68f0d50c6f74f6f6..e4150de9999fa120b6a1cfd03c08087dac3ee1bf 100644
 --- a/dist/internal/proxyProcess.js
 +++ b/dist/internal/proxyProcess.js
-@@ -164,6 +164,7 @@ class Proxy {
+@@ -164,6 +164,9 @@ class Proxy {
    child;
    // Bounds the wait for `Ready`, and for the reply to each sent request
    timers = /*#__PURE__*/new Map();
 +  heard = 0;
++  // The socket's path and inode once it is listening, to notice when something removes it
++  socket;
    constructor(options) {
      this.options = options;
      try {
-@@ -295,14 +296,20 @@ class Proxy {
+@@ -174,6 +177,14 @@ class Proxy {
+       }
+       this.server = Net.createServer(socket => this.accept(socket));
+       this.server.on("error", error => this.end(error));
++      this.server.on("listening", () => {
++        try {
++          this.socket = {
++            path: socketPath,
++            ino: Fs.lstatSync(socketPath).ino
++          };
++        } catch {}
++      });
+       this.server.listen(socketPath);
+       this.server.unref();
+       const env = options.env ?? {
+@@ -252,6 +263,22 @@ class Proxy {
+    * exited. A proxy process that is not ready yet has no commands and is
+    * stopped.
+    */
++  /**
++   * Whether the socket file is gone, as when a /tmp cleaner deletes it. The
++   * proxy process can then attach no command's stdio, so every spawn fails.
++   */
++  socketGone() {
++    if (this.socket === undefined) return false;
++    let gone;
++    try {
++      gone = Fs.lstatSync(this.socket.path).ino !== this.socket.ino;
++    } catch (error) {
++      gone = error.code === "ENOENT" || error.code === "ENOTDIR";
++    }
++    // Whatever is at the path now is not this proxy's to remove
++    if (gone) this.directory = undefined;
++    return gone;
++  }
+   retire() {
+     this.retired = true;
+     if (!this.ready) return this.stop(new Error("The proxy process was retired before it was ready"));
+@@ -295,14 +322,20 @@ class Proxy {
    }
    startTimer(key) {
      const millis = this.options.responseTimeoutMillis;
@@ -134,7 +174,7 @@ index edd291c..a70868f 100644
    }
    stopTimer(key) {
      clearTimeout(this.timers.get(key));
-@@ -322,6 +329,7 @@ class Proxy {
+@@ -322,6 +355,7 @@ class Proxy {
      }
    }
    receive(message) {
@@ -142,3 +182,16 @@ index edd291c..a70868f 100644
      if (message._tag === "Ready") return this.onReady();
      const command = this.commands.get(message.id);
      if (command === undefined) return;
+@@ -430,9 +464,10 @@ export const make = options => {
+   const get = () => {
+     if (current.exited) {
+       current = new Proxy(options);
+-    } else if (current.credentials !== credentials()) {
++    } else if (current.credentials !== credentials() || current.socketGone()) {
+       // The application changed its credentials, so its commands must not
+-      // run with the old ones
++      // run with the old ones; or the socket was deleted, so no new command
++      // can reach the application. Running commands keep their connections.
+       const previous = current;
+       current = new Proxy(options);
+       retired.add(previous);
