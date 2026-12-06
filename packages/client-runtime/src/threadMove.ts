@@ -19,8 +19,10 @@ import { buildMoveMessage, type MoveContextMessage } from "./threadMoveContext.t
 
 export {
   buildMoveMessage,
+  parseMoveMessage,
   selectMoveHistory,
   type MoveContextMessage,
+  type ParsedMoveMessage,
 } from "./threadMoveContext.ts";
 
 export type ThreadMoveSource = Pick<

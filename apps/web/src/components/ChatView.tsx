@@ -54,6 +54,7 @@ import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import { useThreadHistoryBanner } from "../fork/threadHistory/useThreadHistoryBanner";
+import { useMovedThreadSendBlockReason } from "../fork/moveThread/movedThreads";
 import { useComposerAutoAccount } from "../fork/autoPlacement/useAutoAccount";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
@@ -1440,6 +1441,9 @@ export default function ChatView(props: ChatViewProps) {
     movedThreadRef: isServerThread ? activeThreadRef : null,
   });
   const threadHistoryBanner = useThreadHistoryBanner(isServerThread ? activeThreadRef : null);
+  const movedThreadSendBlockReason = useMovedThreadSendBlockReason(
+    isServerThread ? activeThreadRef : null,
+  );
   const systemComposerBannerItems = threadHistoryBanner
     ? [...machineComposerBannerItems, threadHistoryBanner]
     : machineComposerBannerItems;
@@ -4027,17 +4031,19 @@ export default function ChatView(props: ChatViewProps) {
                                 sendDisabledReason={
                                   !canOperateThread
                                     ? gt("This connection cannot change threads.")
-                                    : isEnvironmentChanging
-                                      ? gt("Preparing machine")
-                                      : isRevertingCheckpoint
-                                        ? gt("Rewinding conversation")
-                                        : feedbackUploading
-                                          ? gt("Sending feedback")
-                                          : threadDetailLoading
-                                            ? gt("Messages loading")
-                                            : worktreeSetupBlocksSend
-                                              ? gt("Preparing worktree")
-                                              : projectCloneSendBlockReason
+                                    : movedThreadSendBlockReason !== null
+                                      ? movedThreadSendBlockReason
+                                      : isEnvironmentChanging
+                                        ? gt("Preparing machine")
+                                        : isRevertingCheckpoint
+                                          ? gt("Rewinding conversation")
+                                          : feedbackUploading
+                                            ? gt("Sending feedback")
+                                            : threadDetailLoading
+                                              ? gt("Messages loading")
+                                              : worktreeSetupBlocksSend
+                                                ? gt("Preparing worktree")
+                                                : projectCloneSendBlockReason
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 bannerItems={

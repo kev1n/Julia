@@ -51,7 +51,7 @@ import {
   threadMoveProviders,
   threadMoveRefusal,
 } from "@t3tools/client-runtime/thread-move";
-import { recordMovedThread } from "./movedThreads";
+import { recordMovedThread, setThreadMoving } from "./movedThreads";
 import { openMovedThread } from "./openMovedThread";
 
 const MENU_PREFIX = "fork-move:";
@@ -258,12 +258,12 @@ async function runMove(input: {
   if (!driver) throw new Error("This thread's provider is no longer available.");
   setIsMoving(true);
   const toMachine = target.environment.label;
-  toast(`Moving to ${toMachine}…`, `Sending ${current.branch} to ${toMachine}.`, "info");
   const projection = Option.getOrNull(
     registry.get(environmentThreadDetails.stateAtom(threadRef)).data,
   );
   const nextThreadId = newThreadId();
   const moved = scopeThreadRef(target.environment.environmentId, nextThreadId);
+  setThreadMoving(threadRef, toMachine);
   await performThreadMove({
     source: current,
     sourceEnvironmentId: threadRef.environmentId,
@@ -318,7 +318,7 @@ async function runMove(input: {
       const settled = await settleThread(threadRef);
       if (settled._tag === "Failure") throw squashAtomCommandFailure(settled);
     },
-  });
+  }).finally(() => setThreadMoving(threadRef, null));
   const opened = await openMovedThread({
     registry,
     shell: environmentThreadShells.threadShellAtom(moved),
