@@ -40,6 +40,7 @@ const state = vi.hoisted(() => ({
   afterRequest: undefined as (() => void) | undefined,
   unsettleValue: undefined as unknown,
   heldActions: new Map<string, Promise<void>>(),
+  chatStripCascade: true,
 }));
 
 vi.mock("react", () => ({
@@ -111,6 +112,7 @@ vi.mock("../../state/atom-registry", async () => {
                             threadPinReorder: true,
                             threadActiveReorder: true,
                             threadTitleRegeneration: true,
+                            ...(state.chatStripCascade ? { chatStripCascade: true } : {}),
                           },
                         },
                       },
@@ -256,6 +258,7 @@ beforeEach(() => {
   state.afterRequest = undefined;
   state.unsettleValue = undefined;
   state.heldActions = new Map();
+  state.chatStripCascade = true;
 });
 
 afterEach(() => {
@@ -383,7 +386,7 @@ it("arranges only the selected project even with keyless read-only threads elsew
   });
   state.shells = [moved, other, neighbour];
   expect(
-    await useThreadListActions().moveThread(moved, "up", [
+    await useThreadListActions().moveThread(moved, "up", undefined, [
       { environmentId: primaryEnvironmentId, projectId: moved.projectId },
     ]),
   ).toBe(true);
@@ -393,7 +396,7 @@ it("arranges only the selected project even with keyless read-only threads elsew
   ]);
   state.requests = [];
   expect(
-    await useThreadListActions().moveThread(moved, "up", [
+    await useThreadListActions().moveThread(moved, "up", undefined, [
       { environmentId: otherEnvironmentId, projectId: other.projectId },
     ]),
   ).toBe(false);
@@ -414,7 +417,7 @@ it("moves active threads against project neighbours, not interleaved global neig
   });
   state.shells = [moved, neighbour, foreign];
   expect(
-    await useThreadListActions().moveThread(moved, "up", [
+    await useThreadListActions().moveThread(moved, "up", undefined, [
       { environmentId: primaryEnvironmentId, projectId: moved.projectId },
     ]),
   ).toBe(true);
@@ -948,5 +951,33 @@ describe("tabbed threads", () => {
       { action: "archive", threadId: "thread" },
       { action: "archive", threadId: "second" },
     ]);
+  });
+
+  it("fans out settle across unsettled tabs on older servers without chatStripCascade", async () => {
+    state.chatStripCascade = false;
+    const thread = tab("thread", { settledOverride: "settled" });
+    state.shells = [thread, tab("second"), tab("third")];
+    expect(await useThreadListActions().settleThread(thread)).toBe(true);
+    expect(calls()).toEqual([
+      { action: "settle", threadId: "second" },
+      { action: "settle", threadId: "third" },
+    ]);
+    expect(readThreadUndoNotice()?.action).toBe("Settled");
+  });
+
+  it("fans out pin and unpin across tabs on older servers without chatStripCascade", async () => {
+    state.chatStripCascade = false;
+    const pinnedAt = "2026-09-02T00:00:00.000Z";
+    const thread = tab("thread");
+    state.shells = [thread, tab("second", { pinnedAt, pinOrderKey: "m" })];
+    expect(await useThreadListActions().pinThread(thread)).toBe(true);
+    expect(calls()).toEqual([
+      { action: "pin", threadId: "thread", orderKey: "m" },
+      { action: "pin", threadId: "second", orderKey: "m" },
+    ]);
+
+    state.requests = [];
+    expect(await useThreadListActions().unpinThread(thread)).toBe(true);
+    expect(calls()).toEqual([{ action: "unpin", threadId: "second" }]);
   });
 });

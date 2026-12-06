@@ -275,9 +275,13 @@ import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrom
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
-import { DraftId, useComposerDraftStore, usePromotingDraftThreadKeys } from "../composerDraftStore";
+import {
+  composerDraftHasUserContent,
+  DraftId,
+  useComposerDraftStore,
+  usePromotingDraftThreadKeys,
+} from "../composerDraftStore";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
-import { composerDraftHasUserContent } from "../composerDraftStore";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import {
   SidebarSearchResultRow,
@@ -287,6 +291,7 @@ import {
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
 import {
+  draftTerminalLabel,
   SidebarDraftBlock,
   useDraftTerminalLabels,
   useSidebarDrafts,
@@ -1112,6 +1117,8 @@ const SIDEBAR_DRAG_DISTANCE = 6;
 // dnd-kit's 20% edge zone at full speed runs the list away while the pointer rests near the bottom.
 const SIDEBAR_AUTO_SCROLL: AutoScrollOptions = { threshold: { x: 0, y: 0.05 }, acceleration: 3 };
 
+const SIDEBAR_DRAG_LABEL_HEIGHT = 24;
+
 const threadSearchResultId = (index: number) => `sidebar-thread-search-result-${index}`;
 
 // Continuations that outlive a render read the open thread from the router.
@@ -1487,15 +1494,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ),
   );
   const knownProjectKeys = new Set(projectByKey.keys());
-  const hiddenDraftProjectKeys = new Set(
-    hiddenProjectGroups.flatMap((group) =>
-      group.memberProjects.map((project) => `${project.environmentId}:${project.id}`),
-    ),
-  );
-  const visibleDraftSessionCount = [...draftCountsByProjectKey].reduce(
-    (total, [key, count]) => total + (hiddenDraftProjectKeys.has(key) ? 0 : count),
-    0,
-  );
 
   const openProjectSettings = useStableCallback(
     (projectGroup: SidebarProjectSnapshot, projectRef?: ScopedProjectRef) => {
@@ -1753,6 +1751,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
   // Read changing maps/sets through refs so streamed events preserve row callbacks.
   const threadByKeyRef = useRef(threadByKey);
+  const sessionByThreadKeyRef = useRef(sessionByThreadKey);
   const settledThreadKeysRef = useRef(settledThreadKeys);
   const snoozedThreadKeysRef = useRef(snoozedThreadKeys);
 
@@ -1828,6 +1827,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     unsubscribeCommit();
     unsubscribeBlocked();
   };
+
+  const handleThreadFileDropStable = useStableCallback(handleThreadFileDrop);
 
   const navigateToDraft = (draftId: DraftId) => {
     clearSelection();
@@ -2042,11 +2043,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this sidebar's list order in the module-level advanceToNextThread registry
   useEffect(() => registerAdvanceToNextThread(planNextThreadStable), [planNextThreadStable]);
+  const isRowSettled = (threadKey: string, thread: EnvironmentThreadShell) => {
+    const session = sessionByThreadKeyRef.current.get(threadKey);
+    return session
+      ? session.chats.every((chat) => chat.settledOverride === "settled")
+      : thread.settledOverride === "settled";
+  };
+  const isRowPinned = (threadKey: string, thread: EnvironmentThreadShell) => {
+    const session = sessionByThreadKeyRef.current.get(threadKey);
+    return session ? session.chats.some((chat) => chat.pinnedAt != null) : thread.pinnedAt != null;
+  };
   const settleThreads = (threadKeys: readonly string[]) => {
     const coSettlingKeys = new Set(threadKeys);
     for (const threadKey of threadKeys) {
       const thread = threadByKeyRef.current.get(threadKey);
-      if (!thread || thread.settledOverride === "settled") continue;
+      if (!thread || isRowSettled(threadKey, thread)) continue;
       attemptSettle(scopeThreadRef(thread.environmentId, thread.id), { coSettlingKeys });
     }
   };
@@ -2271,6 +2282,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectGroupsRef.current = projectGroups;
     orderedThreadKeysRef.current = orderedThreadKeys;
     threadByKeyRef.current = threadByKey;
+    sessionByThreadKeyRef.current = sessionByThreadKey;
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;
     sectionByThreadKeyRef.current = sectionByThreadKey;
@@ -2918,7 +2930,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return thread ? [thread] : [];
       });
       const settlingThreads = selectedThreads.filter(
-        (thread) => thread.settledOverride !== "settled",
+        (thread) => !isRowSettled(threadShellKey(thread), thread),
       );
       const canSnoozeSelection = selectedThreads.every(
         (thread) =>
@@ -2936,7 +2948,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         actionableCount: regeneratableTitleThreads.length,
       });
       const pinnedSelectedThreads = selectedThreads.filter(
-        (thread) => serverConfigs.has(thread.environmentId) && thread.pinnedAt != null,
+        (thread) =>
+          serverConfigs.has(thread.environmentId) && isRowPinned(threadShellKey(thread), thread),
       );
       const unpinMenuItem = buildBulkUnpinContextMenuItem({
         pinnedCount: pinnedSelectedThreads.length,
@@ -4127,7 +4140,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onUnsnooze: attemptUnsnooze,
                         onUnpin: attemptUnpin,
                         onAcknowledgeWoke: acknowledgeWoke,
-                        onFileDropThreads: handleThreadFileDrop,
+                        onFileDropThreads: handleThreadFileDropStable,
                       };
                     };
                     const tabSessionRowProps = (

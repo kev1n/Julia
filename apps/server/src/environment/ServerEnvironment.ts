@@ -199,11 +199,12 @@ export const make = Effect.gen(function* () {
   // Host label and machine probes spawn OS commands; run them concurrently with startup and join on descriptor reads.
   const hostMetadataFiber = yield* Effect.all(
     {
-      label: readForkEnvironmentLabel(path.dirname(serverConfig.environmentIdPath)).pipe(
-        Effect.flatMap((forkLabel) =>
-          forkLabel === null ? resolveServerEnvironmentLabel({ cwdBaseName }) : Effect.succeed(forkLabel),
-        ),
-      ),
+      label: Effect.gen(function* () {
+        return (
+          (yield* readForkEnvironmentLabel(path.dirname(serverConfig.environmentIdPath))) ??
+          (yield* resolveServerEnvironmentLabel({ cwdBaseName }))
+        );
+      }),
       machine: detectServerEnvironmentMachineKind(),
     },
     { concurrency: "unbounded" },
@@ -328,6 +329,7 @@ export const make = Effect.gen(function* () {
       htmlPreviewTheme: true,
       agentFeedback: true,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
+      chatStripCascade: true,
     },
   };
 
