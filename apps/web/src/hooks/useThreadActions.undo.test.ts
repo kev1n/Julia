@@ -72,11 +72,13 @@ const threadShell = vi.hoisted(() => ({
 }));
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
 const shellLoaded = vi.hoisted(() => ({ current: true }));
+const supportsChatStripCascade = vi.hoisted(() => ({ current: true }));
 // Chats sharing one checkout, i.e. the tabs of one thread.
 const tabs = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readEnvironmentServerConfigLoaded: () => true,
+  readEnvironmentSupportsChatStripCascade: () => supportsChatStripCascade.current,
   readThreadShell: (ref: { threadId: string }) =>
     shellLoaded.current ? (tabs.find((tab) => tab.id === ref.threadId) ?? threadShell) : null,
   readThreadShells: () => tabs,
@@ -135,6 +137,7 @@ beforeEach(() => {
   threadShell.unsettledAt = null;
   threadShell.snoozedUntil = null;
   shellLoaded.current = true;
+  supportsChatStripCascade.current = true;
   tabs.length = 0;
 });
 afterEach(() => {
@@ -559,5 +562,60 @@ describe("tabbed threads", () => {
     expect(inputs(commands.archive)).toEqual([{ threadId: "thread" }, { threadId: "second" }]);
     await currentUndo()();
     expect(inputs(commands.unarchive)).toEqual([{ threadId: "thread" }, { threadId: "second" }]);
+  });
+
+  it("fans out settle across unsettled tabs on older servers without chatStripCascade", async () => {
+    supportsChatStripCascade.current = false;
+    tabs.push(tab("thread", "settled"), tab("second"), tab("third"));
+    tabs.push({ ...tab("other checkout"), chatGroupId: "other checkout" });
+    await useThreadActions().settleThread(target);
+    expect(settleCalls()).toEqual([{ threadId: "second" }, { threadId: "third" }]);
+    expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Settled", count: 1 });
+    await currentUndo()();
+    expect(
+      commands.unsettle.mock.calls.map(([call]) => (call as { input: unknown }).input),
+    ).toEqual([
+      { threadId: "second", reason: "user", restoreUnsettledAt: null },
+      { threadId: "third", reason: "user", restoreUnsettledAt: null },
+    ]);
+  });
+
+  it("fans out unsettle, pin, unpin, snooze, unsnooze, and reorder on older servers", async () => {
+    supportsChatStripCascade.current = false;
+    tabs.push(tab("thread", "settled"), tab("second", "settled"));
+    await useThreadActions().unsettleThread(target);
+    expect(inputs(commands.unsettle)).toEqual([
+      { threadId: "thread", reason: "user" },
+      { threadId: "second", reason: "user" },
+    ]);
+
+    tabs.length = 0;
+    tabs.push(tab("thread"), pinned("second", "a5"));
+    await useThreadActions().pinThread(target, { orderKey: "m" });
+    expect(inputs(commands.pin)).toEqual([{ threadId: "thread", orderKey: "m" }]);
+    expect(inputs(commands.reorderPin)).toEqual([{ threadId: "second", orderKey: "m" }]);
+
+    await useThreadActions().unpinThread(target);
+    expect(inputs(commands.unpin)).toEqual([{ threadId: "second" }]);
+
+    commands.reorderPin.mockClear();
+    await useThreadActions().reorderPinnedThread(target, "b");
+    expect(inputs(commands.reorderPin)).toEqual([
+      { threadId: "thread", orderKey: "b" },
+      { threadId: "second", orderKey: "b" },
+    ]);
+
+    tabs.length = 0;
+    tabs.push(tab("thread"), tab("second"));
+    await useThreadActions().snoozeThread(target, "2099-01-01T09:00:00.000Z");
+    expect(inputs(commands.snooze)).toEqual([
+      { threadId: "thread", snoozedUntil: "2099-01-01T09:00:00.000Z" },
+      { threadId: "second", snoozedUntil: "2099-01-01T09:00:00.000Z" },
+    ]);
+    await currentUndo()();
+    expect(inputs(commands.unsnooze)).toEqual([
+      { threadId: "thread", reason: "user" },
+      { threadId: "second", reason: "user" },
+    ]);
   });
 });
