@@ -78,12 +78,10 @@ function windowResetLabel(
   now: number,
 ): string | null {
   if (left >= 100) return null;
-  // The tightest window of the kind, the one whose percent is shown.
+  // Mobile's Hermes lacks toSorted; filter gives us a private array to sort.
   const resetsAt = (limits?.windows ?? [])
     .filter((window) => window.kind === kind)
-    .toSorted(
-      (a, b) => windowRemainingPercent(a, now) - windowRemainingPercent(b, now),
-    )[0]?.resetsAt;
+    .sort((a, b) => windowRemainingPercent(a, now) - windowRemainingPercent(b, now))[0]?.resetsAt;
   const at = resetsAt === undefined ? Number.NaN : Date.parse(resetsAt);
   return Number.isFinite(at) && at > now ? `resets ${resetTime(at, now)}` : null;
 }

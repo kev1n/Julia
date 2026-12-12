@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -440,6 +440,28 @@ describe("synchronized mobile model visibility", () => {
       models,
     })),
   } as unknown as ServerConfig;
+
+  it("builds model options with a partially used session on Hermes", () => {
+    using _hermes = vi.spyOn(Array.prototype, "toSorted").mockImplementation(() => {
+      throw new TypeError("Hermes does not implement Array.prototype.toSorted");
+    });
+    const [option] = buildModelOptions(
+      {
+        ...config,
+        providers: config.providers.map((instance) => ({
+          ...instance,
+          usageLimits: {
+            checkedAt: "2026-10-06T12:00:00Z",
+            windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 12 }],
+          },
+        })),
+      },
+      null,
+      undefined,
+      null,
+    );
+    expect(option?.providerDetail).toBe("88% session");
+  });
 
   it("applies server visibility and ordering independently to each provider instance", () => {
     const options = buildModelOptions(config, null, undefined, null);
