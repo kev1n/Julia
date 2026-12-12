@@ -2097,8 +2097,7 @@ const make = Effect.gen(function* () {
         })
       : modelSelection;
     const finalProvider =
-      input.providers.find((candidate) => candidate.instanceId === resolved.instanceId) ??
-      provider;
+      input.providers.find((candidate) => candidate.instanceId === resolved.instanceId) ?? provider;
     const finalOptionCatalogModel =
       requestedModel === undefined
         ? undefined
@@ -2116,22 +2115,27 @@ const make = Effect.gen(function* () {
         `Provider ${resolved.instanceId} cannot run a child task: ${constraints.join(" ")}`,
       );
     }
+    let selection = resolved;
     if (requestedOptions !== undefined || resolved.instanceId !== instanceId) {
       const invalid = invalidOptionSelections(
         resolved.instanceId === instanceId ? (requestedOptions ?? []) : (resolved.options ?? []),
         (advertisedModel(finalProvider, model) ?? finalOptionCatalogModel)?.capabilities
           ?.optionDescriptors,
       );
-      // A retry only replays its accepted command; options it can no longer validate must not refuse it.
-      if (invalid.length > 0 && input.skipAgentModeRefusal !== true) {
-        return yield* failure(
-          "invalid_request",
-          `Model ${model} on provider ${resolved.instanceId} rejected options: ${invalid.join(" ")}`,
-        );
+      if (invalid.length > 0) {
+        // A retry only replays its accepted command; options it can no longer validate are dropped, not refused.
+        if (input.skipAgentModeRefusal !== true) {
+          return yield* failure(
+            "invalid_request",
+            `Model ${model} on provider ${resolved.instanceId} rejected options: ${invalid.join(" ")}`,
+          );
+        }
+        const { options: _dropped, ...withoutOptions } = resolved;
+        selection = withoutOptions;
       }
     }
     return {
-      modelSelection: resolved,
+      modelSelection: selection,
       supportedRuntimeModes: finalProvider.supportedRuntimeModes,
     };
   });

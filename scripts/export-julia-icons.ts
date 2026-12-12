@@ -48,14 +48,11 @@ const exportIcons = Effect.gen(function* () {
         ["assets/julia/web-icon-192x192.png", await raster(app, 192)],
         ["assets/julia/web-icon-512x512.png", await raster(app, 512)],
       ]);
-      const ico = encodePngIco(
-        await Promise.all(
-          WINDOWS_ICON_SIZES.map(async (size) => ({
-            size,
-            contents: await raster(app, size),
-          })),
-        ),
-      );
+      const icoImages: Array<{ size: number; contents: Buffer }> = [];
+      for (const size of WINDOWS_ICON_SIZES) {
+        icoImages.push({ size, contents: await raster(app, size) });
+      }
+      const ico = encodePngIco(icoImages);
       images.set("assets/julia/app-icon.ico", ico);
       images.set("assets/julia/favicon.ico", ico);
       images.set(

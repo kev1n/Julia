@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off
+// oxlint-disable effecttsgo/global-date -- stamps fork records with wall-clock time
 /**
  * Fork: the fleet as one server's tools see it: the hub's index with
  * this server's own, fresher snapshot substituted. Without the hub, the

@@ -1,5 +1,4 @@
-// @effect-diagnostics globalFetch:off
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/global-fetch, effecttsgo/node-builtin-import -- talks to fork peers with plain fetch; uses Node built-ins outside the Effect runtime
 /**
  * Fork: the git half of moving a thread, machine to machine. The target asks the source
  * (fleet `move/pack`) to commit everything in the worktree and send a git bundle of what the target

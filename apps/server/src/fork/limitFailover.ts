@@ -19,7 +19,7 @@ import {
   providerSupportsSelection,
   usableInstances,
 } from "@t3tools/shared/accountChoice";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- ids must be derived synchronously.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- ids must be derived synchronously.
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

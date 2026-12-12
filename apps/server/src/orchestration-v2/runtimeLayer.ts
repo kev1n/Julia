@@ -339,7 +339,6 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
       layerManagedProjectFoldersProvided,
       layerSecretRequestsProvided,
       ProcessRunner.layer,
-      ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
     ),
   ),
 );
@@ -370,7 +369,6 @@ const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
       layerThreadTitleRegenerationProvided,
       layerThreadManagementProvided,
       layerProjectionMaintenanceProvided,
-      ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
     ),
   ),
 );

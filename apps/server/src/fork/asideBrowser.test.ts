@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Drives the bridge with a fake helper socket.
+// oxlint-disable effecttsgo/node-builtin-import -- Drives the bridge with a fake helper socket.
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";

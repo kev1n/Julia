@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- uses Node built-ins outside the Effect runtime
 import { describe, expect, it } from "vite-plus/test";
 
 import * as NodeChildProcess from "node:child_process";

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off
+// oxlint-disable effecttsgo/global-date -- stamps fork records with wall-clock time
 /**
  * Fork: the hub's merge and the overlap rule, pure so they can be
  * tested without servers.

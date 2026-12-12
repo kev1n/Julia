@@ -2,16 +2,12 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
-  MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-  MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   ProjectId,
   type ServerConfig,
   type ServerSettings,
 } from "@t3tools/contracts";
 
 import {
-  clampAutoSettleDays,
-  planAutoSettleSettingsSync,
   planMobileScopedSettingsClear,
   planMobileScopedSettingsPatch,
   resolveMobileSettingsTargets,
@@ -84,49 +80,34 @@ describe("scopedServerSettings", () => {
     ]);
   });
 
-  it("detects mixed settings and cross-environment auto-settle mismatches", () => {
+  it("detects mixed settings across environments", () => {
     const envs = [
       {
         environmentId: envA,
         label: "Mac",
         serverConfig: makeConfig({
-          sidebarAutoSettleOnMerge: true,
-          sidebarAutoSettleAfterDays: 7,
+          enableAgentBrowserAccess: true,
+          autoResumeLimitedThreads: true,
         }),
       },
       {
         environmentId: envB,
         label: "Linux",
         serverConfig: makeConfig({
-          sidebarAutoSettleOnMerge: true,
-          sidebarAutoSettleAfterDays: 14,
+          enableAgentBrowserAccess: true,
+          autoResumeLimitedThreads: false,
         }),
       },
     ];
     const targets = resolveMobileSettingsTargets(envs, null);
-    expect(uniformMobileSetting(targets, "sidebarAutoSettleOnMerge")).toBe(true);
-    expect(uniformMobileSetting(targets, "sidebarAutoSettleAfterDays")).toBeNull();
-
-    const sync = planAutoSettleSettingsSync(
-      { environmentId: envA, projectId: null, settings: targets[0]!.settings },
-      targets.map((t) => ({
-        environmentId: t.environment.environmentId,
-        projectId: t.projectId,
-        label: t.environment.label,
-        settings: t.settings,
-      })),
-    );
-    expect(sync.patch).toEqual({ sidebarAutoSettleAfterDays: 7, sidebarAutoSettleOnMerge: true });
-    expect(sync.mismatches.map((m) => m.label)).toEqual(["Linux"]);
+    expect(uniformMobileSetting(targets, "enableAgentBrowserAccess")).toBe(true);
+    expect(uniformMobileSetting(targets, "autoResumeLimitedThreads")).toBeNull();
   });
 
-  it("toggles environment filter and clamps auto-settle days", () => {
+  it("toggles environment filter", () => {
     const available = [{ environmentId: envA }, { environmentId: envB }];
     const toggled = toggleSettingsEnvironment(null, available, envA);
     expect(toggled ? [...toggled] : null).toEqual([envB]);
     expect(toggleSettingsEnvironment(toggled, available, envA)).toBeNull();
-    expect(clampAutoSettleDays(0)).toBe(MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS);
-    expect(clampAutoSettleDays(999)).toBe(MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS);
-    expect(clampAutoSettleDays(14.4)).toBe(14);
   });
 });

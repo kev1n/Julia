@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- uses Node built-ins outside the Effect runtime
 /**
  * Fork: what a checkout has changed, from git. Committed changes are measured from the
  * merge-base with the default remote branch or a closer local branch it is stacked on; the rest

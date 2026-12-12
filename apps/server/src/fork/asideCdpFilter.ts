@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Pure CDP transport allocates independent wire ids outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Pure CDP transport allocates independent wire ids outside the Effect runtime.
 import * as NodeCrypto from "node:crypto";
 
 interface CdpMessage {

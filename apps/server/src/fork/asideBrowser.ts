@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Bridges Playwright's WebSocket transport to the Aside helper's Unix socket.
+// oxlint-disable effecttsgo/node-builtin-import -- Bridges Playwright's WebSocket transport to the Aside helper's Unix socket.
 /**
  * Aside as a browser profile: its tabs are real tabs in the user's Aside browser. Aside's DevTools
  * pipe is lent over a user-only Unix socket (fork/scripts/aside-cdp-helper.mjs), and Playwright

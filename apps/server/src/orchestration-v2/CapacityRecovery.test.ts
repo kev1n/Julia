@@ -13,6 +13,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -230,6 +231,6 @@ describe("bounded child capacity recovery", () => {
         assert.equal((yield* Ref.get(commands))[1]?.commandId, command.commandId);
       }
       assert.isAtLeast(yield* Ref.get(released), 1);
-    }).pipe(Effect.provide(IdAllocator.layer)),
+    }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
   );
 });

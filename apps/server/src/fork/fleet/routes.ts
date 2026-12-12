@@ -1,5 +1,4 @@
-// @effect-diagnostics globalDate:off
-// @effect-diagnostics globalDateInEffect:off
+// oxlint-disable effecttsgo/global-date-in-effect -- stamps fork records with wall-clock time
 /**
  * Fork: the fleet's HTTP routes under /fork/fleet, all requiring the fleet secret, reached
  * over the tailnet. A peer read, wait or send acts for the calling thread as a client capped at that

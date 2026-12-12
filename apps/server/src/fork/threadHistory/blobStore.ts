@@ -1,6 +1,4 @@
-// @effect-diagnostics globalFetch:off
-// @effect-diagnostics globalDate:off
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/global-fetch, effecttsgo/global-date, effecttsgo/node-builtin-import -- calls Azure Blob Storage with plain fetch; stamps fork records with wall-clock time; uses Node built-ins outside the Effect runtime
 /**
  * Fork: the history store from `fork-thread-history.json` in the server's userdata dir; no file =
  * off. `"azure-keyvault"`: an Azure Blob container whose service principal is Key Vault `keyVault`

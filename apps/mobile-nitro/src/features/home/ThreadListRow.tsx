@@ -313,7 +313,6 @@ export interface ThreadRowContext {
   readonly snoozeSupported: boolean;
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
   readonly pinningSupported: boolean;
-  readonly autoSettleOptOutSupported: boolean;
   readonly titleRegenerationSupported: boolean;
   readonly reorderSupported: boolean;
   readonly searchMatch: EnvironmentThreadSearchMatch | undefined;
@@ -1234,12 +1233,6 @@ function ThreadListRowView(props: ThreadRowData) {
       case "unpin":
         void Actions.unpinThread(thread);
         return;
-      case "auto-settle:enabled":
-        void Actions.setThreadAutoSettle(thread, true);
-        return;
-      case "auto-settle:disabled":
-        void Actions.setThreadAutoSettle(thread, false);
-        return;
       case "move-up":
         void Actions.moveThread(thread, "up");
         return;
@@ -1839,27 +1832,6 @@ function threadRowMenu(input: {
           : { id: "pin", title: m(msg({ context: "verb, thread action" })`Pin`), image: "pin" },
       ]
     : [];
-  const autoSettle: RowMenuAction[] = context.autoSettleOptOutSupported
-    ? [
-        {
-          id: "auto-settle",
-          title: m(msg("Auto-settle behavior")),
-          image: "timer",
-          subactions: [
-            {
-              id: "auto-settle:enabled",
-              title: m(msg("Follow settings")),
-              on: thread.autoSettleDisabledAt == null,
-            },
-            {
-              id: "auto-settle:disabled",
-              title: m(msg({ context: "never auto-settle this thread" })`Never`),
-              on: thread.autoSettleDisabledAt != null,
-            },
-          ],
-        },
-      ]
-    : [];
   const secondaryMeta: RowMenuAction[] = [
     ...(thread.latestRun?.completedAt != null && threadRuntimeCanArchive(thread.runtime)
       ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
@@ -1930,7 +1902,7 @@ function threadRowMenu(input: {
     handOff,
     destructive: [DELETE],
   };
-  const trailingWithArchive = [...copy, ...autoSettle, ARCHIVE];
+  const trailingWithArchive = [...copy, ARCHIVE];
   const layout = (parts: Parameters<typeof layoutThreadListV2RowMenuActions<RowMenuAction>>[0]) =>
     layoutThreadListV2RowMenuActions<RowMenuAction>(parts, m).map(toMenuEntry);
   if (input.snoozed) {

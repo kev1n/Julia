@@ -1,22 +1,11 @@
-// Runs one agent chat on this Mac's T3 Code server and waits for it to finish,
-// so the sync's auto-fix shows up in the app like any other thread.
+// Runs one sync auto-fix agent chat on this Mac's T3 Code server and waits for it, or with
+// `settle` settles finished auto-fix chats (pinned or reopened ones are left alone).
 //   node fork/scripts/autofix-thread.mjs <repo-root> <worktree> <title> <prompt-file> <limit-seconds>
-//   node fork/scripts/autofix-thread.mjs settle
-// Finds (or adds) the T3 project for <repo-root>, launches a thread bound to the
-// existing git worktree <worktree> with full access on the account
-// `autofixModelSelection` picks from the "Fork sync auto-fix models" setting,
-// and blocks until its run ends or <limit-seconds> pass;
-// then it stops the chat's turn (as the Stop button does) and reports
-// status "timed out". Prints one JSON line: {"environmentId","threadId","status"}
-// `settle` settles every finished auto-fix chat, so the thread list holds at most
-// the one from the latest failed sync: the sync runs it before launching a new
-// chat and after accepting one. A chat someone pinned or reopened is left alone.
-// It speaks the server's WebSocket RPC (Effect RPC JSON) with a short-lived
-// session from `t3 auth session issue`, revoked on exit.
-import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
-import { basename } from "node:path";
+// Prints {"environmentId","threadId","status"}; status is "timed out" past <limit-seconds>.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import { chatWaiter, ended } from "./autofix-wait.mjs";
 
 const [repoRoot, worktree, title, promptFile, limitSeconds] = process.argv.slice(2);
@@ -31,7 +20,7 @@ const t3 = `${process.env.HOME}/.local/bin/t3`;
 // The daily sync starts a fresh run every 24 h, so a session never needs to
 // outlive one day; it is revoked when we exit.
 const session = JSON.parse(
-  execFileSync(t3, [
+  NodeChildProcess.execFileSync(t3, [
     "auth",
     "session",
     "issue",
@@ -44,7 +33,9 @@ const session = JSON.parse(
 );
 const revoke = () => {
   try {
-    execFileSync(t3, ["auth", "session", "revoke", session.sessionId], { stdio: "ignore" });
+    NodeChildProcess.execFileSync(t3, ["auth", "session", "revoke", session.sessionId], {
+      stdio: "ignore",
+    });
   } catch {}
 };
 process.on("exit", revoke);
@@ -116,7 +107,7 @@ if (settling) {
   for (const thread of stale) {
     await conn.call("orchestration.dispatchCommand", {
       type: "thread.settle",
-      commandId: randomUUID(),
+      commandId: NodeCrypto.randomUUID(),
       threadId: thread.id,
     });
   }
@@ -127,16 +118,16 @@ if (settling) {
 
 const { autofixModelSelection } = await import("../../apps/server/src/fork/autofixAccount.ts");
 const { DEFAULT_SERVER_SETTINGS } = await import("../../packages/contracts/src/settings.ts");
-const root = realpathSync(repoRoot);
+const root = NodeFS.realpathSync(repoRoot);
 const environment = await (await fetch(`${server}/.well-known/t3/environment`)).json();
 let conn = await connect();
 let project = (await snapshot(conn)).projects.find((p) => p.workspaceRoot === root);
 if (!project) {
   project = await conn.call("projects.mutate", {
     type: "project.create",
-    commandId: randomUUID(),
-    projectId: randomUUID(),
-    title: basename(root),
+    commandId: NodeCrypto.randomUUID(),
+    projectId: NodeCrypto.randomUUID(),
+    title: NodePath.basename(root),
     workspaceRoot: root,
   });
 }
@@ -155,7 +146,7 @@ if (!modelSelection) throw new Error("the Fork sync auto-fix models setting is e
 console.error(`autofix: running on ${modelSelection.instanceId} (${modelSelection.model})`);
 
 const launch = await conn.call("orchestration.launchThread", {
-  commandId: randomUUID(),
+  commandId: NodeCrypto.randomUUID(),
   creationSource: "server",
   projectId: project.id,
   title,
@@ -163,7 +154,7 @@ const launch = await conn.call("orchestration.launchThread", {
   runtimeMode: "full-access",
   interactionMode: "default",
   workspaceStrategy: { type: "existing_worktree", worktreePath: worktree },
-  initialMessage: { text: readFileSync(promptFile, "utf8"), attachments: [] },
+  initialMessage: { text: NodeFS.readFileSync(promptFile, "utf8"), attachments: [] },
 });
 const threadId = launch.threadId;
 console.error(`autofix: thread ${threadId} launched on ${environment.label}`);
@@ -180,7 +171,7 @@ const status = await new Promise((resolve, reject) => {
       current
         .call("orchestration.dispatchCommand", {
           type: "run.interrupt",
-          commandId: randomUUID(),
+          commandId: NodeCrypto.randomUUID(),
           threadId,
           runId,
           reason: "Fork sync auto-fix time limit reached",

@@ -1,5 +1,4 @@
-// @effect-diagnostics globalDate:off
-// @effect-diagnostics globalDateInEffect:off
+// oxlint-disable effecttsgo/global-date-in-effect -- stamps fork records with wall-clock time
 /** Fork: the fleet tools' handlers. */
 import {
   OrchestratorMcpFailure,

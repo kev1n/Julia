@@ -10,7 +10,10 @@ const state = vi.hoisted(() => ({
 vi.mock("~/env", () => ({ isElectron: false }));
 vi.mock("~/previewStateStore", () => ({ isPreviewSupportedInRuntime: () => state.desktop }));
 vi.mock("~/rpc/atomRegistry", () => ({ appAtomRegistry: { get: () => state.primary } }));
-vi.mock("~/state/primaryEnvironment", () => ({ primaryEnvironmentIdAtom: {} }));
+vi.mock("~/state/primaryEnvironment", () => ({
+  primaryEnvironmentIdAtom: {},
+  localEnvironmentIdAtom: {},
+}));
 vi.mock("~/state/entities", () => ({
   readEnvironmentSupportsServerBrowser: (id: string) => state.serverBrowser.has(id),
   useEnvironmentSupportsServerBrowser: () => false,

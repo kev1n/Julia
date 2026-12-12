@@ -10,6 +10,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -2352,6 +2353,7 @@ it.effect(
       );
     }),
 );
+
 it.effect.each([
   { name: "default load key", normalizeThreadLoadModelSelection: undefined },
   {
@@ -2641,7 +2643,6 @@ it.effect.each([
     }),
 );
 
-it.effect(
 // Settling a Codex thread detaches it from the shared session, and unloading its native thread
 // stops its background terminals. Like an idle unload, a detach leaves such a thread loaded.
 
@@ -2719,6 +2720,8 @@ it.effect("ProviderSessionManagerV2 detaching a thread with background work leav
     );
   }),
 );
+
+it.effect(
   "ProviderSessionManagerV2 rejects a second thread when the provider runtime is exclusive",
   () =>
     Effect.gen(function* () {

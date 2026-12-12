@@ -253,7 +253,6 @@ import { newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -16396,11 +16395,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (providerTurn === undefined) {
       // Force stop picked this run before it settled; one that ended meanwhile has nothing to stop.
-      if (
-        command.allowAlreadySettled === true &&
-        !hasBackgroundWork &&
-        !isActiveRun(run)
-      ) {
+      if (command.allowAlreadySettled === true && !hasBackgroundWork && !isActiveRun(run)) {
         return;
       }
       return yield* new OrchestratorDispatchError({

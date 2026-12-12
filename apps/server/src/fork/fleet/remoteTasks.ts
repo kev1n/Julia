@@ -1,6 +1,4 @@
-// @effect-diagnostics globalDate:off
-// @effect-diagnostics globalDateInEffect:off
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-date-in-effect, effecttsgo/node-builtin-import -- stamps fork records with wall-clock time; uses Node built-ins outside the Effect runtime
 /**
  * Fork: delegate_task on another machine. The child is a subagent thread there whose lineage
  * names its parent (`remoteParentThreadId`), with task id `fleet:<environmentId>:<threadId>`;

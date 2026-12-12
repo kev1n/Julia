@@ -1,11 +1,6 @@
-// Launches Aside with its Chrome DevTools Protocol on a private pipe and lends that pipe to
-// one T3 server at a time over a Unix socket only this user can open. launchd keeps it
-// running, so T3 restarts never quit Aside (which would relock a password manager running inside it).
-//
-// Frames on both sides are NUL-terminated CDP JSON. The helper never forwards Browser.close,
-// and when a client leaves it undoes what that client left attached, so the next one sees
-// every tab and Aside runs as if nothing had connected.
-//
+// Launches Aside with CDP on a private pipe and lends it to one T3 server at a time over a
+// user-only Unix socket; launchd keeps it up so T3 restarts never quit Aside (relocking its
+// password manager). Never forwards Browser.close; undoes what a departing client attached.
 // Usage: node aside-cdp-helper.mjs [socket path]   (default ~/.t3-aside/cdp.sock)
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

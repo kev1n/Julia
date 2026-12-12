@@ -371,7 +371,11 @@ export function resolveSidebarDropTarget(
               : null;
     if (section === null || section === "working" || section === "snoozed") return null;
     const overProjectKey = over.kind === "group" ? undefined : over.projectKey;
-    if (section !== "pinned" && overProjectKey !== undefined && overProjectKey !== active.projectKey)
+    if (
+      section !== "pinned" &&
+      overProjectKey !== undefined &&
+      overProjectKey !== active.projectKey
+    )
       return null;
     const moved = items.filter((_, index) => index !== activeIndex);
     moved.splice(overIndex, 0, { ...active, section });
@@ -499,7 +503,7 @@ export function resolveSidebarDropTarget(
     .find((item, index, rest) =>
       item.kind === "marker"
         ? !item.marker.endsWith("-placeholder")
-        : item.kind === "thread" || inGroup(rest[index + 1], item.group),
+        : item.kind !== "group" || inGroup(rest[index + 1], item.group),
     );
   // Active lists groups before ungrouped threads, so a row cannot land on the other side of that line.
   const crosses =

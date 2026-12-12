@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off
+// oxlint-disable effecttsgo/global-date -- stamps fork records with wall-clock time
 /**
  * Fork: who a peer request comes from. The source server vouches for
  * the calling thread; the receiving server acts for it as a client whose

@@ -174,7 +174,6 @@ export function useThreadActionMenu(input: {
       canRename: onStartRename !== undefined,
       ...(groups ? { grouped: !!thread.group, groups } : {}),
       branch: thread.branch ?? null,
-      projectFilter: null,
       isPinned: stripState ? stripState.isPinned : thread.pinnedAt != null,
       isSettled: stripState
         ? stripState.isSettled

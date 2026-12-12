@@ -1,6 +1,4 @@
-// @effect-diagnostics globalDateInEffect:off
-// @effect-diagnostics globalTimersInEffect:off
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/global-date-in-effect, effecttsgo/global-timers-in-effect, effecttsgo/node-builtin-import -- stamps fork records with wall-clock time; paces fork publishing with plain timers; uses Node built-ins outside the Effect runtime
 /**
  * Fork: publishes this server's threads and checkouts to the hub. Snapshots are rebuilt
  * from projections, never the live-tail event stream, so a restart publishes a full snapshot under

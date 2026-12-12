@@ -1,5 +1,4 @@
-// @effect-diagnostics globalFetch:off
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/global-fetch, effecttsgo/node-builtin-import -- talks to fork peers with plain fetch; uses Node built-ins outside the Effect runtime
 /**
  * Fork: fleet settings in `~/.t3/userdata/fork-fleet.json` (mode 600), with `hubUrl`,
  * `selfUrl`, the shared `secret`, `"hub": true` only on the hub machine, and optional

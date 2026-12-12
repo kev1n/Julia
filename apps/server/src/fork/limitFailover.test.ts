@@ -17,7 +17,7 @@ import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import { limitRecoveryCommand } from "../orchestration-v2/UsageLimitRecoveryWorker.ts";
+import { limitRecoveryCommand } from "../orchestration-v2/usageLimitRecovery.ts";
 import { continueLimitedThreadElsewhere, limitFailoverModelSelection } from "./limitFailover.ts";
 
 const NOW = Date.parse("2026-10-08T05:00:00Z");

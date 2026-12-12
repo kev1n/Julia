@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Isolated Playwright fixtures own their temporary browser profiles.
+// oxlint-disable effecttsgo/node-builtin-import -- Isolated Playwright fixtures own their temporary browser profiles.
 import {
   chromium,
   type Browser,

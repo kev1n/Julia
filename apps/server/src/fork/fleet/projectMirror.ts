@@ -1,6 +1,4 @@
-// @effect-diagnostics globalDate:off
-// @effect-diagnostics globalDateInEffect:off
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-date-in-effect, effecttsgo/node-builtin-import -- stamps fork records with wall-clock time; uses Node built-ins outside the Effect runtime
 /**
  * Fork: projects created or deleted on one fleet machine follow on the others, matched by repository
  * (a project with no remote is first published as a private GitHub repo). State persists in

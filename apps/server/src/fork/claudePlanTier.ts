@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- uses Node built-ins outside the Effect runtime
 /**
  * Fork: the Max tier (5x, 20x) of a Claude subscription. The SDK says only `max`; the
  * rate-limit tier (e.g. `default_claude_max_20x`) is in `.claude.json` under CLAUDE_CONFIG_DIR or

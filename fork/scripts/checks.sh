@@ -1,8 +1,7 @@
 #!/bin/bash
 # The checks a synced fork must pass before it is built: no personal host or ID
-# in what the fork adds, typecheck of every package the fork touches, lint of every
-# file it touches, the fork's own tests, and the upstream tests that sit beside
-# the upstream files it changes.
+# in what the fork adds, typecheck and lint of the workspace, the fork's own
+# tests, and the upstream tests that sit beside the upstream files it changes.
 #   fork/scripts/checks.sh <upstream-base-ref>
 set -euo pipefail
 base=${1:?upstream base ref}
@@ -13,9 +12,8 @@ vp i # a new upstream base can change dependencies
 # macOS ships bash 3.2 (no mapfile); file names here contain no newlines.
 IFS=$'\n'
 touched=($(git diff --name-only --diff-filter=AMR "$base"...HEAD -- '*.ts' '*.tsx'))
-vp run --filter @t3tools/contracts --filter @t3tools/web --filter t3 \
-  --filter @t3tools/desktop --filter @t3tools/scripts --filter @t3tools/mobile typecheck
-vp lint --report-unused-disable-directives "${touched[@]}"
+# Upstream dropped the per-package typecheck tasks; this is CI's typecheck and lint in one.
+vp exec effect-tsgo vp check --no-fmt
 tests=()
 for file in "${touched[@]}"; do
   case "$file" in

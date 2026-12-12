@@ -6,8 +6,6 @@ import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared
 import {
   isManagedSettingPath,
   isNullableProjectSettingsOverride,
-  MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-  MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type EnvironmentId,
   type ProjectId,
@@ -39,32 +37,10 @@ export interface ScopedMobileSettingsTarget<
   readonly sources: ReturnType<typeof resolveProjectSettings>["sources"];
 }
 
-export type AutoSettleSettings = Pick<
-  ServerSettings,
-  "sidebarAutoSettleAfterDays" | "sidebarAutoSettleOnMerge"
->;
-
-export interface AutoSettleSyncTarget {
-  readonly environmentId: EnvironmentId;
-  readonly projectId?: ProjectId | null;
-  readonly label: string;
-  readonly settings: AutoSettleSettings | null;
-}
-
-const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
-  "sidebarAutoSettleOnMerge",
-  "sidebarAutoSettleAfterDays",
+const SYNC_ONLY_SETTING_KEYS: ReadonlySet<string> = new Set([
   "autoResumeLimitedThreads",
   "snoozeLimitedThreads",
 ]);
-
-export function clampAutoSettleDays(value: number): number {
-  if (!Number.isFinite(value)) return MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
-  return Math.min(
-    MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-    Math.max(MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, Math.round(value)),
-  );
-}
 
 export function toggleSettingsEnvironment(
   selected: ReadonlySet<EnvironmentId> | null,
@@ -173,7 +149,7 @@ export function planServerSettingsWrites(
   const capable = targets.filter(syncEligible);
   const others = targets.filter((target) => !syncEligible(target));
   const othersPatch = Object.fromEntries(
-    Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
+    Object.entries(patch).filter(([key]) => !SYNC_ONLY_SETTING_KEYS.has(key)),
   ) as ServerSettingsPatch;
   return [
     ...planMobileScopedSettingsPatch(capable, projectSelected, patch),
@@ -212,27 +188,4 @@ export function uniformMobileSetting<K extends keyof ServerSettings>(
   if (!reference) return null;
   const value = reference.settings[key];
   return targets.every((target) => target.settings[key] === value) ? value : null;
-}
-
-export function planAutoSettleSettingsSync(
-  reference: {
-    readonly environmentId: EnvironmentId;
-    readonly projectId?: ProjectId | null;
-    readonly settings: AutoSettleSettings;
-  },
-  targets: readonly AutoSettleSyncTarget[],
-) {
-  const patch: AutoSettleSettings = {
-    sidebarAutoSettleAfterDays: reference.settings.sidebarAutoSettleAfterDays,
-    sidebarAutoSettleOnMerge: reference.settings.sidebarAutoSettleOnMerge,
-  };
-  const mismatches = targets.filter(
-    (target) =>
-      (target.environmentId !== reference.environmentId ||
-        target.projectId !== reference.projectId) &&
-      target.settings !== null &&
-      (target.settings.sidebarAutoSettleAfterDays !== patch.sidebarAutoSettleAfterDays ||
-        target.settings.sidebarAutoSettleOnMerge !== patch.sidebarAutoSettleOnMerge),
-  );
-  return { patch, mismatches };
 }
