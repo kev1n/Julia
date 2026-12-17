@@ -56,9 +56,6 @@ interface DraftEnvironmentRoutingInput {
   readonly logicalProjectEnvironments: ReturnType<typeof useLogicalProjectEnvironments>;
   readonly environmentById: ReadonlyMap<EnvironmentId, EnvironmentPresentation>;
   readonly providersByEnvironment: ReturnType<typeof useEnvironmentProviders>;
-  readonly loadBalancingSettings: {
-    readonly loadBalancingWeights: Readonly<Record<string, number>>;
-  };
   readonly referencedThreadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly activeProviderInstanceId: ProviderInstanceId | null;
   readonly selectedProvider: ProviderDriverKind;
@@ -115,7 +112,6 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     logicalProjectEnvironments,
     environmentById,
     providersByEnvironment,
-    loadBalancingSettings,
     referencedThreadContexts,
     activeProviderInstanceId,
     selectedProvider,
@@ -158,7 +154,6 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
               providers: providersByEnvironment.get(candidate.environmentId),
               projectId: candidate.projectId,
               kind: candidate.machine,
-              weights: loadBalancingSettings.loadBalancingWeights,
               driver: selectedProvider,
             }) &&
             referencedThreadContexts.every(
@@ -251,8 +246,6 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         current.input.activeProjectKey === activeProjectKey &&
         current.input.selectedProvider === selectedProvider &&
         current.input.activeProviderInstanceId === activeProviderInstanceId &&
-        current.input.loadBalancingSettings.loadBalancingWeights ===
-          loadBalancingSettings.loadBalancingWeights &&
         current.loadBalancingCandidateIds.join("\n") === loadBalancingCandidateIds.join("\n") &&
         draftMatches &&
         useComposerDraftStore.getState().getComposerDraft(draftId) === composerDraft

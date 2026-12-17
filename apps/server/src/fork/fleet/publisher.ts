@@ -13,9 +13,14 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import * as HostResources from "../../resourceTelemetry/HostResources.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import { liveWork } from "../liveWork.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
@@ -28,6 +33,9 @@ import {
   type FleetConfig,
 } from "./config.ts";
 import { forgetCheckoutsExcept, scanCheckout } from "./gitScan.ts";
+import { eligibilityOf, loadOf, readCiJobs } from "./load.ts";
+import { pendingPlacements } from "./pendingTasks.ts";
+import { carriesCode } from "./gitServices.ts";
 import type {
   FleetCheckout,
   FleetIntent,
@@ -53,6 +61,13 @@ let deps: {
   readonly projects: ProjectStore.ProjectStoreV2["Service"];
   readonly resolver: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"];
   readonly environment: ServerEnvironment.ServerEnvironment["Service"];
+  /** For Auto placement; a server without them publishes no load and takes no Auto child. */
+  readonly placement: {
+    readonly hostResources: HostResources.HostResources["Service"];
+    readonly settings: ServerSettings.ServerSettingsService["Service"];
+    readonly providers: ProviderRegistry["Service"];
+    readonly sql: SqlClient.SqlClient;
+  } | null;
 } | null = null;
 /** An event arrived since the loop last looked. */
 let dirty = false;
@@ -233,6 +248,23 @@ const buildSnapshot = Effect.fn("fork.fleet.buildSnapshot")(function* (input: {
       });
     }
   }
+  // Every project counts for Auto, not only those with active threads (an idle machine has none).
+  const projectRepoKeys: string[] = [];
+  for (const project of projectShells) {
+    if (project.repositoryIdentity != null) {
+      projectRepoKeys.push(repositoryGroupingKeyOf(project.repositoryIdentity));
+      continue;
+    }
+    if (!repoKeys.has(project.workspaceRoot)) {
+      const identity = yield* resolver
+        .resolve(project.workspaceRoot)
+        .pipe(Effect.timeoutOption(HEARTBEAT_MS), Effect.map(Option.getOrNull));
+      if (identity !== null) repoKeys.set(project.workspaceRoot, repositoryGroupingKeyOf(identity));
+    }
+    const key = repoKeys.get(project.workspaceRoot);
+    if (key !== undefined) projectRepoKeys.push(key);
+  }
+  const placement = yield* placementFacts(descriptor, projectRepoKeys);
   seq += 1;
   return {
     environmentId,
@@ -244,7 +276,41 @@ const buildSnapshot = Effect.fn("fork.fleet.buildSnapshot")(function* (input: {
     lastScanAt,
     threads,
     checkouts: [...checkoutScans.values()],
+    ...placement,
   } satisfies FleetSnapshot;
+});
+
+/** Load and eligibility for Auto placement; left out when any part cannot be read. */
+const placementFacts = Effect.fn("fork.fleet.placementFacts")(function* (
+  descriptor: Parameters<typeof eligibilityOf>[0]["descriptor"],
+  repoKeys: ReadonlyArray<string>,
+) {
+  const services = deps!.placement;
+  if (services === null || !carriesCode()) return {};
+  return yield* Effect.gen(function* () {
+    const [pressure, resources, settings, providers, work, busyCiJobs] = yield* Effect.all([
+      services.hostResources.readPressure,
+      services.hostResources.read,
+      services.settings.getSettings,
+      services.providers.getProviders,
+      liveWork.pipe(Effect.provideService(SqlClient.SqlClient, services.sql)),
+      Effect.promise(readCiJobs),
+    ]);
+    return {
+      load: loadOf({
+        pressure,
+        resources,
+        liveWork: work,
+        busyCiJobs,
+        placements: pendingPlacements(config!.userdataDir),
+      }),
+      eligibility: eligibilityOf({ descriptor, settings, repoKeys, providers }),
+    };
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logDebug("fleet placement facts failed", { cause }).pipe(Effect.as({})),
+    ),
+  );
 });
 
 const lifecycleKey = (snapshot: FleetSnapshot) =>
@@ -287,6 +353,12 @@ export const runPublisher = Effect.gen(function* () {
     Effect.serviceOption(ProjectStore.ProjectStoreV2),
     Effect.serviceOption(RepositoryIdentityResolver.RepositoryIdentityResolver),
   ]);
+  const [hostResources, settings, providers, sql] = yield* Effect.all([
+    Effect.serviceOption(HostResources.HostResources),
+    Effect.serviceOption(ServerSettings.ServerSettingsService),
+    Effect.serviceOption(ProviderRegistry),
+    Effect.serviceOption(SqlClient.SqlClient),
+  ]);
   if (
     Option.isNone(orchestratorOption) ||
     Option.isNone(projectsOption) ||
@@ -300,6 +372,18 @@ export const runPublisher = Effect.gen(function* () {
     projects: projectsOption.value,
     resolver: resolverOption.value,
     environment: yield* ServerEnvironment.ServerEnvironment,
+    placement:
+      Option.isSome(hostResources) &&
+      Option.isSome(settings) &&
+      Option.isSome(providers) &&
+      Option.isSome(sql)
+        ? {
+            hostResources: hostResources.value,
+            settings: settings.value,
+            providers: providers.value,
+            sql: sql.value,
+          }
+        : null,
   };
   loadIntents();
   // Subscribe before the first full build, so nothing between them is missed.

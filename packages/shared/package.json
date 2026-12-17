@@ -508,6 +508,10 @@
       "types": "./src/accountChoice.ts",
       "import": "./src/accountChoice.ts"
     },
+    "./machineChoice": {
+      "types": "./src/machineChoice.ts",
+      "import": "./src/machineChoice.ts"
+    },
     "./forkTelemetry": {
       "types": "./src/forkTelemetry.ts",
       "import": "./src/forkTelemetry.ts"

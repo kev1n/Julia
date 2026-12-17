@@ -3,6 +3,7 @@
  * per environment and never invents or deletes on absence. Declared intent, observed changes,
  * lifecycle and freshness (heartbeat, scan, activity) stay separate on purpose.
  */
+import { HostPressureLevel } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 export const FleetLifecycle = Schema.Literals(["running", "idle", "settled", "archived"]);
@@ -66,6 +67,42 @@ export const FleetThread = Schema.Struct({
 });
 export type FleetThread = typeof FleetThread.Type;
 
+/** How loaded the machine is, for Auto placement (`placement.ts`). */
+export const FleetLoad = Schema.Struct({
+  /** T3's own pressure grades (`HostResources.readPressure`). */
+  memory: HostPressureLevel,
+  cpu: HostPressureLevel,
+  io: HostPressureLevel,
+  disk: HostPressureLevel,
+  availableMemoryBytes: Schema.Number,
+  totalMemoryBytes: Schema.Number,
+  freeDiskBytes: Schema.NullOr(Schema.Number),
+  /** Agent runs and provider-run subagents in flight; commands and tool calls are not agents. */
+  runningAgents: Schema.Number,
+  /** GitHub Actions jobs running here: processes named `Runner.Worker`, any user. */
+  busyCiJobs: Schema.Number,
+  /** Auto placement keys of delegated tasks this machine has started (`hub/place`). */
+  placements: Schema.Array(Schema.String),
+});
+export type FleetLoad = typeof FleetLoad.Type;
+
+/** What the machine can take, for Auto placement. */
+export const FleetEligibility = Schema.Struct({
+  machineKind: Schema.String,
+  /** The machine's own Auto weight; 0 is Manual only. */
+  autoWeight: Schema.Number,
+  /** Repositories (canonical keys) a project here is a checkout of. */
+  repoKeys: Schema.Array(Schema.String),
+  /** Provider instances that are enabled, installed, signed in and not in error. */
+  providers: Schema.Array(Schema.Struct({ instanceId: Schema.String, driver: Schema.String })),
+  /** Fleet features this server speaks; Auto needs `FLEET_SNAPSHOT_CAPABILITY` on both ends. */
+  capabilities: Schema.Array(Schema.String),
+});
+export type FleetEligibility = typeof FleetEligibility.Type;
+
+/** A server that starts children from the parent's packed code and returns their branch. */
+export const FLEET_SNAPSHOT_CAPABILITY = "snapshot-v1";
+
 export const FleetSnapshot = Schema.Struct({
   environmentId: Schema.String,
   label: Schema.String,
@@ -80,6 +117,9 @@ export const FleetSnapshot = Schema.Struct({
   lastScanAt: Schema.NullOr(Schema.Number),
   threads: Schema.Array(FleetThread),
   checkouts: Schema.Array(FleetCheckout),
+  /** Absent from older servers, which Auto then leaves out. */
+  load: Schema.optional(FleetLoad),
+  eligibility: Schema.optional(FleetEligibility),
 });
 export type FleetSnapshot = typeof FleetSnapshot.Type;
 

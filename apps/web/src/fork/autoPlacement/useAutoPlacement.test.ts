@@ -31,7 +31,6 @@ const candidate = (input: Partial<Parameters<typeof isAutoCandidate>[0]>) =>
     providers: [provider()],
     projectId,
     kind: "mac-mini",
-    weights: {},
     driver: "claudeAgent",
     ...input,
   });
@@ -47,6 +46,14 @@ describe("isAutoCandidate", () => {
       false,
     );
     expect(candidate({ connected: false })).toBe(false);
+  });
+
+  it("reads the machine's own Auto weight from its server settings", () => {
+    const manualOnly = { ...DEFAULT_SERVER_SETTINGS, autoWeight: 0 };
+    expect(candidate({ serverConfig: { settings: manualOnly } })).toBe(false);
+    expect(candidate({ kind: "laptop" })).toBe(false);
+    const laptopOn = { ...DEFAULT_SERVER_SETTINGS, autoWeight: 50 };
+    expect(candidate({ kind: "laptop", serverConfig: { settings: laptopOn } })).toBe(true);
   });
 
   it("leaves out a machine whose provider is switched off for the destination project", () => {

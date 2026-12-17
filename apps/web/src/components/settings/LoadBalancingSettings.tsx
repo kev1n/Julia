@@ -1,4 +1,4 @@
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { msg, useGT, useMessages } from "gt-react";
 
 import {
@@ -8,10 +8,10 @@ import {
 } from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
 import type { EnvironmentPresentation } from "~/state/environments";
-import {
-  AUTO_PLACEMENT_DESCRIPTION,
-  effectiveAutoWeights,
-} from "~/fork/autoPlacement/machineChoice";
+import { serverEnvironment } from "~/state/server";
+import { useEnvironmentsWithScope } from "~/state/session";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { AUTO_PLACEMENT_DESCRIPTION, machineAutoWeight } from "~/fork/autoPlacement/machineChoice";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
@@ -61,15 +61,24 @@ export function LoadBalancingSettings({
   const searchableSetting = useSearchableSetting();
   const settings = useClientSettings((current) => ({
     loadBalancingEnabled: current.loadBalancingEnabled,
-    loadBalancingWeights: current.loadBalancingWeights,
   }));
   const settingsHydrated = useClientSettingsHydrated();
+  // Fork: each machine keeps its own weight, so the fleet hub reads what the composer does.
+  const writable = useEnvironmentsWithScope(environments, AuthSettingsWriteScope);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "save Auto placement preference",
+  });
   const gt = useGT();
   const m = useMessages();
   const items = preferences.map((entry) => ({ ...entry, label: m(entry.label) }));
 
   if (environments.length < 2) return null;
-  const weights = effectiveAutoWeights(environments, settings.loadBalancingWeights);
+  const weights = Object.fromEntries(
+    environments.map((environment) => [
+      environment.environmentId,
+      machineAutoWeight(environment.serverConfig),
+    ]),
+  );
 
   const { id, title } = searchableSetting("load-balancing");
   return (
@@ -103,14 +112,17 @@ export function LoadBalancingSettings({
           <Select
             items={items}
             value={loadPreferenceForWeight(weights[environment.environmentId])}
-            disabled={!settingsHydrated || !settings.loadBalancingEnabled}
+            disabled={
+              !settingsHydrated ||
+              !settings.loadBalancingEnabled ||
+              environment.serverConfig === null ||
+              !writable.has(environment.environmentId)
+            }
             onValueChange={(value) => {
               if (value === null) return;
-              updateClientSettings({
-                loadBalancingWeights: {
-                  ...settings.loadBalancingWeights,
-                  [environment.environmentId]: value,
-                },
+              void updateSettings({
+                environmentId: environment.environmentId,
+                input: { patch: { autoWeight: value } },
               });
             }}
           >

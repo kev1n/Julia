@@ -43,6 +43,8 @@ const handlers = {
   // and its `fleet:` task id routes status and cancel back to it.
   delegate_task: McpToolAccess.actsAsCaller(({ machine, ...input }) =>
     Effect.gen(function* () {
+      // Fork: "auto" lets the fleet hub place the child and carries this checkout's code there.
+      if (machine?.trim().toLowerCase() === "auto") return yield* RemoteTasks.delegateAuto(input);
       const remote = machine === undefined ? null : yield* RemoteTasks.resolveMachine(machine);
       if (remote !== null) return yield* RemoteTasks.delegate(remote, input);
       const scope = yield* McpInvocationContext.McpInvocationContext;

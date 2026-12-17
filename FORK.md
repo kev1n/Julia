@@ -13,10 +13,14 @@ Without them the features that need them are off, never broken.
 
 ## Features
 
-**Auto placement** (`apps/web/src/fork/autoPlacement/`, `apps/server/src/fork/freeDisk.ts`).
-New threads default to Auto. Auto picks the machine (eligible: connected, has the project,
-provider usable, Auto preference not "Manual only"; laptops stay out until their preference is
-set) by most available memory, then fewest running threads, then most free disk. It then picks
+**Auto placement** (`apps/web/src/fork/autoPlacement/`, `packages/shared/src/machineChoice.ts`,
+`apps/server/src/fork/freeDisk.ts`). New threads default to Auto. Auto picks the machine
+(eligible: connected, has the project, provider usable, Auto preference not "Manual only"; laptops
+stay out until their preference is set) by most available memory, then fewest running threads,
+then most free disk. Each machine keeps its own preference in its server settings (`autoWeight`;
+Settings > Connections writes it on that machine), so the fleet hub reads the same value when it
+places agents' delegated tasks (Remote subagents, below); preferences saved per client before
+this are not carried over. It then picks
 the provider account whose tightest window (session, weekly or monthly) has the most left, then
 the most session left, skipping limited accounts (a window under 5% left; an account at 99% of
 its week is used up however fresh its session). The composer's existing machine chip shows the
@@ -263,7 +267,7 @@ environment and thread id plus the repository's canonical key; paths are reposit
   it under the parent, which lives in the other machine's database (there is no subagent node in
   the parent's run; those records cannot span two databases). It runs in the project with the
   same repository, in a fresh worktree of the parent checkout's base branch from origin, so the
-  parent's uncommitted or unpushed work is not there. Every 30 s, with result delivery, the
+  parent's uncommitted or unpushed work is not there (an Auto child, below, starts from it). Every 30 s, with result delivery, the
   child's machine asks each other machine directly (`peer/thread-lifecycles`, answered from that
   machine's own database, subagents included) about the parents of its idle remote children, and
   settles each child whose parent is settled or archived. A machine that does not answer changes
@@ -279,6 +283,53 @@ environment and thread id plus the repository's canonical key; paths are reposit
   parent only delays them; a parent that reads a terminal result with `task_status` or
   `mode: "wait"` acknowledges it instead. `orchestrator_capabilities` takes the same `machine` and
   lists that machine's providers and models (`peer/providers`) with the caller's own inheritance.
+- Auto for delegated tasks (`placement.ts`, `codeTransfer.ts`, `load.ts`): `machine: "auto"`
+  lets the hub place the child and starts it from the parent's exact code. T3's own agent
+  instructions send builds, tests, gates, dev servers and screenshots there; native subagents
+  stay local for light work, and a `delegate_task` without `machine` is unchanged.
+
+  ```
+  parent machine                    hub                               chosen machine (or parent)
+  delegate_task{machine:"auto"}
+    POST hub/place {key, repoKey, provider}
+                                    admit, rank, reserve -> M
+    snapshot (private index; checkout untouched), held at refs/t3code/fleet/snapshot/<child>
+    POST M/peer/delegate {.., start:{snapshotId, sha}, placementKey}  ─▶ answers at once
+                                                         POST parent/peer/snapshot {haves}
+                                                         unbundle, check sha, worktree at sha
+                                                         child runs; its tip (and a commit of
+                                                         what it left uncommitted) held at
+                                                         refs/t3code/fleet/result/<child>
+    ◀── POST peer/task-result {.., branch, head, snapshotHead?}
+    POST M/peer/result {haves}; refs/fleet/<env>/<child>; then the wake (or task_status/wait ack)
+  ```
+
+  Each server publishes its load (T3's memory, CPU, IO and disk pressure grades from
+  `HostResources`, available and total memory, free disk, running agents from the `liveWork.ts`
+  projections, busy GitHub Actions jobs counted as `Runner.Worker` processes of any user) and what
+  it can take (machine kind, Auto weight, the repositories of its projects, its usable provider
+  instances, and `snapshot-v1`). The hub admits a machine whose heartbeat is fresh, whose weight
+  is above 0, that has the repository and the provider and speaks `snapshot-v1`, and whose memory
+  and CPU grades are both `none`; with none admitted the call fails ("every machine is under
+  pressure") and the agent waits or runs the work one task at a time. Admitted machines rank by
+  available memory shared among the children reserved there and not yet reported (memory divided
+  by reservations plus one), then fewest busy CI jobs, then fewest running agents plus those
+  reservations, then most free disk. A reservation is made at once, so a burst spreads instead of
+  sharing one winner between heartbeats; it ends when that machine's snapshot lists the child
+  (launched, so its own load counts it), when the parent releases it after a failed start, or
+  after the staleness window. The same key gets the same machine while it lasts. This machine can
+  win too; its child takes the same path over its own URL, never the shared checkout.
+  The child's code travels as git bundles over the fleet routes, never a git remote: the
+  receiver sends its own branch and remote-tracking tips, so a machine whose origin is behind
+  still gets every commit it lacks, and over the handoff cap (50 MiB) the transfer is refused.
+  The child's acceptance answers before the transfer, and the child is launched once the commit
+  is verified; until then the task reads as `starting`, and a failed fetch is delivered as a
+  failed task. Uncommitted work in another repository of the project (such as a separate `docs/`
+  repository) refuses Auto with a message; clean ones start as for any worktree. The child's work
+  comes back into `refs/fleet/<environmentId>/<threadId>` of the parent's checkout (ids made into
+  valid ref components); the wake, `task_status` and a wait each fetch it before the result
+  counts as delivered (`importThenAcknowledge`), and its `ref` field and wake message name it.
+
 - Permissions: fleet servers authenticate each other with a shared secret in
   `~/.t3/userdata/fork-fleet.json` (mode 600, never in git; see Configuration). The
   source server vouches for the calling thread; the destination acts for it as a client whose
@@ -559,6 +610,9 @@ branch and the rest of the message are still checked.
   rule names the path, and a malformed rule is skipped. Without the file the fleet is off and the
   drain falls back to `live-work.sh`. `"mirrorProjects": false` turns off project mirroring on that
   machine.
+- `fork-remote-tasks.json`, `fork-fleet-snapshots.json`: remote tasks this machine runs until their
+  parent takes the result, and the code it holds for its own Auto children until their work is
+  back (or 7 days). Written by the server; nothing to configure.
 - `fork-thread-history.json` (mode 600): offloading settled threads.
   `{"store": "azure-keyvault", "keyVault": "<vault name>", "secret": "<secret name>"}`, the same on
   every machine. Put it on every machine before the first deploy that uses it if any thread was
@@ -612,7 +666,13 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   menus (the composer's combined Run on / Workspace menu and the machine-only select) shows its
   usage line (`MachineUsageLine`).
 - `apps/web/src/components/settings/LoadBalancingSettings.tsx`: laptops show as Manual only by
-  default; describes the fork rule.
+  default; describes the fork rule; each machine's preference is read from and written to its own
+  server settings (`autoWeight`) instead of the client's `loadBalancingWeights`, which the fork no
+  longer reads. `apps/web/src/components/chat/useDraftEnvironmentRouting.ts` (and its browser
+  test) and `ChatView.tsx` drop the client weights they passed along; `docs/user/remote-access.md`
+  says the machine keeps its own preference.
+- `packages/contracts/src/settings.ts` (again): `autoWeight`, null by default (the machine kind's
+  default: laptops 0, others 50).
 - `apps/web/src/components/EnvironmentMachineIcon.tsx`: looks up a picture before T3's icon.
 - `apps/web/src/components/settings/EnvironmentRow.tsx`: environment lists draw the picture
   large enough to read.
@@ -642,11 +702,15 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   while the Linked environments beta is off. `packages/client-runtime/src/linkRequest.ts`,
   `state/peerLinks.ts`, and `state/peerLinks.ts` in `apps/web` and `apps/mobile`: fleet machines
   count among the machines whose threads a composer may attach.
-- `packages/contracts/src/orchestratorMcp.ts`: optional `machine` on `delegate_task`, `machine` and
-  `link` on its result.
+- `packages/contracts/src/orchestratorMcp.ts`: optional `machine` (a label, or `"auto"`) on
+  `delegate_task`; `machine`, `link`, and for a fleet child `branch`, `head`, `snapshotHead` and
+  `ref` on its result.
+- `apps/server/src/peer/handoff/HandoffGit.ts`: `snapshot`, the working tree as a commit made in
+  `pack`'s private index, reporting other repositories with uncommitted changes instead of refusing.
 - `apps/server/src/mcp/toolkits/orchestrator/handlers.ts`, `tools.ts`: `delegate_task`,
-  `task_status` and `task_cancel` hand remote tasks to `fork/fleet/remoteTasks.ts`; the tool
-  descriptions mention `machine`; `orchestrator_capabilities` takes a `machine` too.
+  `task_status` and `task_cancel` hand remote tasks to `fork/fleet/remoteTasks.ts` (`machine:
+  "auto"` to its `delegateAuto`); the tool descriptions mention `machine` and `"auto"`;
+  `orchestrator_capabilities` takes a `machine` too.
 - `apps/server/src/mcp/OrchestratorMcpService.ts`: exports `taskStatusForRun`.
 - `packages/contracts/src/orchestrationV2.ts`, `apps/server/src/orchestration-v2/ThreadLaunchService.ts`,
   `Orchestrator.ts`: optional `remoteParentThreadId` on `thread.create` and the launch input makes
@@ -657,7 +721,9 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   subagents from other environments that name a parent their own environment lacks; test in
   `threadShell.test.ts`.
 - `packages/provider-core/src/server/orchestrationInstructions.ts`: the advice for work on another
-  machine (a remote subagent through `delegate_task` with `machine`, and how to choose it).
+  machine: heavy work (builds, tests, gates, dev servers, screenshots) through `delegate_task` with
+  `machine:"auto"`, light work in native subagents, and a named machine only when the user names
+  one or the task needs it.
 - `apps/mobile/app.config.ts`: `withForkConfig(config)` (identity and update URL, only with `T3CODE_MOBILE_FORK=1`).
 - `apps/mobile/src/components/EnvironmentMachineSymbol.tsx`: looks up a machine picture before T3's glyph.
 - `apps/mobile/src/features/usage/UsageLimitsPooled.tsx`: the Use now / Resets next marks under each account.
@@ -1045,9 +1111,17 @@ Each series is independent of the packaging and tooling commits.
   sweep keeps such a source as a candidate until the tab's `<tab id>:continue` message exists,
   bounded like every failover by the limit's reset. That branch ignores the source's settled or
   archived state, because an external bridge may settle a source once it names its tab.
-- Auto reuses upstream's load-balancing setting and per-machine preference instead of a new
-  setting: "Manual only" excludes a machine; any other preference makes it eligible, and the
-  Prefer/Normal/Less often levels have no further effect under the fork rule.
+- Auto reuses upstream's load-balancing switch and preference levels, but keeps each machine's
+  preference in that machine's server settings (`autoWeight`) instead of upstream's per-client
+  `loadBalancingWeights`, so the fleet hub reads the same value: "Manual only" excludes a machine;
+  any other preference makes it eligible, and the Prefer/Normal/Less often levels have no further
+  effect under the fork rule.
+- Auto for delegated tasks shares a machine's available memory among the children reserved there
+  (memory divided by reservations plus one) rather than subtracting a per-child memory figure:
+  T3 measures no such figure while a machine is calm, and inventing one would be a guess.
+- Auto's code transfer asks with `POST` and a JSON body of ref tips rather than a query string,
+  as `move/pack` does: a checkout's tips can outgrow a URL. The sender buffers the bundle (at most
+  the 50 MiB handoff cap) and the receiver streams it to disk.
 - "Laptops excluded unless enabled" is implemented as "laptops default to Manual only", since the
   environment's machine kind (`laptop`) is what T3 knows about a laptop.
 - Available memory is T3's own `server.getHostResources` figure (free + inactive + speculative

@@ -1,12 +1,10 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-date-in-effect, effecttsgo/node-builtin-import -- stamps fork records with wall-clock time; uses Node built-ins outside the Effect runtime
 /**
- * Fork: delegate_task on another machine. The child is a subagent thread there whose lineage
- * names its parent (`remoteParentThreadId`), with task id `fleet:<environmentId>:<threadId>`;
- * node records cannot span databases, so the parent's run has none. Undelivered results persist in
- * `fork-remote-tasks.json`, so a restart or unreachable parent only delays delivery.
+ * Fork: delegate_task on another machine (FORK.md "Remote subagents"): a subagent thread there,
+ * task id `fleet:<environmentId>:<threadId>`. `machine: "auto"` lets the hub place it and starts it
+ * from the parent's exact code; its work comes back as a ref before the result counts as delivered.
  */
 import * as NodeCrypto from "node:crypto";
-import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
@@ -48,7 +46,18 @@ import { subagentResultForRun } from "@t3tools/provider-core/server/subagentProj
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
+import * as HandoffGit from "../../peer/handoff/HandoffGit.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import * as TaskFolders from "../../workspace/TaskFolders.ts";
+import {
+  holdRef,
+  holdSnapshot,
+  importedRef,
+  receiveCode,
+  releaseReceived,
+  releaseSnapshots,
+  resultRef,
+} from "./codeTransfer.ts";
 import {
   DEFAULT_WAIT_MS,
   FleetHttpError,
@@ -57,9 +66,19 @@ import {
   WAIT_SLICE_MS,
   fleetRequest,
   readFleetConfig,
+  type FleetConfig,
 } from "./config.ts";
-import type { FleetLifecycle, FleetSnapshot } from "./model.ts";
+import { captureGitServices, gitServices } from "./gitServices.ts";
+import { FLEET_SNAPSHOT_CAPABILITY, type FleetLifecycle, type FleetSnapshot } from "./model.ts";
 import { PeerSource, peerScope } from "./peer.ts";
+import {
+  readPending,
+  updatePending,
+  type PendingDelivery,
+  type PendingResult,
+  type PendingStart,
+} from "./pendingTasks.ts";
+import type { PlaceAnswer } from "./placement.ts";
 import { fleetConfig, lifecycleOf, localSnapshot } from "./publisher.ts";
 import { loadView } from "./view.ts";
 
@@ -105,6 +124,10 @@ const PeerDelegate = Schema.Struct({
   parentModelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  /** Auto: the hub's placement key, published here until the result is delivered. */
+  placementKey: Schema.optional(Schema.String),
+  /** Auto: the parent's code, held there as `snapshotId`; the child starts from `sha`. */
+  start: Schema.optional(Schema.Struct({ snapshotId: Schema.String, sha: Schema.String })),
 });
 const PeerTask = Schema.Struct({
   source: PeerSource,
@@ -128,6 +151,10 @@ const PeerTaskResult = Schema.Struct({
   status: Schema.String,
   summary: Schema.NullOr(Schema.String),
   key: Schema.String,
+  /** The child's work, absent from older child machines. */
+  branch: Schema.optional(Schema.NullOr(Schema.String)),
+  head: Schema.optional(Schema.String),
+  snapshotHead: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 const PeerThreadLifecycles = Schema.Struct({ threadIds: Schema.Array(ThreadId) });
@@ -146,40 +173,28 @@ const decode =
       Effect.mapError(() => fail("invalid_request", "Invalid fleet task request.")),
     );
 
-// ── Undelivered results (child machine) ─────────────────────────────────
-
-interface PendingDelivery {
-  readonly source: PeerSource;
-  readonly createdAt: number;
+/**
+ * An Auto child's thread id. The parent derives the same id to name the code it holds for the
+ * child, so it can release it once the child's work is back.
+ */
+function autoChildThreadId(sourceEnvironmentId: string, sourceThreadId: string, key: string) {
+  const hex = NodeCrypto.createHash("sha256")
+    .update(`${sourceEnvironmentId}\n${sourceThreadId}\n${key}\nauto`)
+    .digest("hex");
+  return ThreadId.make(
+    `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`,
+  );
 }
 
-const pendingPath = (userdataDir: string) => NodePath.join(userdataDir, "fork-remote-tasks.json");
-
-function readPending(userdataDir: string): Record<string, PendingDelivery> {
-  try {
-    return JSON.parse(NodeFS.readFileSync(pendingPath(userdataDir), "utf8")) as Record<
-      string,
-      PendingDelivery
-    >;
-  } catch {
-    return {};
-  }
-}
-
-function writePending(userdataDir: string, pending: Record<string, PendingDelivery>) {
-  const path = pendingPath(userdataDir);
-  NodeFS.writeFileSync(`${path}.tmp`, JSON.stringify(pending), { mode: 0o600 });
-  NodeFS.renameSync(`${path}.tmp`, path);
-}
-
-function updatePending(
-  userdataDir: string,
-  update: (pending: Record<string, PendingDelivery>) => void,
-) {
-  const pending = readPending(userdataDir);
-  update(pending);
-  writePending(userdataDir, pending);
-}
+/** The child's work as the wire carries it. */
+const workFields = (work: PendingResult | null) =>
+  work === null
+    ? {}
+    : {
+        branch: work.branch,
+        head: work.head,
+        ...(work.snapshotHead === null ? {} : { snapshotHead: work.snapshotHead }),
+      };
 
 // ── Parent machine: the MCP tools ───────────────────────────────────────
 
@@ -247,10 +262,99 @@ const ask = <A>(target: Pick<FleetSnapshot, "baseUrl" | "label">, path: string, 
     }),
   );
 
+/** The checkout a thread works in here: its worktree, or its project's folder. */
+const checkoutOf = Effect.fn("remoteTasks.checkoutOf")(function* (thread: {
+  readonly worktreePath: string | null;
+  readonly projectId: string;
+}) {
+  if (thread.worktreePath !== null) return thread.worktreePath;
+  const projects = gitServices()?.projects;
+  const shells =
+    projects === undefined ? [] : yield* projects.listShells().pipe(Effect.orElseSucceed(() => []));
+  const project = shells.find((shell) => shell.id === thread.projectId);
+  if (project === undefined) {
+    return yield* fail("invalid_request", "This thread's project folder is not known here.");
+  }
+  return project.workspaceRoot;
+});
+
+/**
+ * Every terminal path (the wake, `task_status`, a wait) takes a finished child's result here:
+ * its work is fetched into `refs/fleet/<environmentId>/<threadId>` of the parent's checkout and
+ * the code held for the child is let go, and only then is the result acknowledged. A failed fetch
+ * leaves it unacknowledged, so the next read or delivery retries.
+ */
+export const importThenAcknowledge = Effect.fn("remoteTasks.importThenAcknowledge")(function* <
+  A,
+>(input: {
+  readonly config: FleetConfig;
+  readonly child: Pick<FleetSnapshot, "baseUrl" | "label" | "environmentId">;
+  readonly parentCheckout: string;
+  readonly result: Pick<Result, "childThreadId" | "head" | "snapshotHead">;
+  readonly acknowledge: (ref: string | undefined) => Effect.Effect<A, OrchestratorMcpFailure>;
+}) {
+  const { config, child: target, parentCheckout, result } = input;
+  const sha = result.snapshotHead ?? result.head;
+  if (result.childThreadId === null) return yield* input.acknowledge(undefined);
+  const childThreadId = result.childThreadId;
+  const ref = importedRef(target.environmentId, childThreadId);
+  yield* Effect.tryPromise({
+    try: async () => {
+      if (sha !== undefined) {
+        await receiveCode({
+          config,
+          url: `${target.baseUrl}/fork/fleet/peer/result`,
+          body: { threadId: childThreadId },
+          repo: parentCheckout,
+          expected: sha,
+        });
+        await holdRef(parentCheckout, ref, sha);
+        await releaseReceived(parentCheckout, sha);
+      }
+      // An Auto child's code is held under its thread id; nothing else matches it.
+      await releaseSnapshots(config.userdataDir, {
+        snapshotId: childThreadId,
+        maxAgeMs: UNDELIVERED_TTL_MS,
+        now: Date.now(),
+      });
+    },
+    catch: (cause) =>
+      fail(
+        "orchestration_error",
+        `Could not fetch the task's work from ${target.label} (the result stays undelivered; reading it again retries): ${cause instanceof Error ? cause.message : String(cause)}`,
+      ),
+  });
+  return yield* input.acknowledge(sha === undefined ? undefined : ref);
+});
+
+/** A terminal remote result read by the parent: work fetched here, then acknowledged there. */
+const takeResult = Effect.fn("remoteTasks.takeResult")(function* (
+  target: FleetSnapshot,
+  source: PeerSource,
+  parentCheckout: string,
+  result: Result,
+) {
+  const config = fleetConfig();
+  if (config === null) return result;
+  return yield* importThenAcknowledge({
+    config,
+    child: target,
+    parentCheckout,
+    result,
+    acknowledge: (ref) =>
+      ask<Result>(target, "peer/task", {
+        source,
+        threadId: result.childThreadId,
+        acknowledge: true,
+      }).pipe(Effect.as(ref === undefined ? result : { ...result, ref })),
+  });
+});
+
 /** Wait on the child machine in slices until the task ends or the budget runs out. */
 const waitRemote = Effect.fn("remoteTasks.waitRemote")(function* (
   target: FleetSnapshot,
   source: PeerSource,
+  parentCheckout: string,
   threadId: ThreadId,
   timeoutMs: number,
 ) {
@@ -262,9 +366,8 @@ const waitRemote = Effect.fn("remoteTasks.waitRemote")(function* (
       source,
       threadId,
       waitMs: Math.max(0, Math.min(WAIT_SLICE_MS, remaining)),
-      acknowledge: true,
     });
-    if (isTerminal(result.status)) return result;
+    if (isTerminal(result.status)) return yield* takeResult(target, source, parentCheckout, result);
     if (Date.now() >= deadline) return { ...result, waitTimedOut: true };
     // A run not created yet returns at once; do not spin on it.
     if (Date.now() - started < 1_000) yield* Effect.sleep(Duration.seconds(1));
@@ -274,6 +377,10 @@ const waitRemote = Effect.fn("remoteTasks.waitRemote")(function* (
 export const delegate = Effect.fn("remoteTasks.delegate")(function* (
   target: FleetSnapshot,
   input: OrchestratorMcpDelegateTaskInput,
+  auto?: {
+    readonly placementKey: string;
+    readonly start: { readonly snapshotId: string; readonly sha: string };
+  },
 ) {
   const { caller, source } = yield* callingThread;
   const runtimeMode = yield* OrchestratorMcpService.resolveDelegatedRuntimeMode(
@@ -308,11 +415,134 @@ export const delegate = Effect.fn("remoteTasks.delegate")(function* (
     parentModelSelection: caller.modelSelection,
     runtimeMode,
     interactionMode,
+    ...auto,
   });
   if (input.mode !== "wait") return accepted;
   const timeoutMs = Math.min(MAX_WAIT_MS, Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_MS));
   if (accepted.childThreadId === null) return accepted;
-  return yield* waitRemote(target, source, accepted.childThreadId, timeoutMs);
+  const parentCheckout = yield* checkoutOf(caller);
+  return yield* waitRemote(target, source, parentCheckout, accepted.childThreadId, timeoutMs);
+});
+
+/** This checkout's exact code as a commit held for the child, refusing other repositories' edits. */
+const packForChild = Effect.fn("remoteTasks.packForChild")(function* (
+  caller: { readonly worktreePath: string | null; readonly projectId: string },
+  snapshotId: string,
+) {
+  const config = fleetConfig();
+  const services = gitServices();
+  if (services === null || config === null) {
+    return yield* fail("invalid_request", "This server cannot carry code to another machine.");
+  }
+  const { handoffGit, taskFolders, projects } = services;
+  const cwd = yield* checkoutOf(caller);
+  // The other repositories the thread works in: its task folder's, or the project's.
+  const taskFolder =
+    caller.worktreePath === null || taskFolders === null
+      ? null
+      : yield* taskFolders.find(caller.worktreePath).pipe(Effect.orElseSucceed(() => null));
+  const project = (yield* projects.listShells().pipe(Effect.orElseSucceed(() => []))).find(
+    (shell) => shell.id === caller.projectId,
+  );
+  const trackedFolders =
+    taskFolder !== null
+      ? taskFolder.repositories.map(({ worktreePath, name }) => ({ path: worktreePath, name }))
+      : caller.worktreePath === null
+        ? (project?.trackedFolders ?? []).map(({ path, name }) => ({ path, name }))
+        : [];
+  const packed = yield* handoffGit
+    .snapshot({ cwd, snapshotId, trackedFolders })
+    .pipe(
+      Effect.mapError((error) =>
+        fail("invalid_request", `Auto could not pack this checkout: ${error.message}`),
+      ),
+    );
+  if (packed.dirtyTrackedFolders.length > 0) {
+    return yield* fail(
+      "invalid_request",
+      `Auto carries this checkout's uncommitted work but not other repositories': ${packed.dirtyTrackedFolders.join(", ")} has uncommitted changes. Commit them there, or run this task without machine "auto".`,
+    );
+  }
+  yield* Effect.tryPromise({
+    try: () =>
+      holdSnapshot(config.userdataDir, snapshotId, {
+        repo: packed.topLevel,
+        sha: packed.snapshot,
+        createdAt: Date.now(),
+      }),
+    catch: (cause) =>
+      fail("orchestration_error", `Auto could not hold this checkout's code: ${String(cause)}`),
+  });
+  return packed.snapshot;
+});
+
+const hubPost = <A>(path: string, body: unknown) =>
+  Effect.tryPromise({
+    try: () => {
+      const config = fleetConfig()!;
+      return fleetRequest(config, `${config.hubUrl}/fork/fleet/${path}`, body) as Promise<A>;
+    },
+    catch: (cause) => fail("orchestration_error", `The fleet hub did not answer: ${String(cause)}`),
+  });
+
+/**
+ * `machine: "auto"`: the hub reserves a machine with headroom, this checkout's exact code is
+ * held for the child, and the child is started there (this machine included) from that code.
+ */
+export const delegateAuto = Effect.fn("remoteTasks.delegateAuto")(function* (
+  input: OrchestratorMcpDelegateTaskInput,
+) {
+  const config = fleetConfig();
+  if (config === null) {
+    return yield* fail("invalid_request", "The fleet is not configured on this machine.");
+  }
+  const { caller, source } = yield* callingThread;
+  const repoKey = localSnapshot()?.threads.find((thread) => thread.threadId === caller.id)?.repoKey;
+  if (repoKey == null) {
+    return yield* fail(
+      "invalid_request",
+      "This thread's repository is not known to the fleet yet (it publishes every few seconds), or it is not a git repository.",
+    );
+  }
+  const key = input.clientRequestId ?? NodeCrypto.randomUUID();
+  const placementKey = `${source.environmentId}:${source.threadId}:${key}`;
+  const target = input.target;
+  const placed = yield* hubPost<PlaceAnswer>("hub/place", {
+    key: placementKey,
+    repoKey,
+    ...(target?.providerInstanceId !== undefined
+      ? { providerInstanceId: target.providerInstanceId }
+      : target?.driverKind !== undefined
+        ? { driver: target.driverKind }
+        : { providerInstanceId: caller.modelSelection.instanceId }),
+  });
+  if (!placed.ok) return yield* fail("provider_unavailable", placed.reason);
+  const snapshotId = autoChildThreadId(source.environmentId, source.threadId, key);
+  const giveBack = Effect.promise(() =>
+    releaseSnapshots(config.userdataDir, {
+      snapshotId,
+      maxAgeMs: UNDELIVERED_TTL_MS,
+      now: Date.now(),
+    }).catch(() => undefined),
+  ).pipe(Effect.andThen(hubPost("hub/place", { release: placementKey }).pipe(Effect.ignore)));
+  return yield* Effect.gen(function* () {
+    const view = yield* Effect.promise(() => loadView(config, localSnapshot()));
+    const machine = view.entries.find(
+      ({ snapshot }) => snapshot.environmentId === placed.environmentId,
+    )?.snapshot;
+    if (machine === undefined) {
+      return yield* fail("orchestration_error", `${placed.label} left the fleet index.`);
+    }
+    if (!(machine.eligibility?.capabilities ?? []).includes(FLEET_SNAPSHOT_CAPABILITY)) {
+      return yield* fail("invalid_request", `${machine.label} cannot start from this code yet.`);
+    }
+    const sha = yield* packForChild(caller, snapshotId);
+    return yield* delegate(
+      machine,
+      { ...input, clientRequestId: key },
+      { placementKey, start: { snapshotId, sha } },
+    );
+  }).pipe(Effect.tapError(() => giveBack));
 });
 
 /** Another machine's provider instances and models, as orchestrator_capabilities lists them. */
@@ -330,17 +560,20 @@ export const providers = Effect.fn("remoteTasks.providers")(function* (
 const ownerOf = Effect.fn("remoteTasks.ownerOf")(function* (taskId: string) {
   const parsed = parseRemoteTaskId(taskId);
   if (parsed === null) return yield* fail("task_not_found", `Task ${taskId} is malformed.`);
-  const target = yield* resolveMachine(parsed.environmentId);
-  if (target === null) {
-    return yield* fail("task_not_found", `Task ${taskId} names this machine.`);
-  }
+  const target =
+    (yield* resolveMachine(parsed.environmentId)) ??
+    // An Auto child placed on this machine runs the fleet path too.
+    localSnapshot();
+  if (target === null) return yield* fail("task_not_found", `Task ${taskId} is not known here.`);
   return { target, threadId: ThreadId.make(parsed.threadId) };
 });
 
 export const status = Effect.fn("remoteTasks.status")(function* (taskId: string) {
-  const { source } = yield* callingThread;
+  const { caller, source } = yield* callingThread;
   const { target, threadId } = yield* ownerOf(taskId);
-  return yield* ask<Result>(target, "peer/task", { source, threadId, acknowledge: true });
+  const result = yield* ask<Result>(target, "peer/task", { source, threadId });
+  if (!isTerminal(result.status)) return result;
+  return yield* takeResult(target, source, yield* checkoutOf(caller), result);
 });
 
 export const cancel = Effect.fn("remoteTasks.cancel")(function* (
@@ -356,6 +589,44 @@ export const cancel = Effect.fn("remoteTasks.cancel")(function* (
 });
 
 // ── Both machines: the peer routes ──────────────────────────────────────
+
+/** Auto children whose start is in progress in this process. */
+const starting = new Set<string>();
+/** Set when the peer routes are built: starts a pending Auto child (the delivery sweep retries). */
+let startHook: ((threadId: ThreadId) => Effect.Effect<void, OrchestratorMcpFailure>) | null = null;
+
+/**
+ * Child side: the child's work once its first run ended: its branch tip, plus a commit of
+ * anything it left uncommitted (made without touching its checkout), held under a ref so the
+ * parent can fetch it. Fixed in the pending record, so every read reports the same commits.
+ */
+const workBack = Effect.fn("remoteTasks.workBack")(function* (
+  userdataDir: string | null,
+  threadId: string,
+  shell: { readonly worktreePath: string | null },
+) {
+  const stored = userdataDir === null ? undefined : readPending(userdataDir)[threadId];
+  if (stored?.result !== undefined) return stored.result;
+  const services = gitServices();
+  if (shell.worktreePath === null || services === null) return null;
+  const packed = yield* services.handoffGit
+    .snapshot({ cwd: shell.worktreePath, snapshotId: `result-${threadId}` })
+    .pipe(Effect.option);
+  if (Option.isNone(packed)) return null;
+  const { topLevel, branch, tip, snapshot, uncommitted } = packed.value;
+  const held = yield* Effect.tryPromise({
+    try: () => holdRef(topLevel, resultRef(threadId), snapshot),
+    catch: (cause) => new FleetOperationError({ cause }),
+  }).pipe(Effect.option);
+  if (Option.isNone(held)) return null;
+  const result: PendingResult = { branch, head: tip, snapshotHead: uncommitted ? snapshot : null };
+  if (stored !== undefined && userdataDir !== null) {
+    updatePending(userdataDir, (pending) => {
+      if (pending[threadId] !== undefined) pending[threadId] = { ...pending[threadId], result };
+    });
+  }
+  return result;
+});
 
 export type PeerHandlers = ReadonlyMap<
   string,
@@ -385,6 +656,15 @@ export const makePeerHandlers = Effect.gen(function* () {
   const projects = projectsOption.value;
   const resolver = resolverOption.value;
   const gitOption = yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver);
+  const handoffGitOption = yield* Effect.serviceOption(HandoffGit.HandoffGit);
+  const taskFoldersOption = yield* Effect.serviceOption(TaskFolders.TaskFolders);
+  if (Option.isSome(handoffGitOption)) {
+    captureGitServices({
+      handoffGit: handoffGitOption.value,
+      taskFolders: Option.getOrNull(taskFoldersOption),
+      projects,
+    });
+  }
   const unavailable = () => fail("orchestration_error", "Thread state is unavailable.");
 
   const project = Effect.fn("remoteTasks.project")(function* (repoKey: string) {
@@ -442,6 +722,11 @@ export const makePeerHandlers = Effect.gen(function* () {
       ...(options === undefined ? {} : { options }),
     } as ModelSelection;
   });
+
+  const userdataDir = () => {
+    const config = fleetConfig();
+    return config === null ? null : config.userdataDir;
+  };
 
   /** The task as the parent sees it: the child thread's first run. */
   const taskView = Effect.fn("remoteTasks.taskView")(function* (
@@ -522,13 +807,127 @@ export const makePeerHandlers = Effect.gen(function* () {
       waitTimedOut,
       machine: descriptor.label,
       link: formatThreadLink({ environmentId: descriptor.environmentId, threadId }, shell.title),
+      ...workFields(isTerminal(status) ? yield* workBack(userdataDir(), threadId, shell) : null),
     } satisfies Result;
   });
 
-  const userdataDir = () => {
-    const config = fleetConfig();
-    return config === null ? null : config.userdataDir;
+  /** An Auto child still fetching the parent's code, or that could not start. */
+  const startingView = Effect.fn("remoteTasks.startingView")(function* (
+    threadId: ThreadId,
+    entry: PendingDelivery & { readonly start: PendingStart },
+  ) {
+    const descriptor = yield* environment.getDescriptor;
+    const taskId = remoteTaskId(descriptor.environmentId, threadId);
+    const failed = entry.startError !== undefined;
+    return {
+      taskId,
+      childThreadId: threadId,
+      childRunId: null,
+      childNodeId: taskId,
+      status: failed ? "failed" : "starting",
+      workState: failed ? "result_available" : "working",
+      hasPendingChildRuns: false,
+      latestTerminalRunId: null,
+      latestTerminalStatus: failed ? "failed" : null,
+      latestTerminalSummary: entry.startError ?? null,
+      latestTerminalResultContextTransferId: null,
+      providerInstanceId: entry.start.modelSelection.instanceId,
+      model: entry.start.modelSelection.model,
+      summary: entry.startError ?? null,
+      resultContextTransferId: null,
+      hasPendingQuestion: false,
+      pendingApproval: null,
+      waitTimedOut: false,
+      machine: descriptor.label,
+      link: formatThreadLink(
+        { environmentId: descriptor.environmentId, threadId },
+        entry.start.title,
+      ),
+    } satisfies Result;
+  });
+
+  const notStarted = (threadId: string) => {
+    const dir = userdataDir();
+    const entry = dir === null ? undefined : readPending(dir)[threadId];
+    return entry?.start === undefined ? null : { ...entry, start: entry.start };
   };
+
+  /** Child side of Auto: fetch the parent's code, then launch the thread on that exact commit. */
+  const startChild = Effect.fn("remoteTasks.startChild")(function* (threadId: ThreadId) {
+    const config = fleetConfig();
+    const entry = notStarted(threadId);
+    if (config === null || entry === null || entry.startError !== undefined) return;
+    if (starting.has(threadId)) return;
+    starting.add(threadId);
+    const { start, source } = entry;
+    const outcome = yield* Effect.gen(function* () {
+      const view = yield* Effect.promise(() => loadView(config, localSnapshot()));
+      const parentMachine = view.entries.find(
+        ({ snapshot }) => snapshot.environmentId === source.environmentId,
+      )?.snapshot;
+      // Not in the index right now: a later sweep tries again.
+      if (parentMachine === undefined) return null;
+      const target = (yield* projects.listShells().pipe(Effect.mapError(unavailable))).find(
+        (shell) => shell.id === start.projectId,
+      );
+      if (target === undefined) {
+        return yield* fail("invalid_request", "The project the task was placed in is gone here.");
+      }
+      const repo = target.workspaceRoot;
+      yield* Effect.tryPromise({
+        try: () =>
+          receiveCode({
+            config,
+            url: `${parentMachine.baseUrl}/fork/fleet/peer/snapshot`,
+            body: { snapshotId: start.snapshotId },
+            repo,
+            expected: start.sha,
+          }),
+        catch: (cause) =>
+          fail(
+            "orchestration_error",
+            `Could not fetch the parent's code: ${cause instanceof Error ? cause.message : String(cause)}`,
+          ),
+      });
+      yield* launches
+        .launch({
+          commandId: CommandId.make(start.commandId),
+          threadId,
+          projectId: target.id,
+          title: start.title,
+          modelSelection: start.modelSelection,
+          runtimeMode: start.runtimeMode,
+          interactionMode: start.interactionMode,
+          workspaceStrategy: { type: "worktree", baseRef: start.sha, startFromOrigin: false },
+          remoteParentThreadId: ThreadId.make(source.threadId),
+          initialMessage: {
+            messageId: MessageId.make(start.commandId),
+            text: start.text,
+            attachments: [],
+          },
+          createdBy: "agent",
+          creationSource: "mcp",
+        })
+        .pipe(
+          Effect.mapError((error) =>
+            fail("orchestration_error", `Could not start the task: ${error.message}`),
+          ),
+        );
+      yield* Effect.promise(() => releaseReceived(repo, start.sha).catch(() => undefined));
+      return "launched" as const;
+    }).pipe(
+      Effect.catch((error) => Effect.succeed({ error: error.message })),
+      Effect.ensuring(Effect.sync(() => starting.delete(threadId))),
+    );
+    if (outcome === null) return;
+    updatePending(config.userdataDir, (pending) => {
+      const current = pending[threadId];
+      if (current === undefined) return;
+      const { start: _, ...rest } = current;
+      pending[threadId] = outcome === "launched" ? rest : { ...current, startError: outcome.error };
+    });
+  });
+  startHook = startChild;
 
   // With no base from the parent, the project checkout's HEAD here may be weeks
   // old (nothing pulls it), so start from the remote's default branch instead.
@@ -558,6 +957,39 @@ export const makePeerHandlers = Effect.gen(function* () {
         .digest("hex")
         .slice(0, 32)}`,
     );
+    if (input.start !== undefined) {
+      // Auto: answer now; the child fetches the parent's code and launches in the background.
+      const threadId = autoChildThreadId(
+        input.source.environmentId,
+        input.source.threadId,
+        input.key,
+      );
+      const dir = userdataDir();
+      if (dir === null) return yield* fail("invalid_request", "The fleet is not configured here.");
+      const start: PendingStart = {
+        snapshotId: input.start.snapshotId,
+        sha: input.start.sha,
+        projectId: target.id,
+        title: input.title,
+        text: `[Delegated task from ${input.source.label}, thread "${input.source.title}". Your final message is sent back to that thread as the task result. You run in a fresh worktree of the parent's exact code (its HEAD, unpushed commits and uncommitted edits, as commit ${input.start.sha.slice(0, 12)}). Commit your work on this branch; whatever you leave uncommitted is carried back too.]\n\n${input.task}`,
+        commandId,
+        modelSelection: selection,
+        runtimeMode: input.runtimeMode,
+        interactionMode: input.interactionMode,
+      };
+      updatePending(dir, (pending) => {
+        pending[threadId] ??= {
+          source: input.source,
+          createdAt: Date.now(),
+          ...(input.placementKey === undefined ? {} : { placementKey: input.placementKey }),
+          start,
+        };
+      });
+      const entry = notStarted(threadId);
+      if (entry === null) return yield* taskView(threadId);
+      yield* startChild(threadId).pipe(Effect.ignore, Effect.forkDetach);
+      return yield* startingView(threadId, entry);
+    }
     const workspaceStrategy = {
       type: "worktree" as const,
       ...(input.baseRef !== null
@@ -599,6 +1031,16 @@ export const makePeerHandlers = Effect.gen(function* () {
 
   const readTask = Effect.fn("remoteTasks.readTask")(function* (body: unknown) {
     const input = yield* decode(PeerTask)(body);
+    const waiting = notStarted(input.threadId);
+    if (waiting !== null) {
+      const dir = userdataDir();
+      if (input.acknowledge === true && waiting.startError !== undefined && dir !== null) {
+        updatePending(dir, (pending) => {
+          delete pending[input.threadId];
+        });
+      }
+      return yield* startingView(input.threadId, waiting);
+    }
     let timedOut = false;
     if (input.waitMs !== undefined && input.waitMs > 0) {
       const descriptor = yield* environment.getDescriptor;
@@ -675,23 +1117,53 @@ export const makePeerHandlers = Effect.gen(function* () {
     if (parent === null || parent.deletedAt !== null) {
       return yield* fail("thread_not_found", `Thread ${input.parentThreadId} is gone.`);
     }
-    const summary = input.summary ?? "(no final message)";
-    const message = `[Remote task on ${input.machine} ${input.status}: ${input.link}, taskId ${input.taskId}]\n\n${
-      summary.length > MAX_MESSAGE_CHARS
-        ? `${summary.slice(0, MAX_MESSAGE_CHARS)}\n\n[truncated; read the rest with t3_fleet_thread_read]`
-        : summary
-    }`;
-    // The parent's own result: delivered within the parent's own modes.
-    return yield* service.sendToThread(
-      peerScope(descriptor.environmentId, {
-        environmentId: descriptor.environmentId,
-        label: input.machine,
-        threadId: input.taskId,
-        title: input.title,
-        runtimeMode: parent.runtimeMode,
-      }),
-      { threadId: input.parentThreadId, message, mode: "auto", clientRequestId: input.key },
-    );
+    const owner = parseRemoteTaskId(input.taskId);
+    const config = fleetConfig();
+    // The parent's wake is what acknowledges a delivered result: the child drops it on this reply.
+    const wake = (ref: string | undefined) => {
+      const work =
+        ref === undefined
+          ? ""
+          : `\nIts work is at ${ref} here${input.snapshotHead == null ? "" : " (its last commit holds what it left uncommitted)"}; read it with git log ${ref}.`;
+      const summary = input.summary ?? "(no final message)";
+      const message = `[Remote task on ${input.machine} ${input.status}: ${input.link}, taskId ${input.taskId}]${work}\n\n${
+        summary.length > MAX_MESSAGE_CHARS
+          ? `${summary.slice(0, MAX_MESSAGE_CHARS)}\n\n[truncated; read the rest with t3_fleet_thread_read]`
+          : summary
+      }`;
+      // The parent's own result: delivered within the parent's own modes.
+      return service.sendToThread(
+        peerScope(descriptor.environmentId, {
+          environmentId: descriptor.environmentId,
+          label: input.machine,
+          threadId: input.taskId,
+          title: input.title,
+          runtimeMode: parent.runtimeMode,
+        }),
+        { threadId: input.parentThreadId, message, mode: "auto", clientRequestId: input.key },
+      );
+    };
+    if (owner === null || config === null) return yield* wake(undefined);
+    const childMachine =
+      input.head === undefined
+        ? { baseUrl: "", label: input.machine, environmentId: owner.environmentId }
+        : (yield* Effect.promise(() => loadView(config, localSnapshot()))).entries.find(
+            ({ snapshot }) => snapshot.environmentId === owner.environmentId,
+          )?.snapshot;
+    if (childMachine === undefined) {
+      return yield* fail("orchestration_error", `${input.machine} is not in the fleet index.`);
+    }
+    return yield* importThenAcknowledge({
+      config,
+      child: childMachine,
+      parentCheckout: input.head === undefined ? "" : yield* checkoutOf(parent),
+      result: {
+        childThreadId: ThreadId.make(owner.threadId),
+        ...(input.head === undefined ? {} : { head: input.head }),
+        ...(input.snapshotHead == null ? {} : { snapshotHead: input.snapshotHead }),
+      },
+      acknowledge: wake,
+    });
   });
 
   return new Map<string, (body: unknown) => Effect.Effect<unknown, OrchestratorMcpFailure>>([
@@ -764,6 +1236,46 @@ export const runDelivery = Effect.gen(function* () {
   const deliverOne = Effect.fn("remoteTasks.deliverOne")(
     function* (threadId: string, entry: PendingDelivery) {
       const descriptor = yield* environment.getDescriptor;
+      const post = Effect.fn("remoteTasks.postResult")(function* (body: Record<string, unknown>) {
+        const view = yield* Effect.promise(() => loadView(config, localSnapshot()));
+        const parentMachine = view.entries.find(
+          ({ snapshot }) => snapshot.environmentId === entry.source.environmentId,
+        )?.snapshot;
+        if (parentMachine === undefined) return null;
+        const reply = (yield* Effect.tryPromise({
+          try: () =>
+            fleetRequest(config, `${parentMachine.baseUrl}/fork/fleet/peer/task-result`, {
+              machine: descriptor.label,
+              parentThreadId: entry.source.threadId,
+              taskId: remoteTaskId(descriptor.environmentId, threadId),
+              ...body,
+            }),
+          catch: (cause) => new FleetOperationError({ cause }),
+        })) as PeerReply<unknown>;
+        // A refusal (parent gone, modes) will not change on retry.
+        return reply.ok || reply.failure.code !== "orchestration_error" ? ("drop" as const) : null;
+      });
+      const link = (title: string) =>
+        formatThreadLink(
+          { environmentId: descriptor.environmentId, threadId: ThreadId.make(threadId) },
+          title,
+        );
+      if (entry.start !== undefined) {
+        if (entry.startError !== undefined) {
+          return yield* post({
+            title: entry.start.title,
+            link: link(entry.start.title),
+            status: "failed",
+            summary: entry.startError,
+            key: `fleet-task-start:${descriptor.environmentId}:${threadId}`,
+          });
+        }
+        // Still waiting for the parent's code: (re)start it outside the sweep's lock.
+        if (startHook !== null && !starting.has(threadId)) {
+          yield* startHook(ThreadId.make(threadId)).pipe(Effect.ignore, Effect.forkDetach);
+        }
+        return Date.now() - entry.createdAt > UNDELIVERED_TTL_MS ? ("drop" as const) : null;
+      }
       const shell = yield* threads.getThreadShell(ThreadId.make(threadId));
       if (shell === null || shell.deletedAt !== null) return "drop" as const;
       const { runs } = yield* threads.getThreadRecords(ThreadId.make(threadId), ["runs"]);
@@ -782,30 +1294,15 @@ export const runDelivery = Effect.gen(function* () {
           turnItemTypes: ["assistant_message", "error"],
         },
       );
-      const view = yield* Effect.promise(() => loadView(config, localSnapshot()));
-      const parentMachine = view.entries.find(
-        ({ snapshot }) => snapshot.environmentId === entry.source.environmentId,
-      )?.snapshot;
-      if (parentMachine === undefined) return null;
-      const reply = (yield* Effect.tryPromise({
-        try: () =>
-          fleetRequest(config, `${parentMachine.baseUrl}/fork/fleet/peer/task-result`, {
-            machine: descriptor.label,
-            parentThreadId: entry.source.threadId,
-            taskId: remoteTaskId(descriptor.environmentId, threadId),
-            title: shell.title,
-            link: formatThreadLink(
-              { environmentId: descriptor.environmentId, threadId: ThreadId.make(threadId) },
-              shell.title,
-            ),
-            status: OrchestratorMcpService.taskStatusForRun(run),
-            summary: subagentResultForRun(records, run).text,
-            key: `fleet-task-result:${descriptor.environmentId}:${threadId}:${run.id}`,
-          }),
-        catch: (cause) => new FleetOperationError({ cause }),
-      })) as PeerReply<unknown>;
-      // A refusal (parent gone, modes) will not change on retry.
-      return reply.ok || reply.failure.code !== "orchestration_error" ? ("drop" as const) : null;
+      const work = yield* workBack(config.userdataDir, threadId, shell);
+      return yield* post({
+        title: shell.title,
+        link: link(shell.title),
+        status: OrchestratorMcpService.taskStatusForRun(run),
+        summary: subagentResultForRun(records, run).text,
+        key: `fleet-task-result:${descriptor.environmentId}:${threadId}:${run.id}`,
+        ...workFields(work),
+      });
     },
     (effect, threadId) =>
       effect.pipe(

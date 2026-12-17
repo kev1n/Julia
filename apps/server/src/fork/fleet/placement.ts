@@ -1,0 +1,156 @@
+/**
+ * Fork: where an Auto `delegate_task` child runs, decided on the hub (FORK.md "Auto placement").
+ * Each placement is reserved at once and counts against its machine until that machine publishes
+ * a snapshot listing it; heartbeats are 10 s apart, so a burst would otherwise share one winner.
+ */
+import { rankMachines, type MachineFacts } from "@t3tools/shared/machineChoice";
+
+import { STALE_AFTER_MS } from "./config.ts";
+import {
+  FLEET_SNAPSHOT_CAPABILITY,
+  type FleetEnvironmentEntry,
+  type FleetSnapshot,
+} from "./model.ts";
+
+export interface PlaceRequest {
+  /** The same key always gets the same machine while its reservation lasts. */
+  readonly key: string;
+  readonly repoKey: string;
+  /** The provider instance the child runs on, or else any instance of `driver`. */
+  readonly providerInstanceId?: string | undefined;
+  readonly driver?: string | undefined;
+}
+
+export type PlaceAnswer =
+  | {
+      readonly ok: true;
+      readonly environmentId: string;
+      readonly label: string;
+      readonly reason: string;
+    }
+  | { readonly ok: false; readonly reason: string };
+
+interface Reservation {
+  readonly environmentId: string;
+  readonly at: number;
+  /** The machine's snapshot lists it: its own load counts the child from here on. */
+  readonly confirmed: boolean;
+}
+
+export const EVERY_MACHINE_UNDER_PRESSURE =
+  "Every machine is under pressure (T3's memory or CPU grade is not none). Wait and try again, or run the work one task at a time.";
+
+const hasProvider = (snapshot: FleetSnapshot, request: PlaceRequest) =>
+  snapshot.eligibility!.providers.some((provider) =>
+    request.providerInstanceId !== undefined
+      ? provider.instanceId === request.providerInstanceId
+      : request.driver === undefined || provider.driver === request.driver,
+  );
+
+/** Could ever take this child, pressure aside. */
+const canTake = (entry: FleetEnvironmentEntry, request: PlaceRequest, now: number) => {
+  const { snapshot } = entry;
+  return (
+    now - entry.receivedAt <= STALE_AFTER_MS &&
+    snapshot.load !== undefined &&
+    snapshot.eligibility !== undefined &&
+    snapshot.eligibility.capabilities.includes(FLEET_SNAPSHOT_CAPABILITY) &&
+    snapshot.eligibility.autoWeight > 0 &&
+    snapshot.eligibility.repoKeys.includes(request.repoKey) &&
+    hasProvider(snapshot, request)
+  );
+};
+
+const calm = (snapshot: FleetSnapshot) =>
+  snapshot.load!.memory === "none" && snapshot.load!.cpu === "none";
+
+export function makePlacer() {
+  const reservations = new Map<string, Reservation>();
+
+  const settle = (entries: ReadonlyArray<FleetEnvironmentEntry>, now: number) => {
+    const byId = new Map(entries.map((entry) => [entry.snapshot.environmentId, entry]));
+    for (const [key, reservation] of reservations) {
+      if (now - reservation.at > STALE_AFTER_MS) {
+        // Never confirmed within the staleness window: the start failed or the machine went quiet.
+        reservations.delete(key);
+        continue;
+      }
+      const entry = byId.get(reservation.environmentId);
+      if (
+        !reservation.confirmed &&
+        entry !== undefined &&
+        entry.receivedAt >= reservation.at &&
+        (entry.snapshot.load?.placements ?? []).includes(key)
+      ) {
+        reservations.set(key, { ...reservation, confirmed: true });
+      }
+    }
+  };
+
+  const reservedOn = (environmentId: string) =>
+    [...reservations.values()].filter(
+      (reservation) => !reservation.confirmed && reservation.environmentId === environmentId,
+    ).length;
+
+  /** Synchronous, so concurrent requests on the hub reserve one after another. */
+  const place = (
+    entries: ReadonlyArray<FleetEnvironmentEntry>,
+    request: PlaceRequest,
+    now: number,
+  ): PlaceAnswer => {
+    settle(entries, now);
+    const known = reservations.get(request.key);
+    const previous =
+      known === undefined
+        ? undefined
+        : entries.find((entry) => entry.snapshot.environmentId === known.environmentId);
+    if (previous !== undefined) {
+      return {
+        ok: true,
+        environmentId: previous.snapshot.environmentId,
+        label: previous.snapshot.label,
+        reason: "already placed",
+      };
+    }
+    const able = entries.filter((entry) => canTake(entry, request, now));
+    if (able.length === 0) {
+      return {
+        ok: false,
+        reason: `No fresh fleet machine with Auto on has a project of ${request.repoKey} and the provider ${request.providerInstanceId ?? request.driver ?? ""}, on a server that carries the parent's code.`,
+      };
+    }
+    const admitted = able.filter((entry) => calm(entry.snapshot));
+    if (admitted.length === 0) return { ok: false, reason: EVERY_MACHINE_UNDER_PRESSURE };
+    const facts = admitted.map(({ snapshot }): MachineFacts => {
+      const reserved = reservedOn(snapshot.environmentId);
+      const load = snapshot.load!;
+      return {
+        environmentId: snapshot.environmentId,
+        label: snapshot.label,
+        availableMemoryBytes: load.availableMemoryBytes / (reserved + 1),
+        busyCiJobs: load.busyCiJobs,
+        runningThreadCount: load.runningAgents + reserved,
+        freeDiskBytes: load.freeDiskBytes,
+      };
+    });
+    const [winner] = rankMachines(facts);
+    reservations.set(request.key, {
+      environmentId: winner!.environmentId,
+      at: now,
+      confirmed: false,
+    });
+    return {
+      ok: true,
+      environmentId: winner!.environmentId,
+      label: winner!.label,
+      reason: "placed",
+    };
+  };
+
+  /** The parent could not start the child there after all. */
+  const release = (key: string) => {
+    reservations.delete(key);
+  };
+
+  return { place, release };
+}

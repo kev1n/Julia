@@ -233,7 +233,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   machine: Schema.optional(
     TrimmedNonEmptyString.annotate({
       description:
-        "Machine to run the child on: a label or environmentId from t3_fleet_list coverage. The child is still a subagent of this thread there. Omit to run on this machine.",
+        'Machine to run the child on: "auto", or a label or environmentId from t3_fleet_list coverage. "auto" picks a machine with headroom and starts the child from this checkout\'s exact code, uncommitted edits included; its work comes back as a ref here. The child is still a subagent of this thread there. Omit to run on this machine.',
     }),
   ),
 });
@@ -325,6 +325,17 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
   /** Fork: set when the child runs on another fleet machine. */
   machine: Schema.optional(Schema.String),
+  /** Fork: a fleet child's branch on its machine, once its first run ended. */
+  branch: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Fork: that branch's tip. */
+  head: Schema.optional(Schema.String),
+  /** Fork: a commit on top of `head` with the child's uncommitted work, only when it left some. */
+  snapshotHead: Schema.optional(Schema.String),
+  /**
+   * Fork: the ref here holding the child's work (`snapshotHead`, else `head`), fetched before
+   * this result was marked delivered; `git log` it from this checkout.
+   */
+  ref: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
 

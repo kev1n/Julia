@@ -22,8 +22,16 @@ import * as OrchestratorMcpService from "../../mcp/OrchestratorMcpService.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ForkDrain from "../drain.ts";
 import { MoveFailure, packBranch } from "../moveThread.ts";
+import {
+  CODE_HEAD_HEADER,
+  CodeTransferFailure,
+  bundleFor,
+  heldSnapshot,
+  resultRef,
+  snapshotRef,
+} from "./codeTransfer.ts";
 import { FleetOperationError, authorized } from "./config.ts";
-import { hubIndex, hubPublish } from "./hub.ts";
+import { hubIndex, hubPlace, hubPublish, hubRelease } from "./hub.ts";
 import { FleetWaitInput, waitOnThisMachine } from "./messageWait.ts";
 import { FleetSnapshot } from "./model.ts";
 import { PeerSource, peerScope } from "./peer.ts";
@@ -58,6 +66,48 @@ const decodeDrain = Schema.decodeUnknownEffect(
   }),
 );
 const decodeSnapshot = Schema.decodeUnknownEffect(FleetSnapshot);
+const decodePlace = Schema.decodeUnknownEffect(
+  Schema.Union([
+    Schema.Struct({
+      key: Schema.String,
+      repoKey: Schema.String,
+      providerInstanceId: Schema.optional(Schema.String),
+      driver: Schema.optional(Schema.String),
+    }),
+    Schema.Struct({ release: Schema.String }),
+  ]),
+);
+const decodeSnapshotFetch = Schema.decodeUnknownEffect(
+  Schema.Struct({ snapshotId: Schema.String, haves: Schema.Array(Schema.String) }),
+);
+const decodeResultFetch = Schema.decodeUnknownEffect(
+  Schema.Struct({ threadId: ThreadId, haves: Schema.Array(Schema.String) }),
+);
+const isCodeTransferFailure = Schema.is(CodeTransferFailure);
+
+/** A bundle of what the asking machine lacks of `ref`, or 204 when it has the commit. */
+const codeReply = (repo: string, ref: string, haves: ReadonlyArray<string>) =>
+  Effect.tryPromise({
+    try: () => bundleFor(repo, ref, haves),
+    catch: (cause) => new FleetOperationError({ cause }),
+  }).pipe(
+    Effect.map(({ head, bundle }) =>
+      bundle === null
+        ? HttpServerResponse.empty({ status: 204, headers: { [CODE_HEAD_HEADER]: head } })
+        : HttpServerResponse.uint8Array(bundle, {
+            headers: { [CODE_HEAD_HEADER]: head },
+            contentType: "application/x-git-bundle",
+          }),
+    ),
+    Effect.catch((error) =>
+      Effect.succeed(
+        HttpServerResponse.text(
+          isCodeTransferFailure(error.cause) ? error.cause.message : String(error.cause),
+          { status: isCodeTransferFailure(error.cause) ? 409 : 500 },
+        ),
+      ),
+    ),
+  );
 const decodeMovePack = Schema.decodeUnknownEffect(MovePack);
 const isMoveFailure = Schema.is(MoveFailure);
 const decodePeerRead = Schema.decodeUnknownEffect(PeerRead);
@@ -133,6 +183,35 @@ const handle = Effect.fn("routes.handle")(
       const snapshot = yield* decodeSnapshot(yield* request.json).pipe(Effect.result);
       if (snapshot._tag === "Failure") return json({ error: "invalid snapshot" }, 400);
       return json(hubPublish(snapshot.success, Date.now()));
+    }
+    if (path === "hub/place" && config.hub && request.method === "POST") {
+      const decoded = yield* decodePlace(yield* request.json).pipe(Effect.result);
+      if (decoded._tag === "Failure") return json({ error: "invalid request" }, 400);
+      if ("release" in decoded.success) {
+        hubRelease(decoded.success.release);
+        return json({ ok: true });
+      }
+      return json(hubPlace(decoded.success, Date.now()));
+    }
+    if (path === "peer/snapshot" && request.method === "POST") {
+      const decoded = yield* decodeSnapshotFetch(yield* request.json).pipe(Effect.result);
+      if (decoded._tag === "Failure") return json({ error: "invalid request" }, 400);
+      const { snapshotId, haves } = decoded.success;
+      const held = heldSnapshot(config.userdataDir, snapshotId);
+      if (held === null) {
+        return HttpServerResponse.text(`No code is held for ${snapshotId} here.`, { status: 404 });
+      }
+      return yield* codeReply(held.repo, snapshotRef(snapshotId), haves);
+    }
+    if (path === "peer/result" && request.method === "POST") {
+      const decoded = yield* decodeResultFetch(yield* request.json).pipe(Effect.result);
+      if (decoded._tag === "Failure") return json({ error: "invalid request" }, 400);
+      const { threadId, haves } = decoded.success;
+      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+      if (shell?.worktreePath == null) {
+        return HttpServerResponse.text(`Thread ${threadId} has no checkout here.`, { status: 404 });
+      }
+      return yield* codeReply(shell.worktreePath, resultRef(threadId), haves);
     }
     if (path === "move/pack" && request.method === "POST") {
       const decoded = yield* decodeMovePack(yield* request.json).pipe(Effect.result);
