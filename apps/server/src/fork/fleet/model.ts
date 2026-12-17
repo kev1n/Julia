@@ -83,6 +83,8 @@ export const FleetLoad = Schema.Struct({
   busyCiJobs: Schema.Number,
   /** Auto placement keys of delegated tasks this machine has started (`hub/place`). */
   placements: Schema.Array(Schema.String),
+  /** Auto placement keys of children here still fetching the parent's code; absent from older servers. */
+  starting: Schema.optional(Schema.Array(Schema.String)),
 });
 export type FleetLoad = typeof FleetLoad.Type;
 
@@ -91,10 +93,16 @@ export const FleetEligibility = Schema.Struct({
   machineKind: Schema.String,
   /** The machine's own Auto weight; 0 is Manual only. */
   autoWeight: Schema.Number,
-  /** Repositories (canonical keys) a project here is a checkout of. */
-  repoKeys: Schema.Array(Schema.String),
-  /** Provider instances that are enabled, installed, signed in and not in error. */
-  providers: Schema.Array(Schema.Struct({ instanceId: Schema.String, driver: Schema.String })),
+  /**
+   * Repositories (canonical keys) a project here is a checkout of, each with the provider
+   * instances enabled for that project, installed, signed in and not in error.
+   */
+  repositories: Schema.Array(
+    Schema.Struct({
+      repoKey: Schema.String,
+      providers: Schema.Array(Schema.Struct({ instanceId: Schema.String, driver: Schema.String })),
+    }),
+  ),
   /** Fleet features this server speaks; Auto needs `FLEET_SNAPSHOT_CAPABILITY` on both ends. */
   capabilities: Schema.Array(Schema.String),
 });

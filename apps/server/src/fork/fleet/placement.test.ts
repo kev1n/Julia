@@ -1,8 +1,17 @@
 import { it } from "@effect/vitest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ExecutionEnvironmentDescriptor,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect } from "vite-plus/test";
 
+import { eligibilityOf } from "./load.ts";
 import {
   FLEET_SNAPSHOT_CAPABILITY,
   FleetSnapshot,
@@ -48,8 +57,9 @@ function machine(
       eligibility: {
         machineKind: "mac-mini",
         autoWeight: 50,
-        repoKeys: [REPO],
-        providers: [{ instanceId: "claudeAgent", driver: "claudeAgent" }],
+        repositories: [
+          { repoKey: REPO, providers: [{ instanceId: "claudeAgent", driver: "claudeAgent" }] },
+        ],
         capabilities: [FLEET_SNAPSHOT_CAPABILITY],
         ...eligibility,
       },
@@ -85,8 +95,20 @@ describe("Auto placement on the hub", () => {
     const entries = [
       { ...machine("stale", { availableMemoryBytes: 64 * GB }), receivedAt: NOW - 31_000 },
       machine("manual", { availableMemoryBytes: 64 * GB }, { autoWeight: 0 }),
-      machine("other-repo", { availableMemoryBytes: 64 * GB }, { repoKeys: ["x"] }),
-      machine("no-claude", { availableMemoryBytes: 64 * GB }, { providers: [] }),
+      machine(
+        "other-repo",
+        { availableMemoryBytes: 64 * GB },
+        {
+          repositories: [
+            { repoKey: "x", providers: [{ instanceId: "claudeAgent", driver: "claudeAgent" }] },
+          ],
+        },
+      ),
+      machine(
+        "no-claude",
+        { availableMemoryBytes: 64 * GB },
+        { repositories: [{ repoKey: REPO, providers: [] }] },
+      ),
       machine("old-server", { availableMemoryBytes: 64 * GB }, { capabilities: [] }),
       machine("memory", { availableMemoryBytes: 64 * GB, memory: "elevated" }),
       machine("cpu", { availableMemoryBytes: 64 * GB, cpu: "severe" }),
@@ -99,6 +121,45 @@ describe("Auto placement on the hub", () => {
     expect(
       placedOn(placer.place([{ ...older, snapshot: withoutLoad }], request("two"), NOW)),
     ).toMatch(/No fresh fleet machine/);
+  });
+
+  it("admits a machine only for a provider its repository's project has enabled", () => {
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const app = ProjectId.make("project-app");
+    // Claude is on for the machine but switched off in the project the child would start in.
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      autoWeight: 50,
+      providerInstances: {
+        [claude]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+      },
+      projectSettingsOverrides: { [app]: { providerInstances: { [claude]: { enabled: false } } } },
+    };
+    const eligibility = eligibilityOf({
+      descriptor: { platform: { machine: "mac-mini" } } as ExecutionEnvironmentDescriptor,
+      settings,
+      projects: [
+        { projectId: app, repoKey: REPO },
+        // A later project of the same repository: a child would never start there.
+        { projectId: ProjectId.make("project-app-2"), repoKey: REPO },
+      ],
+      providers: [
+        {
+          instanceId: claude,
+          driver: "claudeAgent",
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+        } as unknown as ServerProvider,
+      ],
+    });
+    const answer = makePlacer().place(
+      [machine("studio-a", {}, eligibility), machine("studio-b", { availableMemoryBytes: GB })],
+      request("k"),
+      NOW,
+    );
+    expect(placedOn(answer)).toBe("env-studio-b");
   });
 
   it("ranks by free memory, then busy CI jobs, then running agents, then free disk", () => {
@@ -177,6 +238,27 @@ describe("Auto placement on the hub", () => {
       machine("b", { runningAgents: 1, placements: ["k2"] }),
     ].map((entry) => ({ ...entry, receivedAt: NOW + 3 }));
     expect(placedOn(placer.place(reported, request("k3"), NOW + 4))).toBe("env-a");
+  });
+
+  it("gives a retried key its machine for the child's life, past the staleness window", () => {
+    const placer = makePlacer();
+    const entries = [machine("a", { availableMemoryBytes: 20 * GB }), machine("b")];
+    expect(placedOn(placer.place(entries, request("k"), NOW))).toBe("env-a");
+    const later = NOW + 30_001;
+    const heartbeat = (a: Partial<FleetLoad>) =>
+      [machine("a", { availableMemoryBytes: 1 * GB, ...a }), machine("b")].map((entry) => ({
+        ...entry,
+        receivedAt: later,
+      }));
+    // Still fetching the parent's code on a, then running there: a retry lands on a both times.
+    expect(placedOn(placer.place(heartbeat({ starting: ["k"] }), request("k"), later))).toBe(
+      "env-a",
+    );
+    expect(placedOn(placer.place(heartbeat({ placements: ["k"] }), request("k"), later))).toBe(
+      "env-a",
+    );
+    // Delivered: a no longer lists it, and the key is free again.
+    expect(placedOn(placer.place(heartbeat({}), request("k"), later + 1))).toBe("env-b");
   });
 
   it("forgets a reservation released by the parent", () => {

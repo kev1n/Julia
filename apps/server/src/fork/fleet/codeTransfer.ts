@@ -239,14 +239,30 @@ export async function releaseSnapshots(
   userdataDir: string,
   input: { readonly snapshotId?: string; readonly maxAgeMs: number; readonly now: number },
 ) {
-  const records = readSnapshots(userdataDir);
-  const done = Object.entries(records).filter(
+  const done = Object.entries(readSnapshots(userdataDir)).filter(
     ([id, record]) => id === input.snapshotId || input.now - record.createdAt > input.maxAgeMs,
   );
   if (done.length === 0) return;
   for (const [id, record] of done) {
     await releaseRef(record.repo, snapshotRef(id)).catch(() => undefined);
-    delete records[id];
   }
+  // Read again after the awaits: another child's snapshot may have been held meanwhile.
+  const records = readSnapshots(userdataDir);
+  for (const [id] of done) delete records[id];
   writeSnapshots(userdataDir, records);
+}
+
+/** Child side: lets go of a delivered result's commit. */
+export const releaseResult = (repo: string, threadId: string) =>
+  releaseRef(repo, resultRef(threadId));
+
+/**
+ * The checkout's committed work when its working tree cannot be snapshotted (a merge conflict,
+ * say): its top level, branch and HEAD.
+ */
+export async function committedWork(cwd: string) {
+  const topLevel = await git(cwd, ["rev-parse", "--show-toplevel"]);
+  const tip = await git(topLevel, ["rev-parse", "--verify", "HEAD^{commit}"]);
+  const branch = await run(topLevel, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+  return { topLevel, branch: branch.code === 0 ? branch.stdout.trim() : null, tip };
 }

@@ -4,11 +4,11 @@
  */
 import type * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import type * as HandoffGit from "../../peer/handoff/HandoffGit.ts";
-import type * as TaskFolders from "../../workspace/TaskFolders.ts";
+import type * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 
 export interface GitServices {
   readonly handoffGit: HandoffGit.HandoffGit["Service"];
-  readonly taskFolders: TaskFolders.TaskFolders["Service"] | null;
+  readonly workspaceFolders: WorkspaceFolders.WorkspaceFolders["Service"];
   readonly projects: ProjectStore.ProjectStoreV2["Service"];
 }
 

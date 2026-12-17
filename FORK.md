@@ -300,35 +300,46 @@ environment and thread id plus the repository's canonical key; paths are reposit
                                                          child runs; its tip (and a commit of
                                                          what it left uncommitted) held at
                                                          refs/t3code/fleet/result/<child>
-    ◀── POST peer/task-result {.., branch, head, snapshotHead?}
-    POST M/peer/result {haves}; refs/fleet/<env>/<child>; then the wake (or task_status/wait ack)
+    ◀── POST peer/task-result {.., branch, head, snapshotHead?}  ─▶ answers "importing" at once
+    POST M/peer/result {haves}; refs/fleet/<env>/<child>; then the wake and POST M/peer/task {ack}
+    (or task_status/wait: fetch, then ack); M then deletes refs/t3code/fleet/result/<child>
   ```
 
   Each server publishes its load (T3's memory, CPU, IO and disk pressure grades from
   `HostResources`, available and total memory, free disk, running agents from the `liveWork.ts`
   projections, busy GitHub Actions jobs counted as `Runner.Worker` processes of any user) and what
-  it can take (machine kind, Auto weight, the repositories of its projects, its usable provider
-  instances, and `snapshot-v1`). The hub admits a machine whose heartbeat is fresh, whose weight
-  is above 0, that has the repository and the provider and speaks `snapshot-v1`, and whose memory
-  and CPU grades are both `none`; with none admitted the call fails ("every machine is under
-  pressure") and the agent waits or runs the work one task at a time. Admitted machines rank by
+  it can take (machine kind, Auto weight, the repositories of its projects, each with the provider
+  instances usable in the project a child would start in, as the composer judges them with that
+  project's settings, and `snapshot-v1`). The hub admits a machine whose heartbeat is fresh, whose
+  weight is above 0, whose project of the repository has the provider, that speaks
+  `snapshot-v1`, and whose memory and CPU grades are both `none`; with none admitted the call
+  fails ("every machine is under pressure") and the agent waits or runs the work one task at a
+  time. Admitted machines rank by
   available memory shared among the children reserved there and not yet reported (memory divided
   by reservations plus one), then fewest busy CI jobs, then fewest running agents plus those
   reservations, then most free disk. A reservation is made at once, so a burst spreads instead of
-  sharing one winner between heartbeats; it ends when that machine's snapshot lists the child
-  (launched, so its own load counts it), when the parent releases it after a failed start, or
-  after the staleness window. The same key gets the same machine while it lasts. This machine can
+  sharing one winner between heartbeats; it stops counting when that machine's snapshot lists the
+  child (launched, so its own load counts it), and ends when the parent releases it after a
+  failed start, when a fresh snapshot of that machine no longer lists the child (as starting or
+  launched), or, never listed, after the staleness window. The same key gets the same machine
+  while it lasts, so a retried request never starts a second child. This machine can
   win too; its child takes the same path over its own URL, never the shared checkout.
   The child's code travels as git bundles over the fleet routes, never a git remote: the
   receiver sends its own branch and remote-tracking tips, so a machine whose origin is behind
   still gets every commit it lacks, and over the handoff cap (50 MiB) the transfer is refused.
   The child's acceptance answers before the transfer, and the child is launched once the commit
   is verified; until then the task reads as `starting`, and a failed fetch is delivered as a
-  failed task. Uncommitted work in another repository of the project (such as a separate `docs/`
-  repository) refuses Auto with a message; clean ones start as for any worktree. The child's work
-  comes back into `refs/fleet/<environmentId>/<threadId>` of the parent's checkout (ids made into
-  valid ref components); the wake, `task_status` and a wait each fetch it before the result
+  failed task. Uncommitted work in another repository of the thread (such as a separate `docs/`
+  repository, including one checked out into its folder after it started, as T3's workspace
+  folders find it) refuses Auto with a message; clean ones start as for any worktree. The child's
+  work comes back into `refs/fleet/<environmentId>/<threadId>` of the parent's checkout (ids made
+  into valid ref components); the wake, `task_status` and a wait each fetch it before the result
   counts as delivered (`importThenAcknowledge`), and its `ref` field and wake message name it.
+  The automatic delivery is answered before the fetch (a bundle can outlast one fleet request);
+  the child keeps offering the result each sweep until the parent acknowledges it after the
+  fetch. A child whose working tree cannot be snapshotted (a merge conflict) still sends its
+  committed tip; with nothing to hold, its result stays undelivered and reading it shows why.
+  Cancelling an Auto task lets go of the code held for it.
 
 - Permissions: fleet servers authenticate each other with a shared secret in
   `~/.t3/userdata/fork-fleet.json` (mode 600, never in git; see Configuration). The

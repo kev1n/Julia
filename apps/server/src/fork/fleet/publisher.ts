@@ -8,7 +8,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadShell, ProjectId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -249,10 +249,13 @@ const buildSnapshot = Effect.fn("fork.fleet.buildSnapshot")(function* (input: {
     }
   }
   // Every project counts for Auto, not only those with active threads (an idle machine has none).
-  const projectRepoKeys: string[] = [];
+  const projectRepoKeys: Array<{ readonly projectId: ProjectId; readonly repoKey: string }> = [];
   for (const project of projectShells) {
     if (project.repositoryIdentity != null) {
-      projectRepoKeys.push(repositoryGroupingKeyOf(project.repositoryIdentity));
+      projectRepoKeys.push({
+        projectId: project.id,
+        repoKey: repositoryGroupingKeyOf(project.repositoryIdentity),
+      });
       continue;
     }
     if (!repoKeys.has(project.workspaceRoot)) {
@@ -262,7 +265,7 @@ const buildSnapshot = Effect.fn("fork.fleet.buildSnapshot")(function* (input: {
       if (identity !== null) repoKeys.set(project.workspaceRoot, repositoryGroupingKeyOf(identity));
     }
     const key = repoKeys.get(project.workspaceRoot);
-    if (key !== undefined) projectRepoKeys.push(key);
+    if (key !== undefined) projectRepoKeys.push({ projectId: project.id, repoKey: key });
   }
   const placement = yield* placementFacts(descriptor, projectRepoKeys);
   seq += 1;
@@ -283,7 +286,7 @@ const buildSnapshot = Effect.fn("fork.fleet.buildSnapshot")(function* (input: {
 /** Load and eligibility for Auto placement; left out when any part cannot be read. */
 const placementFacts = Effect.fn("fork.fleet.placementFacts")(function* (
   descriptor: Parameters<typeof eligibilityOf>[0]["descriptor"],
-  repoKeys: ReadonlyArray<string>,
+  projects: Parameters<typeof eligibilityOf>[0]["projects"],
 ) {
   const services = deps!.placement;
   if (services === null || !carriesCode()) return {};
@@ -304,7 +307,7 @@ const placementFacts = Effect.fn("fork.fleet.placementFacts")(function* (
         busyCiJobs,
         placements: pendingPlacements(config!.userdataDir),
       }),
-      eligibility: eligibilityOf({ descriptor, settings, repoKeys, providers }),
+      eligibility: eligibilityOf({ descriptor, settings, projects, providers }),
     };
   }).pipe(
     Effect.catchCause((cause) =>

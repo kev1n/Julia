@@ -26,6 +26,8 @@ export interface PendingStart {
 
 /** The child's work, fixed once its first run ended. */
 export interface PendingResult {
+  /** The repository the result ref is held in. */
+  readonly repo: string;
   readonly branch: string | null;
   readonly head: string;
   /** A commit on top of `head` with the child's uncommitted work; null when there was none. */
@@ -73,11 +75,16 @@ export function updatePending(
 }
 
 /**
- * The Auto placement keys of launched tasks this machine still holds, for its published load.
- * A child still fetching code is not listed: the hub keeps counting its reservation until the
- * child's own run shows in this machine's load.
+ * The Auto placement keys of the tasks this machine still holds, for its published load. A child
+ * still fetching code is `starting`, not launched: the hub keeps counting its reservation until
+ * the child's own run shows in this machine's load.
  */
-export const pendingPlacements = (userdataDir: string): ReadonlyArray<string> =>
-  Object.values(readPending(userdataDir)).flatMap((entry) =>
-    entry.placementKey === undefined || entry.start !== undefined ? [] : [entry.placementKey],
-  );
+export const pendingPlacements = (userdataDir: string) => {
+  const launched: string[] = [];
+  const starting: string[] = [];
+  for (const entry of Object.values(readPending(userdataDir))) {
+    if (entry.placementKey === undefined) continue;
+    (entry.start === undefined ? launched : starting).push(entry.placementKey);
+  }
+  return { launched, starting };
+};

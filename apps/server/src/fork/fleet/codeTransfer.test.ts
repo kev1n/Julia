@@ -1,19 +1,27 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
+import { EventId, ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { describe, expect } from "vite-plus/test";
 
+import * as ServerConfig from "../../config.ts";
+import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as HandoffGit from "../../peer/handoff/HandoffGit.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import * as TaskFolderStore from "../../workspace/TaskFolderStore.ts";
+import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 import {
   heldSnapshot,
   holdSnapshot,
   importedRef,
   isValidRef,
   receiveCode,
+  releaseSnapshots,
   snapshotRef,
 } from "./codeTransfer.ts";
 import {
@@ -26,6 +34,7 @@ import {
   tempRoot,
   write,
 } from "./codeTransfer.testkit.ts";
+import { packCheckout } from "./remoteTasks.ts";
 
 const layer = HandoffGit.layer.pipe(
   Layer.provideMerge(VcsProcess.layer),
@@ -163,6 +172,104 @@ describe("where the parent keeps a child's work", () => {
       expect(ref).toBe("refs/fleet/env_office_1/fleet_env-office_thread_1");
       expect(yield* Effect.promise(() => isValidRef(ref))).toBe(true);
       expect(yield* Effect.promise(() => isValidRef("refs/fleet/fleet:env:thread"))).toBe(false);
+    }),
+  );
+});
+
+describe("the snapshots a parent holds for its Auto children", () => {
+  it.effect("letting some go keeps one another child had held meanwhile", () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const { seed } = originWithSeed(root);
+      const sha = git(seed, "rev-parse", "HEAD");
+      const userdata = `${root}/userdata`;
+      makeDir(userdata);
+      // Several to let go, so the release is still running git when the other child's is held.
+      const old = ["old-1", "old-2", "old-3", "old-4"];
+      for (const id of old) {
+        yield* Effect.promise(() => holdSnapshot(userdata, id, { repo: seed, sha, createdAt: 0 }));
+      }
+      yield* Effect.promise(async () => {
+        const releasing = releaseSnapshots(userdata, { maxAgeMs: 1, now: 10 });
+        await holdSnapshot(userdata, "new", { repo: seed, sha, createdAt: 10 });
+        await releasing;
+      });
+      expect(heldSnapshot(userdata, "new")).toEqual({ repo: seed, sha, createdAt: 10 });
+      expect(old.map((id) => heldSnapshot(userdata, id))).toEqual([null, null, null, null]);
+    }),
+  );
+});
+
+const workspaceLayer = WorkspaceFolders.layer.pipe(
+  Layer.provideMerge(Layer.merge(ProjectStore.layer, TaskFolderStore.layer)),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provideMerge(
+    GitVcsDriver.layer.pipe(
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-fleet-code-" })),
+    ),
+  ),
+  Layer.provideMerge(layer),
+);
+
+it.layer(workspaceLayer)("refusing other repositories' uncommitted work", (it) => {
+  it.effect("counts a repository checked out in the thread's folder after it started", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const root = yield* tempRoot;
+      const { origin } = originWithSeed(root);
+      const project = path.join(root, "x", "app");
+      const docs = path.join(project, "docs");
+      git(root, "clone", "--quiet", origin, project);
+      git(root, "clone", "--quiet", origin, docs);
+      // As in a project that ignores the docs/ it clones beside its code.
+      write(path.join(project, ".git", "info", "exclude"), "docs/\n");
+      const projectId = ProjectId.make("project-app");
+      const at = "2026-12-17T00:00:00.000Z";
+      yield* (yield* ProjectStore.ProjectStoreV2).apply({
+        sequence: 1,
+        eventId: EventId.make("event-app-created"),
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt: at,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId,
+          title: "App",
+          workspaceRoot: project,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: at,
+          updatedAt: at,
+        },
+      });
+      // The thread's task folder was laid out with no docs; docs is cloned into it later.
+      const taskRoot = path.join(root, "worktrees", "feature");
+      const worktree = path.join(taskRoot, "app");
+      git(project, "worktree", "add", "--quiet", "-b", "feature", worktree);
+      yield* (yield* TaskFolderStore.TaskFolderStore).put({
+        root: taskRoot,
+        projectId,
+        projectRoot: project,
+        anchor: path.join(root, "x"),
+        projectPath: worktree,
+        projectIsWorktree: true,
+        repositories: [],
+      });
+      git(root, "clone", "--quiet", origin, path.join(worktree, "docs"));
+      write(path.join(worktree, "docs", "app.ts"), "export const version = 4;\n");
+
+      const refused = yield* packCheckout(
+        {
+          handoffGit: yield* HandoffGit.HandoffGit,
+          workspaceFolders: yield* WorkspaceFolders.WorkspaceFolders,
+        },
+        { cwd: worktree, projectId, worktreePath: worktree, snapshotId: "child-docs" },
+      ).pipe(Effect.flip);
+      expect(refused.message).toMatch(/docs has uncommitted changes/);
     }),
   );
 });

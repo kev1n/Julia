@@ -65,16 +65,15 @@ export const fleetConfigFor = (userdataDir: string): FleetConfig => ({
   mirrorProjects: false,
 });
 
+type PeerAnswer = { readonly repo: string; readonly ref: string } | { readonly status: number };
+
 /**
  * A real HTTP peer on 127.0.0.1 answering `POST /fork/fleet/<route>` the way the fleet routes do:
- * `bundleOf` names the repository and ref to bundle, or a status to refuse with. Records each
- * route it was asked for.
+ * `bundleOf` names (or later resolves to) the repository and ref to bundle, or a status to refuse
+ * with. Records each route it was asked for.
  */
 export const servePeer = (
-  bundleOf: (
-    route: string,
-    body: Record<string, unknown>,
-  ) => { readonly repo: string; readonly ref: string } | { readonly status: number },
+  bundleOf: (route: string, body: Record<string, unknown>) => PeerAnswer | Promise<PeerAnswer>,
 ) =>
   Effect.acquireRelease(
     Effect.promise(
@@ -92,18 +91,19 @@ export const servePeer = (
               const route = (request.url ?? "").replace("/fork/fleet/", "");
               asked.push(route);
               const body = JSON.parse(text) as Record<string, unknown>;
-              const answer = bundleOf(route, body);
-              if ("status" in answer) {
-                response.writeHead(answer.status).end();
-                return;
-              }
-              bundleFor(answer.repo, answer.ref, body.haves as string[]).then(
-                ({ head, bundle }) => {
-                  response.writeHead(bundle === null ? 204 : 200, { [CODE_HEAD_HEADER]: head });
-                  response.end(bundle === null ? undefined : Buffer.from(bundle));
-                },
-                (error: unknown) => response.writeHead(409).end(String(error)),
-              );
+              void Promise.resolve(bundleOf(route, body)).then((answer) => {
+                if ("status" in answer) {
+                  response.writeHead(answer.status).end();
+                  return;
+                }
+                bundleFor(answer.repo, answer.ref, body.haves as string[]).then(
+                  ({ head, bundle }) => {
+                    response.writeHead(bundle === null ? 204 : 200, { [CODE_HEAD_HEADER]: head });
+                    response.end(bundle === null ? undefined : Buffer.from(bundle));
+                  },
+                  (error: unknown) => response.writeHead(409).end(String(error)),
+                );
+              });
             });
           });
           server.listen(0, "127.0.0.1", () => {

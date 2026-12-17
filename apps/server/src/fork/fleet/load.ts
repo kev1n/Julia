@@ -10,6 +10,8 @@ import * as NodePath from "node:path";
 import {
   isProviderAvailable,
   resolveEnvironmentMachineKind,
+  resolveProjectProviderInstanceEnabled,
+  type ProjectId,
   type ExecutionEnvironmentDescriptor,
   type HostPressure,
   type HostResourcesSnapshot,
@@ -55,7 +57,10 @@ export function loadOf(input: {
   readonly resources: HostResourcesSnapshot;
   readonly liveWork: ReadonlyArray<LiveWorkItem>;
   readonly busyCiJobs: number;
-  readonly placements: ReadonlyArray<string>;
+  readonly placements: {
+    readonly launched: ReadonlyArray<string>;
+    readonly starting: ReadonlyArray<string>;
+  };
 }): FleetLoad {
   return {
     memory: input.pressure.memory,
@@ -67,13 +72,21 @@ export function loadOf(input: {
     freeDiskBytes: input.resources.freeDiskBytes ?? input.resources.diskFreeBytes ?? null,
     runningAgents: countRunningAgents(input.liveWork),
     busyCiJobs: input.busyCiJobs,
-    placements: [...input.placements],
+    placements: [...input.placements.launched],
+    starting: [...input.placements.starting],
   };
 }
 
-/** The same test the composer's `isAutoCandidate` applies to a provider. */
-const usable = (provider: ServerProvider) =>
-  provider.enabled &&
+/**
+ * The same test the composer's `isAutoCandidate` applies to a provider, for one project: its own
+ * settings may turn a provider off (or on) there, and a launch in that project checks the same.
+ */
+const usableIn = (
+  settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
+  projectId: ProjectId,
+  provider: ServerProvider,
+) =>
+  resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId) &&
   provider.installed &&
   provider.status !== "error" &&
   provider.auth.status !== "unauthenticated" &&
@@ -81,21 +94,35 @@ const usable = (provider: ServerProvider) =>
 
 export function eligibilityOf(input: {
   readonly descriptor: ExecutionEnvironmentDescriptor;
-  readonly settings: Pick<ServerSettings, "environmentIcon" | "autoWeight">;
-  readonly repoKeys: ReadonlyArray<string>;
+  readonly settings: Pick<
+    ServerSettings,
+    "environmentIcon" | "autoWeight" | "providerInstances" | "projectSettingsOverrides"
+  >;
+  /** Each project here and the repository it is a checkout of, in the order a child picks one. */
+  readonly projects: ReadonlyArray<{ readonly projectId: ProjectId; readonly repoKey: string }>;
   readonly providers: ReadonlyArray<ServerProvider>;
 }): FleetEligibility {
   const machineKind = resolveEnvironmentMachineKind({
     environment: input.descriptor,
     settings: input.settings,
   });
+  // A child starts in the first project of its repository (`remoteTasks.ts` `project`).
+  const repositories = new Map<string, FleetEligibility["repositories"][number]>();
+  for (const { projectId, repoKey } of input.projects) {
+    if (repositories.has(repoKey)) continue;
+    repositories.set(repoKey, {
+      repoKey,
+      providers: input.providers
+        .filter((provider) => usableIn(input.settings, projectId, provider))
+        .map((provider) => ({ instanceId: provider.instanceId, driver: provider.driver })),
+    });
+  }
   return {
     machineKind,
     autoWeight: autoWeight(input.settings.autoWeight, machineKind),
-    repoKeys: [...new Set(input.repoKeys)].toSorted(),
-    providers: input.providers
-      .filter(usable)
-      .map((provider) => ({ instanceId: provider.instanceId, driver: provider.driver })),
+    repositories: [...repositories.values()].toSorted((left, right) =>
+      left.repoKey.localeCompare(right.repoKey),
+    ),
     capabilities: [FLEET_SNAPSHOT_CAPABILITY],
   };
 }

@@ -40,12 +40,15 @@ interface Reservation {
 export const EVERY_MACHINE_UNDER_PRESSURE =
   "Every machine is under pressure (T3's memory or CPU grade is not none). Wait and try again, or run the work one task at a time.";
 
-const hasProvider = (snapshot: FleetSnapshot, request: PlaceRequest) =>
-  snapshot.eligibility!.providers.some((provider) =>
-    request.providerInstanceId !== undefined
-      ? provider.instanceId === request.providerInstanceId
-      : request.driver === undefined || provider.driver === request.driver,
-  );
+/** A project of the repository here runs the requested provider. */
+const hasRepositoryAndProvider = (snapshot: FleetSnapshot, request: PlaceRequest) =>
+  snapshot
+    .eligibility!.repositories.find((repository) => repository.repoKey === request.repoKey)
+    ?.providers.some((provider) =>
+      request.providerInstanceId !== undefined
+        ? provider.instanceId === request.providerInstanceId
+        : request.driver === undefined || provider.driver === request.driver,
+    ) ?? false;
 
 /** Could ever take this child, pressure aside. */
 const canTake = (entry: FleetEnvironmentEntry, request: PlaceRequest, now: number) => {
@@ -56,8 +59,7 @@ const canTake = (entry: FleetEnvironmentEntry, request: PlaceRequest, now: numbe
     snapshot.eligibility !== undefined &&
     snapshot.eligibility.capabilities.includes(FLEET_SNAPSHOT_CAPABILITY) &&
     snapshot.eligibility.autoWeight > 0 &&
-    snapshot.eligibility.repoKeys.includes(request.repoKey) &&
-    hasProvider(snapshot, request)
+    hasRepositoryAndProvider(snapshot, request)
   );
 };
 
@@ -70,20 +72,20 @@ export function makePlacer() {
   const settle = (entries: ReadonlyArray<FleetEnvironmentEntry>, now: number) => {
     const byId = new Map(entries.map((entry) => [entry.snapshot.environmentId, entry]));
     for (const [key, reservation] of reservations) {
-      if (now - reservation.at > STALE_AFTER_MS) {
-        // Never confirmed within the staleness window: the start failed or the machine went quiet.
-        reservations.delete(key);
+      const entry = byId.get(reservation.environmentId);
+      const fresh = entry !== undefined && now - entry.receivedAt <= STALE_AFTER_MS;
+      const load = fresh ? entry.snapshot.load : undefined;
+      const listed = (load?.placements ?? []).includes(key);
+      if (listed && entry!.receivedAt >= reservation.at) {
+        if (!reservation.confirmed) reservations.set(key, { ...reservation, confirmed: true });
         continue;
       }
-      const entry = byId.get(reservation.environmentId);
-      if (
-        !reservation.confirmed &&
-        entry !== undefined &&
-        entry.receivedAt >= reservation.at &&
-        (entry.snapshot.load?.placements ?? []).includes(key)
-      ) {
-        reservations.set(key, { ...reservation, confirmed: true });
-      }
+      // The key stays bound to its machine while that machine's fresh snapshot lists the child
+      // (or the child still fetching its code), so a retry of the request finds it there.
+      if (listed || (load?.starting ?? []).includes(key)) continue;
+      // Confirmed and no longer listed: delivered. Never confirmed within the staleness window:
+      // the start failed or the machine went quiet.
+      if (reservation.confirmed || now - reservation.at > STALE_AFTER_MS) reservations.delete(key);
     }
   };
 
@@ -116,7 +118,7 @@ export function makePlacer() {
     if (able.length === 0) {
       return {
         ok: false,
-        reason: `No fresh fleet machine with Auto on has a project of ${request.repoKey} and the provider ${request.providerInstanceId ?? request.driver ?? ""}, on a server that carries the parent's code.`,
+        reason: `No fresh fleet machine with Auto on has a project of ${request.repoKey} with the provider ${request.providerInstanceId ?? request.driver ?? ""}, on a server that carries the parent's code.`,
       };
     }
     const admitted = able.filter((entry) => calm(entry.snapshot));
