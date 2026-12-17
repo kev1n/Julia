@@ -80,6 +80,9 @@ export const isValidRef = async (ref: string) =>
 export const holdRef = (repo: string, ref: string, sha: string) =>
   git(repo, ["update-ref", ref, sha]);
 
+export const refHolds = async (repo: string, ref: string, sha: string) =>
+  (await run(repo, ["rev-parse", "--verify", "--quiet", ref])).stdout.trim() === sha;
+
 const releaseRef = async (repo: string, ref: string) => {
   await run(repo, ["update-ref", "-d", ref]);
 };
@@ -265,4 +268,23 @@ export async function committedWork(cwd: string) {
   const tip = await git(topLevel, ["rev-parse", "--verify", "HEAD^{commit}"]);
   const branch = await run(topLevel, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
   return { topLevel, branch: branch.code === 0 ? branch.stdout.trim() : null, tip };
+}
+
+/**
+ * Repositories cloned inside the checkout but not part of it, such as an ignored `docs/` clone
+ * T3 does not track for the thread. Git lists each as one directory and does not look inside;
+ * one nested in a deeper folder of an ignored directory is not found.
+ */
+export async function nestedRepositories(cwd: string) {
+  const topLevel = await git(cwd, ["rev-parse", "--show-toplevel"]);
+  const others = ["ls-files", "-z", "--others", "--exclude-standard"];
+  const listed = [
+    ...(await git(topLevel, others)).split("\0"),
+    ...(await git(topLevel, [...others, "--ignored", "--directory"])).split("\0"),
+  ];
+  return [...new Set(listed)]
+    .filter((entry) => entry.endsWith("/"))
+    .map((entry) => entry.slice(0, -1))
+    .map((name) => ({ name, path: NodePath.join(topLevel, name) }))
+    .filter((folder) => NodeFS.existsSync(NodePath.join(folder.path, ".git")));
 }

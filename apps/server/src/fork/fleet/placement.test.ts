@@ -261,6 +261,49 @@ describe("Auto placement on the hub", () => {
     expect(placedOn(placer.place(heartbeat({}), request("k"), later + 1))).toBe("env-b");
   });
 
+  it("names the instance it admitted when only a driver is requested", () => {
+    const placer = makePlacer();
+    // Two instances of one driver; the project here has only the second enabled.
+    const entries = [
+      machine(
+        "a",
+        {},
+        {
+          repositories: [
+            { repoKey: REPO, providers: [{ instanceId: "claude-work", driver: "claudeAgent" }] },
+          ],
+        },
+      ),
+    ];
+    const byDriver = { key: "k", repoKey: REPO, driver: "claudeAgent" };
+    const answer = placer.place(entries, byDriver, NOW);
+    expect(answer).toMatchObject({ ok: true, providerInstanceId: "claude-work" });
+    expect(placer.place(entries, byDriver, NOW + 1)).toMatchObject({
+      providerInstanceId: "claude-work",
+    });
+  });
+
+  it("re-binds a key whose machine, briefly stale, lists it again", () => {
+    const placer = makePlacer();
+    const at = (receivedAt: number, load: Partial<FleetLoad> = {}) => [
+      { ...machine("a", { availableMemoryBytes: 20 * GB, ...load }), receivedAt },
+      // b joins at 40,001 with the most room, so only the binding can send k back to a.
+      { ...machine("b", { availableMemoryBytes: 64 * GB }), receivedAt: 40_001 },
+    ];
+    expect(placedOn(placer.place(at(0).slice(0, 1), request("k"), 0))).toBe("env-a");
+    // a confirms k at 10,000; at 40,001 a is stale and an unrelated placement settles.
+    expect(
+      placedOn(placer.place(at(10_000, { placements: ["k"] }).slice(0, 1), request("k"), 10_000)),
+    ).toBe("env-a");
+    expect(
+      placedOn(placer.place(at(10_000, { placements: ["k"] }), request("other"), 40_001)),
+    ).toBe("env-b");
+    // a is fresh again and still runs k: a retry of k returns a.
+    expect(placedOn(placer.place(at(40_002, { placements: ["k"] }), request("k"), 40_002))).toBe(
+      "env-a",
+    );
+  });
+
   it("forgets a reservation released by the parent", () => {
     const placer = makePlacer();
     const entries = [machine("a", { availableMemoryBytes: 20 * GB }), machine("b")];

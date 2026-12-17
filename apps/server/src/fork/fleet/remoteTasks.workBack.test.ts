@@ -33,7 +33,10 @@ const REF = importedRef(CHILD_ENV, CHILD_THREAD);
  * lacks, held under its result ref, and the parent still holds the code it sent the child.
  */
 const finishedChild = (
-  options: { readonly failResultFetch?: boolean; readonly gate?: Promise<void> } = {},
+  options: {
+    readonly failResultFetch?: () => boolean;
+    readonly gate?: Promise<void>;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const root = yield* tempRoot;
@@ -60,8 +63,8 @@ const finishedChild = (
     const peer = yield* servePeer(async (route) => {
       if (route !== "peer/result") return { status: 200 };
       await options.gate;
-      return options.failResultFetch === true
-        ? { status: 500 }
+      return options.failResultFetch?.() === true
+        ? { status: 409 }
         : { repo: child, ref: resultRef(CHILD_THREAD) };
     });
     const config = fleetConfigFor(userdata);
@@ -117,7 +120,7 @@ describe("a finished fleet child's work is fetched before its result is acknowle
   it.effect.each(paths)("%s: a failed fetch leaves the result unacknowledged", () =>
     Effect.gen(function* () {
       const { parent, head, userdata, peer, config, childMachine } = yield* finishedChild({
-        failResultFetch: true,
+        failResultFetch: () => true,
       });
       let acknowledged = false;
       const failure = yield* importThenAcknowledge({
@@ -132,6 +135,32 @@ describe("a finished fleet child's work is fetched before its result is acknowle
       expect(peer.asked).toEqual(["peer/result"]);
       expect(refAt(parent, REF)).toBe("");
       expect(heldSnapshot(userdata, CHILD_THREAD)).not.toBeNull();
+    }),
+  );
+
+  it.effect("a reader racing the background import takes the work already imported", () =>
+    Effect.gen(function* () {
+      // Once the background import acknowledges, the child drops its result ref and refuses.
+      let dropped = false;
+      const { parent, head, peer, config, childMachine } = yield* finishedChild({
+        failResultFetch: () => dropped,
+      });
+      const input = {
+        config,
+        child: childMachine,
+        parentCheckout: parent,
+        result: { childThreadId: CHILD_THREAD, head },
+      };
+      yield* importThenAcknowledge({
+        ...input,
+        acknowledge: () => Effect.sync(() => (dropped = true)),
+      });
+      const ref = yield* importThenAcknowledge({
+        ...input,
+        acknowledge: (imported) => Effect.succeed(imported),
+      });
+      expect(ref).toBe(REF);
+      expect(peer.asked).toEqual(["peer/result"]);
     }),
   );
 

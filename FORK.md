@@ -322,7 +322,9 @@ environment and thread id plus the repository's canonical key; paths are reposit
   child (launched, so its own load counts it), and ends when the parent releases it after a
   failed start, when a fresh snapshot of that machine no longer lists the child (as starting or
   launched), or, never listed, after the staleness window. The same key gets the same machine
-  while it lasts, so a retried request never starts a second child. This machine can
+  while it lasts, or while a fresh snapshot of a machine lists it (a machine briefly stale loses
+  no child), so a retried request never starts a second child. The hub names the provider instance
+  it admitted, and the child runs on that one. This machine can
   win too; its child takes the same path over its own URL, never the shared checkout.
   The child's code travels as git bundles over the fleet routes, never a git remote: the
   receiver sends its own branch and remote-tracking tips, so a machine whose origin is behind
@@ -331,10 +333,12 @@ environment and thread id plus the repository's canonical key; paths are reposit
   is verified; until then the task reads as `starting`, and a failed fetch is delivered as a
   failed task. Uncommitted work in another repository of the thread (such as a separate `docs/`
   repository, including one checked out into its folder after it started, as T3's workspace
-  folders find it) refuses Auto with a message; clean ones start as for any worktree. The child's
+  folders find it, or any repository git lists as an untracked or ignored folder of the checkout)
+  refuses Auto with a message; clean ones start as for any worktree. The child's
   work comes back into `refs/fleet/<environmentId>/<threadId>` of the parent's checkout (ids made
   into valid ref components); the wake, `task_status` and a wait each fetch it before the result
-  counts as delivered (`importThenAcknowledge`), and its `ref` field and wake message name it.
+  counts as delivered (`importThenAcknowledge`; a read that finds the ref already at the
+  result's commit skips the fetch), and its `ref` field and wake message name it.
   The automatic delivery is answered before the fetch (a bundle can outlast one fleet request);
   the child keeps offering the result each sweep until the parent acknowledges it after the
   fetch. A child whose working tree cannot be snapshotted (a merge conflict) still sends its

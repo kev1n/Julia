@@ -26,6 +26,8 @@ export type PlaceAnswer =
       readonly ok: true;
       readonly environmentId: string;
       readonly label: string;
+      /** The instance admitted there, which the child must run on (a driver may have several). */
+      readonly providerInstanceId?: string | undefined;
       readonly reason: string;
     }
   | { readonly ok: false; readonly reason: string };
@@ -40,15 +42,15 @@ interface Reservation {
 export const EVERY_MACHINE_UNDER_PRESSURE =
   "Every machine is under pressure (T3's memory or CPU grade is not none). Wait and try again, or run the work one task at a time.";
 
-/** A project of the repository here runs the requested provider. */
-const hasRepositoryAndProvider = (snapshot: FleetSnapshot, request: PlaceRequest) =>
-  snapshot
-    .eligibility!.repositories.find((repository) => repository.repoKey === request.repoKey)
-    ?.providers.some((provider) =>
+/** The requested provider's instance that the repository's project here has enabled. */
+const admittedInstance = (snapshot: FleetSnapshot, request: PlaceRequest) =>
+  snapshot.eligibility?.repositories
+    .find((repository) => repository.repoKey === request.repoKey)
+    ?.providers.find((provider) =>
       request.providerInstanceId !== undefined
         ? provider.instanceId === request.providerInstanceId
         : request.driver === undefined || provider.driver === request.driver,
-    ) ?? false;
+    )?.instanceId;
 
 /** Could ever take this child, pressure aside. */
 const canTake = (entry: FleetEnvironmentEntry, request: PlaceRequest, now: number) => {
@@ -59,7 +61,7 @@ const canTake = (entry: FleetEnvironmentEntry, request: PlaceRequest, now: numbe
     snapshot.eligibility !== undefined &&
     snapshot.eligibility.capabilities.includes(FLEET_SNAPSHOT_CAPABILITY) &&
     snapshot.eligibility.autoWeight > 0 &&
-    hasRepositoryAndProvider(snapshot, request)
+    admittedInstance(snapshot, request) !== undefined
   );
 };
 
@@ -101,6 +103,25 @@ export function makePlacer() {
     now: number,
   ): PlaceAnswer => {
     settle(entries, now);
+    // A machine whose fresh snapshot lists the child keeps it even if its reservation was dropped
+    // while that machine was briefly stale.
+    if (!reservations.has(request.key)) {
+      const running = entries.find(
+        (entry) =>
+          now - entry.receivedAt <= STALE_AFTER_MS &&
+          [
+            ...(entry.snapshot.load?.placements ?? []),
+            ...(entry.snapshot.load?.starting ?? []),
+          ].includes(request.key),
+      );
+      if (running !== undefined) {
+        reservations.set(request.key, {
+          environmentId: running.snapshot.environmentId,
+          at: running.receivedAt,
+          confirmed: (running.snapshot.load?.placements ?? []).includes(request.key),
+        });
+      }
+    }
     const known = reservations.get(request.key);
     const previous =
       known === undefined
@@ -111,6 +132,7 @@ export function makePlacer() {
         ok: true,
         environmentId: previous.snapshot.environmentId,
         label: previous.snapshot.label,
+        providerInstanceId: admittedInstance(previous.snapshot, request),
         reason: "already placed",
       };
     }
@@ -136,6 +158,9 @@ export function makePlacer() {
       };
     });
     const [winner] = rankMachines(facts);
+    const chosen = admitted.find(
+      (entry) => entry.snapshot.environmentId === winner!.environmentId,
+    )!;
     reservations.set(request.key, {
       environmentId: winner!.environmentId,
       at: now,
@@ -145,6 +170,7 @@ export function makePlacer() {
       ok: true,
       environmentId: winner!.environmentId,
       label: winner!.label,
+      providerInstanceId: admittedInstance(chosen.snapshot, request),
       reason: "placed",
     };
   };

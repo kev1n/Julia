@@ -212,64 +212,67 @@ const workspaceLayer = WorkspaceFolders.layer.pipe(
 );
 
 it.layer(workspaceLayer)("refusing other repositories' uncommitted work", (it) => {
-  it.effect("counts a repository checked out in the thread's folder after it started", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const root = yield* tempRoot;
-      const { origin } = originWithSeed(root);
-      const project = path.join(root, "x", "app");
-      const docs = path.join(project, "docs");
-      git(root, "clone", "--quiet", origin, project);
-      git(root, "clone", "--quiet", origin, docs);
-      // As in a project that ignores the docs/ it clones beside its code.
-      write(path.join(project, ".git", "info", "exclude"), "docs/\n");
-      const projectId = ProjectId.make("project-app");
-      const at = "2026-12-17T00:00:00.000Z";
-      yield* (yield* ProjectStore.ProjectStoreV2).apply({
-        sequence: 1,
-        eventId: EventId.make("event-app-created"),
-        aggregateKind: "project",
-        aggregateId: projectId,
-        occurredAt: at,
-        commandId: null,
-        causationEventId: null,
-        correlationId: null,
-        metadata: {},
-        type: "project.created",
-        payload: {
+  // T3 tracks docs/ for the thread only when the project's own folder has that clone too.
+  it.effect.each(["also", "not"])(
+    "counts a repository checked out in the thread's folder after it started (%s in the project's folder)",
+    (inProject) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const root = yield* tempRoot;
+        const { origin } = originWithSeed(root);
+        const project = path.join(root, "x", "app");
+        const docs = path.join(project, "docs");
+        git(root, "clone", "--quiet", origin, project);
+        if (inProject === "also") git(root, "clone", "--quiet", origin, docs);
+        // As in a project that ignores the docs/ it clones beside its code.
+        write(path.join(project, ".git", "info", "exclude"), "docs/\n");
+        const projectId = ProjectId.make("project-app");
+        const at = "2026-12-17T00:00:00.000Z";
+        yield* (yield* ProjectStore.ProjectStoreV2).apply({
+          sequence: 1,
+          eventId: EventId.make("event-app-created"),
+          aggregateKind: "project",
+          aggregateId: projectId,
+          occurredAt: at,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.created",
+          payload: {
+            projectId,
+            title: "App",
+            workspaceRoot: project,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
+        // The thread's task folder was laid out with no docs; docs is cloned into it later.
+        const taskRoot = path.join(root, "worktrees", "feature");
+        const worktree = path.join(taskRoot, "app");
+        git(project, "worktree", "add", "--quiet", "-b", "feature", worktree);
+        yield* (yield* TaskFolderStore.TaskFolderStore).put({
+          root: taskRoot,
           projectId,
-          title: "App",
-          workspaceRoot: project,
-          defaultModelSelection: null,
-          scripts: [],
-          createdAt: at,
-          updatedAt: at,
-        },
-      });
-      // The thread's task folder was laid out with no docs; docs is cloned into it later.
-      const taskRoot = path.join(root, "worktrees", "feature");
-      const worktree = path.join(taskRoot, "app");
-      git(project, "worktree", "add", "--quiet", "-b", "feature", worktree);
-      yield* (yield* TaskFolderStore.TaskFolderStore).put({
-        root: taskRoot,
-        projectId,
-        projectRoot: project,
-        anchor: path.join(root, "x"),
-        projectPath: worktree,
-        projectIsWorktree: true,
-        repositories: [],
-      });
-      git(root, "clone", "--quiet", origin, path.join(worktree, "docs"));
-      write(path.join(worktree, "docs", "app.ts"), "export const version = 4;\n");
+          projectRoot: project,
+          anchor: path.join(root, "x"),
+          projectPath: worktree,
+          projectIsWorktree: true,
+          repositories: [],
+        });
+        git(root, "clone", "--quiet", origin, path.join(worktree, "docs"));
+        write(path.join(worktree, "docs", "app.ts"), "export const version = 4;\n");
 
-      const refused = yield* packCheckout(
-        {
-          handoffGit: yield* HandoffGit.HandoffGit,
-          workspaceFolders: yield* WorkspaceFolders.WorkspaceFolders,
-        },
-        { cwd: worktree, projectId, worktreePath: worktree, snapshotId: "child-docs" },
-      ).pipe(Effect.flip);
-      expect(refused.message).toMatch(/docs has uncommitted changes/);
-    }),
+        const refused = yield* packCheckout(
+          {
+            handoffGit: yield* HandoffGit.HandoffGit,
+            workspaceFolders: yield* WorkspaceFolders.WorkspaceFolders,
+          },
+          { cwd: worktree, projectId, worktreePath: worktree, snapshotId: "child-docs" },
+        ).pipe(Effect.flip);
+        expect(refused.message).toMatch(/docs has uncommitted changes/);
+      }),
   );
 });

@@ -15,6 +15,7 @@ import {
   OrchestratorMcpFailure,
   OrchestratorMcpTarget,
   ProjectId,
+  ProviderInstanceId,
   ProviderInteractionMode,
   RuntimeMode,
   ThreadId,
@@ -55,7 +56,9 @@ import {
   holdRef,
   holdSnapshot,
   importedRef,
+  nestedRepositories,
   receiveCode,
+  refHolds,
   releaseReceived,
   releaseResult,
   releaseSnapshots,
@@ -305,7 +308,8 @@ export const importThenAcknowledge = Effect.fn("remoteTasks.importThenAcknowledg
   const ref = importedRef(target.environmentId, childThreadId);
   yield* Effect.tryPromise({
     try: async () => {
-      if (sha !== undefined) {
+      // Another path may have imported it already and let the child drop its copy.
+      if (sha !== undefined && !(await refHolds(parentCheckout, ref, sha))) {
         await receiveCode({
           config,
           url: `${target.baseUrl}/fork/fleet/peer/result`,
@@ -477,13 +481,23 @@ export const packCheckout = Effect.fn("remoteTasks.packCheckout")(function* (
         fail("invalid_request", `Auto could not list this thread's repositories: ${error.detail}`),
       ),
     );
+  const nested = yield* Effect.tryPromise({
+    try: () => nestedRepositories(input.cwd),
+    catch: (cause) =>
+      fail(
+        "invalid_request",
+        `Auto could not list repositories inside this checkout: ${String(cause)}`,
+      ),
+  });
+  const tracked = workspace.folders
+    .filter((folder) => folder.isGitRepository)
+    .map(({ path, name }) => ({ path, name }));
+  const known = new Set(tracked.map((folder) => folder.path));
   const packed = yield* services.handoffGit
     .snapshot({
       cwd: input.cwd,
       snapshotId: input.snapshotId,
-      trackedFolders: workspace.folders
-        .filter((folder) => folder.isGitRepository)
-        .map(({ path, name }) => ({ path, name })),
+      trackedFolders: [...tracked, ...nested.filter((folder) => !known.has(folder.path))],
     })
     .pipe(
       Effect.mapError((error) =>
@@ -589,9 +603,14 @@ export const delegateAuto = Effect.fn("remoteTasks.delegateAuto")(function* (
       return yield* fail("invalid_request", `${machine.label} cannot start from this code yet.`);
     }
     const sha = yield* packForChild(caller, snapshotId);
+    // The instance the hub admitted, not whichever instance of the driver the machine lists first.
+    const admitted =
+      placed.providerInstanceId === undefined
+        ? target
+        : { ...target, providerInstanceId: ProviderInstanceId.make(placed.providerInstanceId) };
     return yield* delegate(
       machine,
-      { ...input, clientRequestId: key },
+      { ...input, clientRequestId: key, ...(admitted === undefined ? {} : { target: admitted }) },
       { placementKey, start: { snapshotId, sha } },
     );
   }).pipe(Effect.tapError(() => giveBack));
