@@ -242,3 +242,18 @@ it("hides a collapsed stage's rows in a folder but keeps the open thread", () =>
   expect(visible("doing-2")).toEqual(["doing-2", "plain"]);
   expect(visible(null, false)).toEqual(["doing-1", "doing-2", "plain"]);
 });
+
+it("ignores a saved stage collapse in a project that shows no stage headings", () => {
+  const rows = [row("one", "a"), row("two", "a")];
+  const collapsed = { [stageExpansionKey("a", "uncataloged")]: false };
+  expect(
+    visibleInStageGroups(
+      rows,
+      true,
+      collapsed,
+      "a",
+      (r) => r.triage,
+      () => false,
+    ).map((r) => r.id),
+  ).toEqual(["one", "two"]);
+});

@@ -19,7 +19,10 @@ export const isStageExpanded = (
   stage: ThreadTriageGroup,
 ) => expandedById[stageExpansionKey(projectKey, stage)] ?? true;
 
-/** A collapsed stage group, like a collapsed folder, still lists the open thread. */
+/**
+ * A collapsed stage group, like a collapsed folder, still lists the open thread.
+ * Collapse applies only where the project shows stage headings.
+ */
 export function visibleInStageGroups<T>(
   threads: T[],
   stages: boolean,
@@ -28,7 +31,8 @@ export function visibleInStageGroups<T>(
   triageOf: TriageOf<T>,
   isOpen: (thread: T) => boolean,
 ): T[] {
-  if (!stages) return threads;
+  // Without a cataloged thread the project shows no headings, so nothing can reopen a group.
+  if (!stages || threads.every((thread) => !triageOf(thread))) return threads;
   return threads.filter(
     (thread) =>
       isOpen(thread) ||

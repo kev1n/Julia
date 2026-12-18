@@ -235,3 +235,30 @@ describe("collapsing a stage group", () => {
     expect(collapseStageRows(flat, new Set([key]), null).map(rowLabel)).not.toContain("waiting-q");
   });
 });
+
+it("hides a thread group heading and its threads inside a collapsed stage", () => {
+  const rowFor = (id: string) => ({
+    type: "v2-thread" as const,
+    item: { thread: thread(id, "p") },
+  });
+  const items = [
+    { type: "v2-stage" as const, key: "s-doing", stage: "doing" as const, collapseKey: "k:doing" },
+    { type: "v2-group" as const, key: "g1" },
+    rowFor("in-group"),
+    rowFor("in-group-2"),
+    { type: "v2-stage" as const, key: "s-done", stage: "done" as const, collapseKey: "k:done" },
+    rowFor("done-row"),
+  ];
+  const labels = (selected: string | null) =>
+    collapseStageRows(items, new Set(["k:doing"]), selected).map((row) =>
+      "item" in row ? row.item.thread.id : row.key,
+    );
+  expect(labels(null)).toEqual(["s-doing", "s-done", "done-row"]);
+  expect(labels(`${environmentId}:in-group-2`)).toEqual([
+    "s-doing",
+    "g1",
+    "in-group-2",
+    "s-done",
+    "done-row",
+  ]);
+});

@@ -142,6 +142,8 @@ export function collapseStageRows<Item extends ListRow>(
   if (!items.some((item) => item.type === "v2-stage")) return items;
   const result: Item[] = [];
   let hiding = false;
+  // A thread group heading inside a collapsed stage shows only with a thread it keeps.
+  let heldGroup: Item | undefined;
   items.forEach((item, index) => {
     if (item.type === "v2-stage" && "stage" in item) {
       const first = items
@@ -156,16 +158,25 @@ export function collapseStageRows<Item extends ListRow>(
         stageCollapseKey(`active:${thread?.environmentId}:${thread?.projectId}`, item.stage);
       const expanded = !collapsedKeys.has(collapseKey);
       hiding = !expanded;
+      heldGroup = undefined;
       result.push({ ...item, collapseKey, expanded });
+      return;
+    }
+    if (item.type === "v2-group" && hiding) {
+      heldGroup = item;
       return;
     }
     if (item.type === "v2-thread" && "item" in item) {
       const thread = item.item.thread;
       if (hiding && `${thread.environmentId}:${thread.id}` !== selectedThreadKey) return;
+      if (heldGroup) result.push(heldGroup);
+      heldGroup = undefined;
       result.push(item);
       return;
     }
-    hiding = false;
+    // Anything else (a project, folder, shelf or pending row) ends the stage group.
+    if (item.type !== "v2-group") hiding = false;
+    heldGroup = undefined;
     result.push(item);
   });
   return result;
