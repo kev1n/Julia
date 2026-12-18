@@ -25,7 +25,7 @@ import {
   type DragOverEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { SortableContext } from "@dnd-kit/sortable";
+import { SortableContext, type SortingStrategy } from "@dnd-kit/sortable";
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import {
   canSnooze,
@@ -87,6 +87,7 @@ import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/th
 
 import { ChevronDownIcon, PinIcon, PlusIcon } from "lucide-react";
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -374,6 +375,31 @@ export const sidebarProviderEntriesAtom = Atom.make((get) => {
   }
   return !changed && previous !== null ? previous : next;
 }).pipe(Atom.withLabel("sidebar-provider-entries"));
+
+// Most sidebar renders, such as each environment's reconnect, leave a row's props unchanged.
+const MemoSortableThreadRow = memo(SortableThreadRow);
+
+// Rows call the strategy only while dragging, so between drags one fixed strategy keeps them still.
+const IDLE_SORTING_STRATEGY: SortingStrategy = () => null;
+
+// A new strategy or id list changes SortableContext's value, which re-renders every row. React
+// Compiler memoizes the id list here on the items, which it cannot in the sidebar body.
+function SidebarSortableContext(props: {
+  items: readonly SidebarListItem[];
+  strategy: SortingStrategy;
+  children: ReactNode;
+}) {
+  return (
+    <SortableContext items={props.items.map(sidebarListItemId)} strategy={props.strategy}>
+      {props.children}
+    </SortableContext>
+  );
+}
+
+// Its own hook, so the layout keeps its identity across sidebar renders and rows stay memoized.
+function useSidebarRowLayout() {
+  return resolveSidebarRowLayout(useClientSettings((settings) => settings.sidebarRowLayout));
+}
 
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
@@ -1275,7 +1301,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (settings) => settings.sidebarProjectSortOrder === "manual",
   );
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
-  const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
@@ -1486,7 +1511,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const stayOnRouteThread = (threadKey: string) =>
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
-  const rowLayout = resolveSidebarRowLayout(storedRowLayout);
+  const rowLayout = useSidebarRowLayout();
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
@@ -1920,7 +1945,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     renamingOriginalTitleRef.current = title;
   });
   const cancelThreadRename = () => setRenamingThreadRef(null);
-  const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
+  const commitThreadRename = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
     const originalTitle = renamingOriginalTitleRef.current;
     void (async () => {
       if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
@@ -1946,7 +1971,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
       }
     })();
-  };
+  });
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
   const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
@@ -2649,7 +2674,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : { ...current, targetSection: target?.section ?? null },
     );
   };
-  const sortableIds = sidebarListItems.map(sidebarListItemId);
   // Keep non-drag orders constant to preserve sorting strategy and row identity during streaming.
   const draggedSettledOrder =
     dragState === null
@@ -4041,7 +4065,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onDragOver={handleThreadDragOver}
               onDragEnd={handleThreadDragEnd}
             >
-              <SortableContext items={sortableIds} strategy={sidebarSortingStrategy}>
+              <SidebarSortableContext
+                items={sidebarListItems}
+                strategy={dragState === null ? IDLE_SORTING_STRATEGY : sidebarSortingStrategy}
+              >
                 <ul
                   ref={attachTreeRef}
                   // Presentation flattens VoiceOver's list interaction boundary while preserving descendant
@@ -4147,7 +4174,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         isActive: routeRowThreadKey === threadKey,
                         revealRef: routeRowThreadKey === threadKey ? revealActiveRow : undefined,
                         isRouteThread: routeThreadKey === threadKey,
-                        activeThreadKey: routeThreadKey,
+                        // Only the route's row lists the open thread among its subagents; the
+                        // others keep null, so switching threads leaves them unrendered.
+                        activeThreadKey: routeRowThreadKey === threadKey ? routeThreadKey : null,
                         readOpensPullRequestsInRightPanel,
                         jumpLabel: showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null,
                         environmentLabel: environmentLabelById.get(thread.environmentId) ?? null,
@@ -4256,7 +4285,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         );
                       }
                       return (
-                        <SortableThreadRow
+                        <MemoSortableThreadRow
                           key={threadKey}
                           sortableId={threadKey}
                           sortableDisabled={sortableDisabled}
@@ -4709,7 +4738,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     />
                   ) : null}
                 </ul>
-              </SortableContext>
+              </SidebarSortableContext>
             </DndContext>
           ) : null}
         </SidebarGroup>
