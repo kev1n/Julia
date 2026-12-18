@@ -82,7 +82,7 @@ describe("phone thread list stages", () => {
     ]);
   });
 
-  it("puts project folders inside each stage", () => {
+  it("keeps each project once, with its threads split by stage inside it", () => {
     expect(
       groupThreadSidebarItems({
         items,
@@ -92,20 +92,18 @@ describe("phone thread list stages", () => {
       }).map(rowLabel),
     ).toEqual([
       "pin",
-      "[waiting_on_user 1]",
-      "<q>",
-      "waiting-q",
-      "[doing 2]",
       "<p>",
+      "[doing 1]",
       "doing-p",
+      "[uncataloged 1]",
+      "plain-p",
       "<q>",
+      "[waiting_on_user 1]",
+      "waiting-q",
+      "[doing 1]",
       "doing-q",
       "[done 1]",
-      "<q>",
       "done-q",
-      "[uncataloged 1]",
-      "<p>",
-      "plain-p",
     ]);
   });
 
@@ -122,7 +120,7 @@ describe("phone thread list stages", () => {
     expect(sameTriageRankRows(ordered, doingP, threads).map((row) => row.id)).toEqual(["doing-p"]);
   });
 
-  it("puts project folders inside each stage in folder mode", () => {
+  it("keeps each project folder once in folder mode, split by stage inside", () => {
     const folderLayout = buildThreadListV2Items({
       threads,
       environmentId,
@@ -150,21 +148,18 @@ describe("phone thread list stages", () => {
       ),
     ).toEqual([
       "pin",
-      "[waiting_on_user 1]",
-      "<q>",
-      "waiting-q",
-      "[doing 2]",
       "<p>",
+      "[doing 1]",
       "doing-p",
-      "<q>",
-      "doing-q",
-      "[done 1]",
-      "<q>",
-      "done-q",
       "[uncataloged 1]",
-      "<p>",
       "plain-p",
       "<q>",
+      "[waiting_on_user 1]",
+      "waiting-q",
+      "[doing 1]",
+      "doing-q",
+      "[done 1]",
+      "done-q",
     ]);
     const keys = folderItems.map((row) => row.key);
     expect(new Set(keys).size).toBe(keys.length);

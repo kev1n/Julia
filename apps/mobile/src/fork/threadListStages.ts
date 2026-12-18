@@ -1,15 +1,13 @@
 /**
- * Fork: the phone's open threads in stage groups (FORK.md "Thread triage"). The
- * order itself comes from `@t3tools/client-runtime/state/thread-triage-order`,
- * shared with the web sidebar.
+ * Fork: the phone's open threads by stage (FORK.md "Thread triage"). With
+ * project folders, each project's threads split by stage inside its folder;
+ * without them the stages head the open list. The order and headings come from
+ * `@t3tools/client-runtime/state/thread-triage-order`, shared with the web sidebar.
  */
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { ThreadListV2ProjectFolder } from "@t3tools/client-runtime/state/thread-list";
 import {
-  buildProjectFolderSections,
-  type ThreadListV2ProjectFolder,
-} from "@t3tools/client-runtime/state/thread-list";
-import {
-  groupByThreadTriage,
+  stageHeadings,
   stripTriageOf,
   threadTriageGroup,
   threadTriageRank,
@@ -22,28 +20,45 @@ export interface ThreadListStageHeading {
   readonly index: number;
   readonly stage: ThreadTriageGroup;
   readonly count: number;
-  /** In project folder mode: the position of the stage's first folder among the folders. */
-  readonly folderStart?: number;
+  /** The project folder it heads a stage of; absent in the open list without folders. */
+  readonly folderKey?: string;
 }
 
-/**
- * Headings for the open rows `items[start, end)`, which are in stage order. None
- * when no row is cataloged, so such a list looks as it did before.
- */
+type Row = { readonly thread: EnvironmentThreadShell };
+
+/** Headings for the open rows `items[start, end)`, which are in stage order. */
 export function threadListStageHeadings(
-  items: ReadonlyArray<{ readonly thread: EnvironmentThreadShell }>,
+  items: ReadonlyArray<Row>,
   start: number,
   end: number,
   triageOf: TriageOf<EnvironmentThreadShell>,
+  folderKey?: string,
 ): ThreadListStageHeading[] {
-  const headings: ThreadListStageHeading[] = [];
-  for (let index = start; index < end; index += 1) {
-    const stage = threadTriageGroup(triageOf(items[index]!.thread));
-    const last = headings.at(-1);
-    if (last?.stage === stage) headings[headings.length - 1] = { ...last, count: last.count + 1 };
-    else headings.push({ index, stage, count: 1 });
-  }
-  return headings.every((heading) => heading.stage === "uncataloged") ? [] : headings;
+  return stageHeadings(items.slice(start, end), (row) =>
+    threadTriageGroup(triageOf(row.thread)),
+  ).map((heading) => ({
+    index: start + heading.index,
+    stage: heading.group,
+    count: heading.count,
+    ...(folderKey === undefined ? {} : { folderKey }),
+  }));
+}
+
+/** Folder mode: each project folder's shown rows by stage. */
+export function folderStageHeadings(
+  items: ReadonlyArray<Row>,
+  folders: ReadonlyArray<ThreadListV2ProjectFolder>,
+  triageOf: TriageOf<EnvironmentThreadShell>,
+): ThreadListStageHeading[] {
+  return folders.flatMap((folder) =>
+    threadListStageHeadings(
+      items,
+      folder.startIndex,
+      folder.startIndex + folder.rowCount,
+      triageOf,
+      folder.key,
+    ),
+  );
 }
 
 /** Inserts each heading before its first row, above a thread group heading that starts there. */
@@ -64,6 +79,22 @@ export function withStageHeadings<Item extends { readonly type: string; readonly
   return result;
 }
 
+/**
+ * One project's rows, in stage order, with a stage heading before each stage's
+ * first row; `stageOf` reads the stage from the open list's headings.
+ */
+export function withProjectStageHeadings<Item>(
+  rows: readonly Item[],
+  stageOf: (row: Item) => ThreadTriageGroup,
+  heading: (stage: ThreadTriageGroup, count: number) => Item,
+): Item[] {
+  const starts = new Map(stageHeadings(rows, stageOf).map((entry) => [entry.index, entry]));
+  return rows.flatMap((row, index) => {
+    const start = starts.get(index);
+    return start ? [heading(start.group, start.count), row] : [row];
+  });
+}
+
 /** Open threads move by hand only among threads of one stage, urgency and importance. */
 export function sameTriageRankRows<T extends EnvironmentThreadShell>(
   rows: readonly T[],
@@ -82,84 +113,4 @@ export function triageRankKey(
 ): (thread: EnvironmentThreadShell) => string {
   const triageOf = stripTriageOf(threads);
   return (thread) => `${key(thread)}\u0000${threadTriageRank(triageOf(thread))}`;
-}
-
-/**
- * Project folder mode: each stage lists its own project folders, in stage
- * order; only the Uncataloged block keeps the empty folders. While no open
- * thread is cataloged it is one block with no heading, as before.
- */
-export function buildStagedProjectFolders(
-  input: Parameters<typeof buildProjectFolderSections>[0],
-  triageOf: TriageOf<EnvironmentThreadShell>,
-): {
-  readonly folders: ThreadListV2ProjectFolder[];
-  readonly visibleThreads: EnvironmentThreadShell[];
-  readonly headings: ThreadListStageHeading[];
-} {
-  const stages = groupByThreadTriage(input.activeThreads, triageOf);
-  if (stages.every(({ group }) => group === "uncataloged")) {
-    return { ...buildProjectFolderSections(input), headings: [] };
-  }
-  if (stages.at(-1)?.group !== "uncataloged") stages.push({ group: "uncataloged", threads: [] });
-  const folders: ThreadListV2ProjectFolder[] = [];
-  const visibleThreads: EnvironmentThreadShell[] = [];
-  const headings: ThreadListStageHeading[] = [];
-  for (const { group, threads } of stages) {
-    const allProjects = group === "uncataloged";
-    const built = buildProjectFolderSections({
-      ...input,
-      projectFolders: allProjects
-        ? input.projectFolders
-        : {
-            ...input.projectFolders,
-            groups: input.projectFolders.groups.map((folder) => ({ ...folder, keepEmpty: false })),
-          },
-      activeThreads: threads,
-      startIndex: input.startIndex + visibleThreads.length,
-    });
-    if (threads.length > 0 || built.folders.length > 0) {
-      headings.push({
-        index: input.startIndex + visibleThreads.length,
-        stage: group,
-        count: threads.length,
-        folderStart: folders.length,
-      });
-    }
-    folders.push(...built.folders);
-    visibleThreads.push(...built.visibleThreads);
-  }
-  return { folders, visibleThreads, headings };
-}
-
-/**
- * Inserts each folder-mode stage heading before its stage's first folder, and
- * keys every folder row by its stage, since one project can have a folder in
- * several stages.
- */
-export function withFolderStageHeadings<
-  Item extends { readonly type: string; readonly key: string },
->(
-  items: readonly Item[],
-  headings: ReadonlyArray<ThreadListStageHeading>,
-  headingItem: (heading: ThreadListStageHeading) => Item,
-): Item[] {
-  const staged = headings.filter((heading) => heading.folderStart !== undefined);
-  if (staged.length === 0) return [...items];
-  const result: Item[] = [];
-  let folderIndex = -1;
-  let stage: ThreadTriageGroup | undefined;
-  for (const item of items) {
-    if (item.type === "v2-project-folder") {
-      folderIndex += 1;
-      const heading = staged.find((candidate) => candidate.folderStart === folderIndex);
-      if (heading) {
-        stage = heading.stage;
-        result.push(headingItem(heading));
-      }
-    }
-    const isFolderRow = item.type === "v2-project-folder" || item.type === "v2-project-folder-more";
-    result.push(isFolderRow && stage ? { ...item, key: `${item.key}:${stage}` } : item);
-  }
-  return result;
 }

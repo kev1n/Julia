@@ -247,11 +247,16 @@ export type SidebarListMarker =
   | "working-header"
   | "snoozed-header"
   | "settled-header"
-  // Fork: a stage's heading in Active (fork/threadTriage), keyed by its stage.
+  // Fork: a stage's heading inside a project folder of Active (fork/threadTriage).
   | "stage-header";
 
-export function sidebarMarkerId(marker: SidebarListMarker, projectKey?: string): string {
-  return `${SIDEBAR_MARKER_PREFIX}${marker}${projectKey === undefined ? "" : `:${projectKey}`}`;
+export function sidebarMarkerId(
+  marker: SidebarListMarker,
+  projectKey?: string,
+  // Fork: a project has one stage heading per stage (fork/threadTriage).
+  stage?: string,
+): string {
+  return `${SIDEBAR_MARKER_PREFIX}${marker}${projectKey === undefined ? "" : `:${projectKey}`}${stage === undefined ? "" : `:${stage}`}`;
 }
 
 export type SidebarListItem =
@@ -289,8 +294,6 @@ export type SidebarListItem =
       readonly threadCount: number;
       readonly visible: boolean;
       readonly group?: undefined;
-      /** Fork: set on a folder inside a stage of Active (fork/threadTriage). */
-      readonly triageStage?: ThreadTriageGroup | undefined;
     }
   | {
       readonly kind: "marker";
@@ -298,6 +301,8 @@ export type SidebarListItem =
       readonly projectKey?: string | undefined;
       /** A single cross-project pin shelf, with no repeated project headers. */
       readonly sharedPins?: boolean;
+      /** Fork: the stage a `stage-header` heads (fork/threadTriage). */
+      readonly stage?: ThreadTriageGroup | undefined;
     };
 
 export function sidebarProjectHeaderId(section: SidebarSection, projectKey: string): string {
@@ -305,7 +310,9 @@ export function sidebarProjectHeaderId(section: SidebarSection, projectKey: stri
 }
 
 export function sidebarListItemId(item: SidebarListItem): string {
-  return item.kind === "marker" ? sidebarMarkerId(item.marker, item.projectKey) : item.key;
+  return item.kind === "marker"
+    ? sidebarMarkerId(item.marker, item.projectKey, item.stage)
+    : item.key;
 }
 
 function sectionAtSidebarSlot(items: readonly SidebarListItem[], index: number): SidebarSection {

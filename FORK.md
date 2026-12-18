@@ -555,12 +555,14 @@ asking the agent to catalog it, once per thread.
 
 The open threads (not Pins, Working, Snoozed or Settled) list by stage, Waiting on you, Doing,
 Shipping, Done, then Uncataloged, each most urgent first, then most important, and otherwise in
-their usual order. A chat with several tabs takes its most pressing tab's catalog. The web
-sidebar heads each stage and puts its project folders inside it; the Uncataloged block keeps every
-project, with drafts and drop targets, as the list did before. While no open thread is cataloged
-the list has no stage headings. Dragging (web) and moving (phone) reorder only among threads of
-one stage, urgency and importance. The phone list heads each stage the same way, with project
-folders inside each, in its project folder mode too (where moving is off, as upstream).
+their usual order. A chat with several tabs takes its most pressing tab's catalog. Where project
+folders show (the web sidebar's project headers; the phone's project headers and its project
+folder mode), the project stays the outer grouping, each project listed once as before, and
+inside it the project's open threads split by stage under small headings, only for the stages it
+has. Without folders (the phone filtered to one project), the stages head the open list. A project,
+or a list, with nothing cataloged has no stage headings. Dragging (web) and moving (phone) reorder
+only among threads of one project, stage, urgency and importance (the phone's folder mode has
+moving off, as upstream).
 Old threads are not backfilled; they stay Uncataloged until their agent next catalogs them.
 
 **No telemetry** (`packages/shared/src/forkTelemetry.ts`, `apps/server/src/fork/noAnalytics.ts`,
@@ -866,12 +868,13 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `apps/server/src/provider/agentContextBudget.json`: the measured sizes.
 - `packages/client-runtime/src/state/threadTriageOrder.ts` (new), `package.json` (its export),
   `models.ts` (`triage` on client shells), `threadList.ts` (open threads in stage order).
-- `apps/web/src/components/Sidebar.tsx`: Active as stage blocks with folders inside, stage
-  headings, drop renumbering within one rank; `Sidebar.logic.ts`: the `stage-header` marker, rank
-  fields on list items, and the drop check.
+- `apps/web/src/components/Sidebar.tsx`: stage headings inside each project folder of Active,
+  drop renumbering within one rank; `Sidebar.logic.ts`: the `stage-header` marker and its id,
+  rank fields on list items, and the drop check; `Sidebar.drag.ts`: keeps stage headings above
+  their rows while a row is dragged; `sidebar/SidebarListMarkers.tsx`: a marker's stage in its id.
 - `apps/mobile/src/features/threads/threadListV2.ts`: stage order and `v2-stage` headings;
   `useThreadListV2.ts`, `apps/mobile/src/features/home/useThreadListActions.ts`: moves within one
-  rank; `threadSidebarGroups.ts`: project folders per stage; `ThreadNavigationSidebar.tsx`,
+  rank; `threadSidebarGroups.ts`: stage headings inside each project; `ThreadNavigationSidebar.tsx`,
   `apps/mobile/src/features/home/HomeScreen.tsx`: draw the headings.
 - `apps/web/src/i18n/translations/*.json`, `apps/mobile/src/i18n/translations/*.json`: the five
   stage headings (English seeds).

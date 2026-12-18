@@ -8,8 +8,12 @@ import type { ThreadListSection } from "@t3tools/client-runtime/state/thread-lis
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveSidebarDropTarget, type SidebarListItem } from "../../components/Sidebar.logic";
-import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
-import { groupSidebarStages } from "./sidebarStages";
+import { orderByThreadTriage } from "@t3tools/client-runtime/state/thread-triage-order";
+import {
+  buildSidebarProjectSnapshots,
+  groupSidebarThreadsUnderProjects,
+} from "../../sidebarProjectGrouping";
+import { withStageHeadersAmongRows, withStageRows } from "./sidebarStages";
 
 const environmentId = EnvironmentId.make("environment-local");
 const project = (id: string) => ({
@@ -46,58 +50,57 @@ const row = (id: string, projectId: string, stage?: ThreadTriage["stage"]): Row 
   id,
   ...(stage ? { triage: triage(stage) } : {}),
 });
-const shape = (blocks: ReturnType<typeof groupSidebarStages<Row>>) =>
-  blocks.map((block) => ({
-    stage: block.stage,
-    allProjects: block.allProjects,
-    folders: block.groups.map((group) => [
-      group.project.title,
-      group.threads.map((thread) => thread.id),
-    ]),
-  }));
+// The open list arrives in stage order (partitionThreadList); the sidebar groups it by project
+// as upstream does, then heads each project's stages.
+const layout = (rows: readonly Row[]) =>
+  groupSidebarThreadsUnderProjects(
+    orderByThreadTriage(rows, (r) => r.triage),
+    projects,
+  ).groups.flatMap((group) => [
+    `<${group.project.title}>`,
+    ...withStageRows(
+      group.threads,
+      (r) => r.triage,
+      (r) => r.id,
+      (stage, count) => [`[${stage} ${count}]`],
+    ),
+  ]);
 
-describe("groupSidebarStages", () => {
-  it("keeps today's single list of every project when nothing is cataloged", () => {
-    const blocks = groupSidebarStages([row("1", "b"), row("2", "a")], (r) => r.triage, projects);
-    expect(shape(blocks)).toEqual([
-      {
-        stage: null,
-        allProjects: true,
-        folders: [
-          ["a", ["2"]],
-          ["b", ["1"]],
-          ["empty", []],
-        ],
-      },
+describe("open threads with project folders", () => {
+  it("keeps each project once, with its threads split by stage inside it", () => {
+    expect(
+      layout([
+        row("plain-a", "a"),
+        row("doing-b", "b", "doing"),
+        row("waiting-b", "b", "waiting_on_user"),
+        row("doing-a", "a", "doing"),
+        row("plain-b", "b"),
+      ]),
+    ).toEqual([
+      "<a>",
+      "[doing 1]",
+      "doing-a",
+      "[uncataloged 1]",
+      "plain-a",
+      "<b>",
+      "[waiting_on_user 1]",
+      "waiting-b",
+      "[doing 1]",
+      "doing-b",
+      "[uncataloged 1]",
+      "plain-b",
+      "<empty>",
     ]);
   });
 
-  it("puts project folders inside each stage, then every project under Uncataloged", () => {
-    const rows = [
-      row("waiting-b", "b", "waiting_on_user"),
-      row("doing-a", "a", "doing"),
-      row("doing-b", "b", "doing"),
-      row("plain-a", "a"),
-    ];
-    expect(shape(groupSidebarStages(rows, (r) => r.triage, projects))).toEqual([
-      { stage: "waiting_on_user", allProjects: false, folders: [["b", ["waiting-b"]]] },
-      {
-        stage: "doing",
-        allProjects: false,
-        folders: [
-          ["a", ["doing-a"]],
-          ["b", ["doing-b"]],
-        ],
-      },
-      {
-        stage: "uncataloged",
-        allProjects: true,
-        folders: [
-          ["a", ["plain-a"]],
-          ["b", []],
-          ["empty", []],
-        ],
-      },
+  it("adds no stage headings to a project with nothing cataloged", () => {
+    expect(layout([row("one", "a"), row("two", "b", "done")])).toEqual([
+      "<a>",
+      "one",
+      "<b>",
+      "[done 1]",
+      "two",
+      "<empty>",
     ]);
   });
 });
@@ -115,11 +118,11 @@ describe("dragging open threads between stages", () => {
     { kind: "marker", marker: "pinned-header", sharedPins: true },
     { kind: "marker", marker: "pinned-divider" },
     { kind: "marker", marker: "active-placeholder" },
-    { kind: "marker", marker: "stage-header", projectKey: "stage:doing" },
+    { kind: "marker", marker: "stage-header", projectKey: "a", stage: "doing" },
     thread("doing-1", 9),
     thread("doing-2", 9),
     thread("doing-low", 11),
-    { kind: "marker", marker: "stage-header", projectKey: "stage:uncataloged" },
+    { kind: "marker", marker: "stage-header", projectKey: "a", stage: "uncataloged" },
     thread("plain", 36),
   ];
 
@@ -134,7 +137,27 @@ describe("dragging open threads between stages", () => {
     expect(resolveSidebarDropTarget(items, "doing-2", "plain")).toBeNull();
     expect(resolveSidebarDropTarget(items, "plain", "doing-1")).toBeNull();
     expect(
-      resolveSidebarDropTarget(items, "doing-2", "sidebar-marker-stage-header:stage:doing"),
+      resolveSidebarDropTarget(items, "doing-2", "sidebar-marker-stage-header:a:doing"),
     ).toBeNull();
   });
+});
+
+it("keeps stage headings above their rows while a row is dragged", () => {
+  type Marker = { kind: string; marker: string; stage?: "doing" | "done" };
+  const header = (stage: "doing" | "done"): Marker => ({
+    kind: "marker",
+    marker: "stage-header",
+    stage,
+  });
+  const rowOf = (key: string, stage: "doing" | "done") => ({
+    kind: "thread",
+    key,
+    triageStage: stage,
+  });
+  expect(
+    withStageHeadersAmongRows(
+      [{ kind: "marker", marker: "draft-block" } as Marker, header("doing"), header("done")],
+      [rowOf("d1", "doing"), rowOf("d2", "doing"), rowOf("x", "done")],
+    ).map((item) => ("key" in item ? item.key : `${item.marker}:${item.stage ?? ""}`)),
+  ).toEqual(["draft-block:", "stage-header:doing", "d1", "d2", "stage-header:done", "x"]);
 });

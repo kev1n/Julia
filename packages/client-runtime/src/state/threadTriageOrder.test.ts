@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { partitionThreadList } from "./threadList.ts";
 import {
-  groupByThreadTriage,
+  stageHeadings,
   orderByThreadTriage,
   stripTriageOf,
   threadTriageGroup,
@@ -42,24 +42,27 @@ describe("orderByThreadTriage", () => {
       "uncataloged",
     ]);
   });
+});
 
-  it("groups non-empty stages in list order", () => {
-    const rows: Row[] = [
-      { id: "a" },
-      { id: "b", triage: triage("done") },
-      { id: "c", triage: triage("waiting_on_user") },
-      { id: "d", triage: triage("done") },
-    ];
+describe("stageHeadings", () => {
+  it("heads each stage of rows in stage order, and nothing while none is cataloged", () => {
+    const groupOf = (row: Row) => threadTriageGroup(row.triage);
     expect(
-      groupByThreadTriage(rows, (row) => row.triage).map(({ group, threads }) => [
-        group,
-        ids(threads),
-      ]),
+      stageHeadings(
+        [
+          { id: "c", triage: triage("waiting_on_user") },
+          { id: "b", triage: triage("done") },
+          { id: "d", triage: triage("done") },
+          { id: "a" },
+        ],
+        groupOf,
+      ),
     ).toEqual([
-      ["waiting_on_user", ["c"]],
-      ["done", ["b", "d"]],
-      ["uncataloged", ["a"]],
+      { index: 0, group: "waiting_on_user", count: 1 },
+      { index: 1, group: "done", count: 2 },
+      { index: 3, group: "uncataloged", count: 1 },
     ]);
+    expect(stageHeadings([{ id: "a" }, { id: "b" }], groupOf)).toEqual([]);
   });
 });
 

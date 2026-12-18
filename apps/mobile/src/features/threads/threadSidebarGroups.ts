@@ -2,6 +2,8 @@ import { useCallback, useState } from "react";
 
 import type { HomeProjectScope } from "../home/homeThreadList";
 import type { ThreadListV2ListItem } from "./threadListV2";
+import type { ThreadTriageGroup } from "@t3tools/client-runtime/state/thread-triage-order";
+import { withProjectStageHeadings } from "../../fork/threadListStages";
 
 export type SidebarRow =
   | ThreadListV2ListItem
@@ -46,6 +48,9 @@ export function groupThreadSidebarItems(input: {
   const output: GroupedSidebarRow[] = [];
   let block: Extract<SidebarRow, { type: "v2-thread" }>[] = [];
   let section = "active";
+  // Fork: the open list's stage headings move inside each project (fork/threadListStages.ts).
+  let stage: ThreadTriageGroup = "uncataloged";
+  const stageOf = new Map<SidebarRow, ThreadTriageGroup>();
   const flush = () => {
     if (block.length === 0) return;
     const buckets = new Map<string, typeof block>();
@@ -75,10 +80,19 @@ export function groupThreadSidebarItems(input: {
         expanded,
       });
       output.push(
-        ...rows.filter(
-          (row) =>
-            expanded ||
-            `${row.item.thread.environmentId}:${row.item.thread.id}` === input.selectedThreadKey,
+        ...withProjectStageHeadings<GroupedSidebarRow>(
+          rows.filter(
+            (row) =>
+              expanded ||
+              `${row.item.thread.environmentId}:${row.item.thread.id}` === input.selectedThreadKey,
+          ),
+          (row) => stageOf.get(row as SidebarRow) ?? "uncataloged",
+          (group, count) => ({
+            type: "v2-stage",
+            key: `v2-stage:${collapseKey}:${group}`,
+            stage: group,
+            count,
+          }),
         ),
       );
     }
@@ -87,14 +101,17 @@ export function groupThreadSidebarItems(input: {
   };
   for (const row of input.items) {
     // Rows in upstream's thread groups stay under their group heading.
-    if (row.type === "v2-thread" && !row.item.pinned && row.item.outline === undefined) {
+    if (row.type === "v2-stage") {
+      stage = row.stage;
+    } else if (row.type === "v2-thread" && !row.item.pinned && row.item.outline === undefined) {
+      stageOf.set(row, stage);
       block.push(row);
     } else {
       flush();
-      if (row.type in SHELF_SECTION)
+      if (row.type in SHELF_SECTION) {
         section = SHELF_SECTION[row.type as keyof typeof SHELF_SECTION];
-      // Fork: each stage keeps its own project folders (fork/threadListStages.ts).
-      if (row.type === "v2-stage") section = `active:${row.stage}`;
+        stage = "uncataloged";
+      }
       output.push(row);
     }
   }

@@ -60,24 +60,6 @@ export function orderByThreadTriage<T>(threads: readonly T[], triageOf: TriageOf
     .map(({ thread }) => thread);
 }
 
-/** Non-empty groups in list order; each keeps its threads in the order given. */
-export function groupByThreadTriage<T>(
-  threads: readonly T[],
-  triageOf: TriageOf<T>,
-): Array<{ readonly group: ThreadTriageGroup; readonly threads: T[] }> {
-  const byGroup = new Map<ThreadTriageGroup, T[]>();
-  for (const thread of threads) {
-    const group = threadTriageGroup(triageOf(thread));
-    const members = byGroup.get(group);
-    if (members) members.push(thread);
-    else byGroup.set(group, [thread]);
-  }
-  return THREAD_TRIAGE_GROUPS.flatMap((group) => {
-    const members = byGroup.get(group);
-    return members ? [{ group, threads: members }] : [];
-  });
-}
-
 type StripThread = ChatStripMember & {
   readonly environmentId: EnvironmentId;
   readonly triage?: Triaged;
@@ -100,4 +82,30 @@ export function stripTriageOf<T extends StripThread>(threads: readonly T[]): Tri
       best.set(key, thread.triage);
   }
   return (thread) => best.get(stripKey(thread)) ?? thread.triage ?? null;
+}
+
+export interface StageHeading {
+  /** The position of the stage's first row among the rows given. */
+  readonly index: number;
+  readonly group: ThreadTriageGroup;
+  readonly count: number;
+}
+
+/**
+ * One heading before each stage's first row, for rows already in stage order:
+ * the open list, or one project's open threads. None while no row is
+ * cataloged, so such a list looks as it did before.
+ */
+export function stageHeadings<T>(
+  rows: readonly T[],
+  groupOf: (row: T) => ThreadTriageGroup,
+): StageHeading[] {
+  const headings: StageHeading[] = [];
+  rows.forEach((row, index) => {
+    const group = groupOf(row);
+    const last = headings.at(-1);
+    if (last?.group === group) headings[headings.length - 1] = { ...last, count: last.count + 1 };
+    else headings.push({ index, group, count: 1 });
+  });
+  return headings.every((heading) => heading.group === "uncataloged") ? [] : headings;
 }

@@ -24,6 +24,7 @@ import {
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import { createInboxReturnTracker } from "@t3tools/client-runtime/state/thread-inbox";
 import {
+  buildProjectFolderSections,
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
   filterVisibleThreadListThreads,
@@ -75,9 +76,8 @@ import {
   type ThreadTriageGroup,
 } from "@t3tools/client-runtime/state/thread-triage-order";
 import {
-  buildStagedProjectFolders,
+  folderStageHeadings,
   threadListStageHeadings,
-  withFolderStageHeadings,
   withStageHeadings,
   type ThreadListStageHeading,
 } from "../../fork/threadListStages";
@@ -685,17 +685,21 @@ export function buildThreadListV2ListItems(input: {
   const folders = input.projectFolders;
   // Folders list only the active section, whose rows have no headings.
   const pinnedEnd = folders?.[0]?.startIndex ?? activeEnd;
-  const stageItem = (heading: ThreadListStageHeading): ThreadListV2ListItem => ({
-    type: "v2-stage",
-    key: `v2-stage:${heading.stage}`,
-    stage: heading.stage,
-    count: heading.count,
-  });
   const stageHeadingByRowKey = new Map<string, ThreadListV2ListItem>(
-    (input.stageHeadings ?? []).flatMap((heading) => {
+    (input.stageHeadings ?? []).flatMap((heading: ThreadListStageHeading) => {
       const row = threadItems[heading.index];
-      return row && heading.folderStart === undefined
-        ? [[row.key, stageItem(heading)] as const]
+      return row
+        ? [
+            [
+              row.key,
+              {
+                type: "v2-stage",
+                key: `v2-stage:${heading.folderKey ?? ""}:${heading.stage}`,
+                stage: heading.stage,
+                count: heading.count,
+              },
+            ] as const,
+          ]
         : [];
     }),
   );
@@ -704,12 +708,11 @@ export function buildThreadListV2ListItems(input: {
     ...(folders != null
       ? [
           ...section(0, pinnedEnd, ["pinned"]),
-          ...withFolderStageHeadings(
+          ...withStageHeadings(
             spliceProjectFolderListItems(threadItems, activeEnd, folders, shelfDisabled).slice(
               pinnedEnd,
             ),
-            input.stageHeadings ?? [],
-            stageItem,
+            stageHeadingByRowKey,
           ),
         ]
       : withStageHeadings(section(0, activeEnd, ["pinned", "active"]), stageHeadingByRowKey)),
@@ -1007,19 +1010,15 @@ export function buildThreadListV2Items(input: {
   };
   push("pinned", orderedPinned, { variant: "card", snoozed: false, pinned: true });
   const activeStart = items.length;
-  // Fork: in folder mode, each stage lists its own project folders (fork/threadListStages.ts).
   const builtFolders =
     projectFolders === null
       ? null
-      : buildStagedProjectFolders(
-          {
-            projectFolders,
-            activeThreads: orderedActive,
-            startIndex: items.length,
-            selectedThreadKey,
-          },
-          rowTriageOf,
-        );
+      : buildProjectFolderSections({
+          projectFolders,
+          activeThreads: orderedActive,
+          startIndex: items.length,
+          selectedThreadKey,
+        });
   if (builtFolders) {
     push("active", builtFolders.visibleThreads, {
       variant: "folder",
@@ -1029,8 +1028,9 @@ export function buildThreadListV2Items(input: {
   } else {
     push("active", orderedActive, { variant: "card", snoozed: false, pinned: false });
   }
+  // Fork: with folders, each project's threads split by stage inside its folder.
   const stageHeadings = builtFolders
-    ? builtFolders.headings
+    ? folderStageHeadings(items, builtFolders.folders, rowTriageOf)
     : threadListStageHeadings(items, activeStart, items.length, rowTriageOf);
   const workingShelfHeaderIndex = shelves.workingCount > 0 ? items.length : null;
   push(

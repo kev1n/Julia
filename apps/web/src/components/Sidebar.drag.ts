@@ -8,6 +8,7 @@ import {
   type SidebarListMarker,
   type SidebarSection,
 } from "./Sidebar.logic";
+import { withStageHeadersAmongRows } from "../fork/threadTriage/sidebarStages";
 
 const stationary = { x: 0, y: 0, scaleX: 1, scaleY: 1 };
 const hidden = { ...stationary, scaleY: 0 };
@@ -237,7 +238,10 @@ export function createSidebarSortingStrategy(input: {
       return [];
     const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over));
     if (!target) return [];
-    if (active.kind === "thread" && items.some((item) => item.kind === "marker" && item.sharedPins)) {
+    if (
+      active.kind === "thread" &&
+      items.some((item) => item.kind === "marker" && item.sharedPins)
+    ) {
       const pinnedRanks = new Map(target.pinnedOrder.map((key, index) => [key, index]));
       const activeRanks = new Map(
         (input.activeOrder ?? target.activeOrder).map((key, index) => [key, index]),
@@ -292,7 +296,13 @@ export function createSidebarSortingStrategy(input: {
           Number(destination);
         if ((!item.visible && rows.length === 0) || (item.section !== "active" && count <= 0))
           projected.pop();
-        projected.push(...children.filter((child) => child.kind !== "thread"), ...rows);
+        // Fork: stage headings stay above their stage's rows (fork/threadTriage).
+        projected.push(
+          ...withStageHeadersAmongRows(
+            children.filter((child) => child.kind !== "thread"),
+            rows,
+          ),
+        );
       }
       const result = items.map(() => hidden);
       // Slot spacing belongs to the list, never to a row's old trailing gap.
