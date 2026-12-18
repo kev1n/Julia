@@ -71,3 +71,31 @@ export function withStageHeadersAmongRows<Marker extends ProjectChild, Row exten
     }),
   ];
 }
+
+type KeyedItem =
+  | {
+      readonly kind: "marker";
+      readonly marker: string;
+      readonly projectKey?: string | undefined;
+      readonly stage?: ThreadTriageGroup | undefined;
+    }
+  | {
+      readonly kind: "thread" | "group" | "project";
+      readonly key: string;
+      readonly section: string;
+      readonly triageRank?: number | undefined;
+    };
+
+/**
+ * One list item's part of the key the sidebar keeps its list by. A row's rank
+ * and a heading's stage are in it, so a changed catalog replaces the list the
+ * drag checks read even when the order stays the same.
+ */
+export const sidebarListItemKey = (item: KeyedItem): string =>
+  item.kind === "marker"
+    ? item.stage === undefined
+      ? item.marker
+      : `${item.marker}:${item.projectKey ?? ""}:${item.stage}`
+    : `${item.section}:${item.key}${
+        item.kind === "thread" && item.triageRank !== undefined ? `:${item.triageRank}` : ""
+      }`;

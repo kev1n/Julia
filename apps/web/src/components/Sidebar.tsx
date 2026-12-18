@@ -133,7 +133,7 @@ import {
   threadTriageRank,
 } from "@t3tools/client-runtime/state/thread-triage-order";
 import { SidebarStageHeader } from "../fork/threadTriage/SidebarStageHeader";
-import { withStageRows } from "../fork/threadTriage/sidebarStages";
+import { sidebarListItemKey, withStageRows } from "../fork/threadTriage/sidebarStages";
 import {
   buildSidebarProjectPickerEntries,
   buildSidebarProjectSnapshots,
@@ -2572,9 +2572,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return items;
   })();
   // Preserve the list while streamed updates leave order unchanged to retain row memoization.
-  const sidebarListItemsKey = sidebarListItemsFresh
-    .map((item) => (item.kind === "marker" ? item.marker : item.section + ":" + item.key))
-    .join("\n");
+  // Fork: a row's catalog rank is in the key, since the drag checks read it (fork/threadTriage).
+  const sidebarListItemsKey = sidebarListItemsFresh.map(sidebarListItemKey).join("\n");
   const [sidebarListItemsState, setSidebarListItems] = useState(sidebarListItemsFresh);
   const [sidebarListItemsKeyState, setSidebarListItemsKeyState] = useState(sidebarListItemsKey);
   let sidebarListItems = sidebarListItemsState;

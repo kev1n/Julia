@@ -13,7 +13,7 @@ import {
   buildSidebarProjectSnapshots,
   groupSidebarThreadsUnderProjects,
 } from "../../sidebarProjectGrouping";
-import { withStageHeadersAmongRows, withStageRows } from "./sidebarStages";
+import { sidebarListItemKey, withStageHeadersAmongRows, withStageRows } from "./sidebarStages";
 
 const environmentId = EnvironmentId.make("environment-local");
 const project = (id: string) => ({
@@ -160,4 +160,22 @@ it("keeps stage headings above their rows while a row is dragged", () => {
       [rowOf("d1", "doing"), rowOf("d2", "doing"), rowOf("x", "done")],
     ).map((item) => ("key" in item ? item.key : `${item.marker}:${item.stage ?? ""}`)),
   ).toEqual(["draft-block:", "stage-header:doing", "d1", "d2", "stage-header:done", "x"]);
+});
+
+it("renews the kept sidebar list when a row's catalog changes but its order does not", () => {
+  const listOf = (firstRank: number): SidebarListItem[] => [
+    { kind: "marker", marker: "pinned-header", sharedPins: true },
+    { kind: "marker", marker: "pinned-divider" },
+    { kind: "marker", marker: "stage-header", projectKey: "a", stage: "doing" },
+    { kind: "thread", key: "one", section: "active", projectKey: "a", triageRank: firstRank },
+    { kind: "thread", key: "two", section: "active", projectKey: "a", triageRank: 13 },
+  ];
+  const keyOf = (items: SidebarListItem[]) => items.map(sidebarListItemKey).join("\n");
+  // Both Doing at medium urgency, then the first is raised to high: same order, new rank.
+  expect(keyOf(listOf(10))).not.toBe(keyOf(listOf(13)));
+  expect(resolveSidebarDropTarget(listOf(13), "two", "one")).not.toBeNull();
+  expect(resolveSidebarDropTarget(listOf(10), "two", "one")).toBeNull();
+  expect(
+    keyOf([{ kind: "marker", marker: "stage-header", projectKey: "a", stage: "doing" }]),
+  ).not.toBe(keyOf([{ kind: "marker", marker: "stage-header", projectKey: "a", stage: "done" }]));
 });
