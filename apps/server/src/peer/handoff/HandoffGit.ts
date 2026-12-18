@@ -448,6 +448,28 @@ const make = Effect.gen(function* () {
         ),
       );
 
+  /**
+   * `git add` over a live working tree. A file deleted between git's directory scan and its stat
+   * fails the whole add, so that exit is tried again; any other failure names git's reason.
+   */
+  const addToIndex = (cwd: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) =>
+    git(cwd, [...NO_HOOKS_ARGS, "add", ...args], { env, allowNonZeroExit: true }).pipe(
+      Effect.flatMap(({ exitCode, stderr }) => {
+        if (exitCode === 0) return Effect.void;
+        const reasons = stderr.split("\n").filter((line) => /^(fatal|error):/.test(line));
+        return Effect.fail(
+          new HandoffGitStepError({
+            step: "add",
+            detail: `git add failed: ${(reasons.length > 0 ? reasons.join("\n") : stderr).trim()}`,
+          }),
+        );
+      }),
+      Effect.retry({
+        ...VcsProcess.TRANSIENT_GIT_RETRY,
+        while: (error) => VcsProcess.isTransientGitExit(error.detail ?? ""),
+      }),
+    );
+
   const out = (cwd: string, args: ReadonlyArray<string>) =>
     git(cwd, args).pipe(Effect.map((result) => result.stdout.trim()));
 
@@ -1188,7 +1210,7 @@ const make = Effect.gen(function* () {
         yield* git(topLevel, [...NO_HOOKS_ARGS, "read-tree", tip], { env });
       }
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
-      yield* git(topLevel, [...NO_HOOKS_ARGS, "add", "--all", "--", ":/"], { env });
+      yield* addToIndex(topLevel, ["--all", "--", ":/"], env);
       // `add --all` skips ignored paths that HEAD lacks, even when the user force-added them.
       // A directory now at a force-added path would pull in every ignored file beneath it.
       const onDisk = yield* Effect.filter(forceAdded, (entry) =>
@@ -1201,16 +1223,10 @@ const make = Effect.gen(function* () {
         yield* fileSystem
           .writeFileString(forceAddedPathsFile, `${onDisk.join("\0")}\0`)
           .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "add", cause })));
-        yield* git(
+        yield* addToIndex(
           topLevel,
-          [
-            ...NO_HOOKS_ARGS,
-            "add",
-            "--force",
-            `--pathspec-from-file=${forceAddedPathsFile}`,
-            "--pathspec-file-nul",
-          ],
-          { env: { ...env, GIT_LITERAL_PATHSPECS: "1" } },
+          ["--force", `--pathspec-from-file=${forceAddedPathsFile}`, "--pathspec-file-nul"],
+          { ...env, GIT_LITERAL_PATHSPECS: "1" },
         );
       }
       const tree = (yield* git(topLevel, [...NO_HOOKS_ARGS, "write-tree"], { env })).stdout.trim();
