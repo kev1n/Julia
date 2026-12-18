@@ -4103,6 +4103,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const projectKey = `${thread.environmentId}:${thread.projectId}` as const;
                       return {
                         thread,
+                        triage: rowTriageOf(thread) ?? null,
                         variant: folderRow
                           ? folderRowsMultiline
                             ? ("folder-multiline" as const)
@@ -4194,6 +4195,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         renamingThreadKey === primaryKey || renamingThreadKey === threadKey;
                       return {
                         session,
+                        triage: rowTriageOf(thread) ?? null,
                         dimmed: dimmed(section, projectKeyByThreadProject.get(projectKey)),
                         dropVerb:
                           dragState?.activeKey === threadKey

@@ -35,6 +35,7 @@ import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ScopedThreadRef,
+  type ThreadTriage,
 } from "@t3tools/contracts";
 
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -95,6 +96,7 @@ import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
+import { TriageMarker } from "../../fork/threadTriage/TriageMarker";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
@@ -764,6 +766,8 @@ export function resolveThreadStatusPresentation(
 
 type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
+  // Fork: the row's catalog, null when uncataloged (fork/threadTriage).
+  triage?: ThreadTriage | null;
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's top and bottom line items under it.
   variant: "card" | "slim" | "folder" | "folder-multiline";
@@ -1866,6 +1870,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <ThreadBranchIndicator thread={thread} toneClassName={branchToneClassName} />
             )}
             {draftIndicator}
+            <TriageMarker triage={props.triage} />
             {title}
             {disclosure}
             {multiline ? titleLineItems : null}

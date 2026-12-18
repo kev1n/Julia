@@ -567,6 +567,9 @@ sidebar state; phone: the list's own, as its project headers). Dragging (web) an
 only among threads of one project, stage, urgency and importance (the phone's folder mode has
 moving off, as upstream).
 Old threads are not backfilled; they stay Uncataloged until their agent next catalogs them.
+On the web sidebar each cataloged row carries two small bars left of its title: the first one's
+height is the urgency, colored by it (red, amber, grey), the second one's is the importance;
+screen readers hear both ("High urgency, low importance"). Uncataloged rows show none.
 
 **No telemetry** (`packages/shared/src/forkTelemetry.ts`, `apps/server/src/fork/noAnalytics.ts`,
 `apps/mobile/src/fork/appConfig.ts`). No build sends usage or diagnostic data to T3 Code, PostHog
@@ -875,13 +878,16 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   drop renumbering within one rank; `Sidebar.logic.ts`: the `stage-header` marker and its id,
   rank fields on list items, and the drop check; `Sidebar.drag.ts`: keeps stage headings above
   their rows while a row is dragged; `sidebar/SidebarListMarkers.tsx`: a marker's stage in its id.
-  `Sidebar.tsx` also hides a collapsed stage group's rows and toggles it.
+  `Sidebar.tsx` also hides a collapsed stage group's rows and toggles it, and hands each row its
+  catalog; `sidebar/SidebarThreadRow.tsx` and `sidebar/SidebarTabSessionRow.tsx` (a row of several
+  chat tabs, marked by its most pressing tab): draw `fork/threadTriage/TriageMarker.tsx` on the row;
+  `Sidebar.browser.test.tsx`: the tabbed row's marker.
 - `apps/mobile/src/features/threads/threadListV2.ts`: stage order and `v2-stage` headings;
   `useThreadListV2.ts`, `apps/mobile/src/features/home/useThreadListActions.ts`: moves within one
   rank; `threadSidebarGroups.ts`: stage headings inside each project; `ThreadNavigationSidebar.tsx`,
   `apps/mobile/src/features/home/HomeScreen.tsx`: draw the headings and collapse stage groups.
 - `apps/web/src/i18n/translations/*.json`, `apps/mobile/src/i18n/translations/*.json`: the five
-  stage headings (English seeds).
+  stage headings, and on the web the row marker's label (English seeds).
 - `evals/mcp-tool-use/run.ts`: offers `t3_thread_triage` to the models;
   `evals/mcp-tool-use/cases/thread-triage.ndjson` (new): its cases.
 

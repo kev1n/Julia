@@ -16,6 +16,7 @@ import {
   AuthOrchestrationOperateScope,
   type ContextMenuSource,
   type ScopedThreadRef,
+  type ThreadTriage,
 } from "@t3tools/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { WorkspaceChatSession } from "@t3tools/client-runtime/state/workspace-chat-sessions";
@@ -42,9 +43,12 @@ import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { useEnvironmentScope } from "../../state/session";
 import { useSidebarSortableRow } from "./SidebarThreadRow";
+import { TriageMarker } from "../../fork/threadTriage/TriageMarker";
 
 type SidebarTabSessionRowProps = {
   session: WorkspaceChatSession;
+  // Fork: the session's most pressing tab's catalog, as the sort uses it (fork/threadTriage).
+  triage?: ThreadTriage | null;
   sortable?: SidebarSortableBag | undefined;
   dragPreview?: boolean;
   dimmed?: boolean;
@@ -218,7 +222,7 @@ export function SidebarTabSessionRow(props: SidebarTabSessionRowProps) {
     >
       <div
         className={cn(
-          "group/session flex h-9 items-center gap-1 rounded-md",
+          "group/session relative flex h-9 items-center gap-1 rounded-md",
           isSelected
             ? "bg-sidebar-row-active ring-1 ring-inset ring-ring/40"
             : props.isActive || childSelected
@@ -227,6 +231,7 @@ export function SidebarTabSessionRow(props: SidebarTabSessionRowProps) {
           props.dragOverPinned && "ring-1 ring-inset ring-ring",
         )}
       >
+        <TriageMarker triage={props.triage} />
         {props.isRenaming ? (
           <div className="flex h-9 min-w-0 flex-1 items-center gap-2.5 pl-7 pr-2">
             {props.projectIcon ? (
