@@ -13,7 +13,14 @@ import {
   buildSidebarProjectSnapshots,
   groupSidebarThreadsUnderProjects,
 } from "../../sidebarProjectGrouping";
-import { sidebarListItemKey, withStageHeadersAmongRows, withStageRows } from "./sidebarStages";
+import {
+  isStageExpanded,
+  sidebarListItemKey,
+  stageExpansionKey,
+  visibleInStageGroups,
+  withStageHeadersAmongRows,
+  withStageRows,
+} from "./sidebarStages";
 
 const environmentId = EnvironmentId.make("environment-local");
 const project = (id: string) => ({
@@ -59,10 +66,11 @@ const layout = (rows: readonly Row[]) =>
   ).groups.flatMap((group) => [
     `<${group.project.title}>`,
     ...withStageRows(
-      group.threads,
-      (r) => r.triage,
+      { threads: group.threads, visibleThreads: group.threads, expanded: true },
+      true,
+      (r: Row) => r.triage,
       (r) => r.id,
-      (stage, count) => [`[${stage} ${count}]`],
+      (stage) => [`[${stage}]`],
     ),
   ]);
 
@@ -78,16 +86,16 @@ describe("open threads with project folders", () => {
       ]),
     ).toEqual([
       "<a>",
-      "[doing 1]",
+      "[doing]",
       "doing-a",
-      "[uncataloged 1]",
+      "[uncataloged]",
       "plain-a",
       "<b>",
-      "[waiting_on_user 1]",
+      "[waiting_on_user]",
       "waiting-b",
-      "[doing 1]",
+      "[doing]",
       "doing-b",
-      "[uncataloged 1]",
+      "[uncataloged]",
       "plain-b",
       "<empty>",
     ]);
@@ -98,7 +106,7 @@ describe("open threads with project folders", () => {
       "<a>",
       "one",
       "<b>",
-      "[done 1]",
+      "[done]",
       "two",
       "<empty>",
     ]);
@@ -160,6 +168,12 @@ it("keeps stage headings above their rows while a row is dragged", () => {
       [rowOf("d1", "doing"), rowOf("d2", "doing"), rowOf("x", "done")],
     ).map((item) => ("key" in item ? item.key : `${item.marker}:${item.stage ?? ""}`)),
   ).toEqual(["draft-block:", "stage-header:doing", "d1", "d2", "stage-header:done", "x"]);
+  // A collapsed stage has no rows, and keeps its heading in place.
+  expect(
+    withStageHeadersAmongRows([header("doing"), header("done")], [rowOf("x", "done")]).map((item) =>
+      "key" in item ? item.key : `${item.marker}:${item.stage ?? ""}`,
+    ),
+  ).toEqual(["stage-header:doing", "stage-header:done", "x"]);
 });
 
 it("renews the kept sidebar list when a row's catalog changes but its order does not", () => {
@@ -178,4 +192,53 @@ it("renews the kept sidebar list when a row's catalog changes but its order does
   expect(
     keyOf([{ kind: "marker", marker: "stage-header", projectKey: "a", stage: "doing" }]),
   ).not.toBe(keyOf([{ kind: "marker", marker: "stage-header", projectKey: "a", stage: "done" }]));
+});
+
+describe("collapsing a stage group in a project folder", () => {
+  const rows = [row("doing-1", "a", "doing"), row("doing-2", "a", "doing"), row("plain", "a")];
+  const list = (visible: readonly Row[], expanded = true) =>
+    withStageRows(
+      { threads: rows, visibleThreads: visible, expanded },
+      true,
+      (r: Row) => r.triage,
+      (r) => r.id,
+      (stage) => [`[${stage}]`],
+    );
+
+  it("keeps the heading of a collapsed stage and lists only the rows left visible", () => {
+    // The sidebar leaves the open thread visible in a collapsed stage, as in a collapsed folder.
+    expect(list([rows[1]!, rows[2]!])).toEqual(["[doing]", "doing-2", "[uncataloged]", "plain"]);
+    expect(list([rows[2]!])).toEqual(["[doing]", "[uncataloged]", "plain"]);
+  });
+
+  it("follows the folder: a collapsed folder heads only its open thread", () => {
+    expect(list([rows[0]!], false)).toEqual(["[doing]", "doing-1"]);
+  });
+
+  it("keeps collapse per project and stage in the folders' expansion state, expanded by default", () => {
+    expect(stageExpansionKey("a", "doing")).not.toBe(stageExpansionKey("b", "doing"));
+    expect(stageExpansionKey("a", "doing")).not.toBe(stageExpansionKey("a", "done"));
+    expect(isStageExpanded({}, "a", "doing")).toBe(true);
+    // A legacy "all folders collapsed" default does not collapse stage groups.
+    expect(isStageExpanded({ __default__: false }, "a", "doing")).toBe(true);
+    expect(isStageExpanded({ [stageExpansionKey("a", "doing")]: false }, "a", "doing")).toBe(false);
+    expect(isStageExpanded({ [stageExpansionKey("a", "doing")]: false }, "b", "doing")).toBe(true);
+  });
+});
+
+it("hides a collapsed stage's rows in a folder but keeps the open thread", () => {
+  const rows = [row("doing-1", "a", "doing"), row("doing-2", "a", "doing"), row("plain", "a")];
+  const collapsed = { [stageExpansionKey("a", "doing")]: false };
+  const visible = (open: string | null, stages = true) =>
+    visibleInStageGroups(
+      rows,
+      stages,
+      collapsed,
+      "a",
+      (r) => r.triage,
+      (r) => r.id === open,
+    ).map((r) => r.id);
+  expect(visible(null)).toEqual(["plain"]);
+  expect(visible("doing-2")).toEqual(["doing-2", "plain"]);
+  expect(visible(null, false)).toEqual(["doing-1", "doing-2", "plain"]);
 });

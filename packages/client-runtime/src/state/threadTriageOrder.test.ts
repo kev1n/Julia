@@ -58,9 +58,9 @@ describe("stageHeadings", () => {
         groupOf,
       ),
     ).toEqual([
-      { index: 0, group: "waiting_on_user", count: 1 },
-      { index: 1, group: "done", count: 2 },
-      { index: 3, group: "uncataloged", count: 1 },
+      { index: 0, group: "waiting_on_user" },
+      { index: 1, group: "done" },
+      { index: 3, group: "uncataloged" },
     ]);
     expect(stageHeadings([{ id: "a" }, { id: "b" }], groupOf)).toEqual([]);
   });

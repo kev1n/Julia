@@ -9,25 +9,62 @@ import {
   type TriageOf,
 } from "@t3tools/client-runtime/state/thread-triage-order";
 
+/** A project's stage group in the expansion state project folders keep; default expanded. */
+export const stageExpansionKey = (projectKey: string, stage: ThreadTriageGroup) =>
+  `sidebar:active:${projectKey}:stage:${stage}`;
+
+export const isStageExpanded = (
+  expandedById: Readonly<Record<string, boolean>>,
+  projectKey: string,
+  stage: ThreadTriageGroup,
+) => expandedById[stageExpansionKey(projectKey, stage)] ?? true;
+
+/** A collapsed stage group, like a collapsed folder, still lists the open thread. */
+export function visibleInStageGroups<T>(
+  threads: T[],
+  stages: boolean,
+  expandedById: Readonly<Record<string, boolean>>,
+  projectKey: string,
+  triageOf: TriageOf<T>,
+  isOpen: (thread: T) => boolean,
+): T[] {
+  if (!stages) return threads;
+  return threads.filter(
+    (thread) =>
+      isOpen(thread) ||
+      isStageExpanded(expandedById, projectKey, threadTriageGroup(triageOf(thread))),
+  );
+}
+
 /**
- * A project's rows, already in stage order, with `heading(stage, count)` before
- * each stage's first row. No headings while none of them is cataloged.
+ * A project folder's rows, in stage order, with `heading(stage)` before each
+ * stage's first row when `stages` is on. Headings follow every thread of an
+ * open folder, so a collapsed stage keeps its heading; rows are the folder's
+ * visible ones. No headings while none of them is cataloged.
  */
 export function withStageRows<T, Out>(
-  threads: readonly T[],
+  group: {
+    readonly threads: readonly T[];
+    readonly visibleThreads: readonly T[];
+    readonly expanded: boolean;
+  },
+  stages: boolean,
   triageOf: TriageOf<T>,
   row: (thread: T) => Out,
-  heading: (stage: ThreadTriageGroup, count: number) => readonly Out[],
+  heading: (stage: ThreadTriageGroup) => readonly Out[],
 ): Out[] {
+  if (!stages) return group.visibleThreads.map(row);
+  const listed = group.expanded ? group.threads : group.visibleThreads;
+  const visible = new Set(group.visibleThreads);
   const starts = new Map(
-    stageHeadings(threads, (thread) => threadTriageGroup(triageOf(thread))).map((entry) => [
+    stageHeadings(listed, (thread) => threadTriageGroup(triageOf(thread))).map((entry) => [
       entry.index,
-      entry,
+      entry.group,
     ]),
   );
-  return threads.flatMap((thread, index) => {
-    const start = starts.get(index);
-    return start ? [...heading(start.group, start.count), row(thread)] : [row(thread)];
+  return listed.flatMap((thread, index) => {
+    const stage = starts.get(index);
+    return [...(stage ? heading(stage) : []), ...(visible.has(thread) ? [row(thread)] : [])];
   });
 }
 
@@ -49,26 +86,24 @@ type ProjectChild = {
 
 /**
  * A project folder's children while a row is dragged: its other markers first,
- * then its rows with each stage heading before that stage's first row.
+ * then each stage heading, in order, with that stage's rows under it (none
+ * under a collapsed stage).
  */
 export function withStageHeadersAmongRows<Marker extends ProjectChild, Row extends ProjectChild>(
   markers: readonly Marker[],
   rows: readonly Row[],
 ): Array<Marker | Row> {
-  const headers = new Map(
-    markers.flatMap((marker) =>
-      marker.marker === "stage-header" && marker.stage ? [[marker.stage, marker] as const] : [],
-    ),
-  );
-  const placed = new Set<ThreadTriageGroup>();
+  const headers = markers.filter((marker) => marker.marker === "stage-header");
+  const others = markers.filter((marker) => marker.marker !== "stage-header");
+  if (headers.length === 0) return [...others, ...rows];
+  const headed = new Set(headers.map((header) => header.stage));
   return [
-    ...markers.filter((marker) => marker.marker !== "stage-header"),
-    ...rows.flatMap((row) => {
-      const header = row.triageStage ? headers.get(row.triageStage) : undefined;
-      if (!header || placed.has(row.triageStage!)) return [row];
-      placed.add(row.triageStage!);
-      return [header, row];
-    }),
+    ...others,
+    ...headers.flatMap((header) => [
+      header,
+      ...rows.filter((row) => row.triageStage === header.stage),
+    ]),
+    ...rows.filter((row) => !headed.has(row.triageStage)),
   ];
 }
 

@@ -560,7 +560,10 @@ folders show (the web sidebar's project headers; the phone's project headers and
 folder mode), the project stays the outer grouping, each project listed once as before, and
 inside it the project's open threads split by stage under small headings, only for the stages it
 has. Without folders (the phone filtered to one project), the stages head the open list. A project,
-or a list, with nothing cataloged has no stage headings. Dragging (web) and moving (phone) reorder
+or a list, with nothing cataloged has no stage headings. A stage heading shows no count and
+collapses or expands its group like a project folder, keeping the open thread in view; each
+project and stage keeps its own state, where that surface keeps its folders' (web: the stored
+sidebar state; phone: the list's own, as its project headers). Dragging (web) and moving (phone) reorder
 only among threads of one project, stage, urgency and importance (the phone's folder mode has
 moving off, as upstream).
 Old threads are not backfilled; they stay Uncataloged until their agent next catalogs them.
@@ -872,10 +875,11 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   drop renumbering within one rank; `Sidebar.logic.ts`: the `stage-header` marker and its id,
   rank fields on list items, and the drop check; `Sidebar.drag.ts`: keeps stage headings above
   their rows while a row is dragged; `sidebar/SidebarListMarkers.tsx`: a marker's stage in its id.
+  `Sidebar.tsx` also hides a collapsed stage group's rows and toggles it.
 - `apps/mobile/src/features/threads/threadListV2.ts`: stage order and `v2-stage` headings;
   `useThreadListV2.ts`, `apps/mobile/src/features/home/useThreadListActions.ts`: moves within one
   rank; `threadSidebarGroups.ts`: stage headings inside each project; `ThreadNavigationSidebar.tsx`,
-  `apps/mobile/src/features/home/HomeScreen.tsx`: draw the headings.
+  `apps/mobile/src/features/home/HomeScreen.tsx`: draw the headings and collapse stage groups.
 - `apps/web/src/i18n/translations/*.json`, `apps/mobile/src/i18n/translations/*.json`: the five
   stage headings (English seeds).
 - `evals/mcp-tool-use/run.ts`: offers `t3_thread_triage` to the models;

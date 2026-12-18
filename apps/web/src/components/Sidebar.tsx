@@ -133,7 +133,13 @@ import {
   threadTriageRank,
 } from "@t3tools/client-runtime/state/thread-triage-order";
 import { SidebarStageHeader } from "../fork/threadTriage/SidebarStageHeader";
-import { sidebarListItemKey, withStageRows } from "../fork/threadTriage/sidebarStages";
+import {
+  isStageExpanded,
+  sidebarListItemKey,
+  stageExpansionKey,
+  visibleInStageGroups,
+  withStageRows,
+} from "../fork/threadTriage/sidebarStages";
 import {
   buildSidebarProjectPickerEntries,
   buildSidebarProjectSnapshots,
@@ -653,9 +659,19 @@ function useSidebarThreads(input: {
                     : 0,
                 expansionKey,
                 expanded,
-                visibleThreads: expanded
-                  ? group.threads
-                  : group.threads.filter((thread) => threadShellKey(thread) === routeRowThreadKey),
+                // Fork: collapsed stage groups keep only the open thread (fork/threadTriage).
+                visibleThreads: visibleInStageGroups(
+                  expanded
+                    ? group.threads
+                    : group.threads.filter(
+                        (thread) => threadShellKey(thread) === routeRowThreadKey,
+                      ),
+                  section === "active",
+                  projectExpandedById,
+                  group.project.projectKey,
+                  partition.rowTriageOf,
+                  (thread) => threadShellKey(thread) === routeRowThreadKey,
+                ),
               };
             }),
           ungrouped: grouped.ungrouped,
@@ -1160,6 +1176,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } = useSidebarLookups();
   const delegatedUnderParent = useDelegatedUnderParent();
   const setProjectExpanded = useUiStateStore((state) => state.setProjectExpanded);
+  // Fork: stage groups keep their collapse state with the project folders' (fork/threadTriage).
+  const projectExpandedById = useUiStateStore((state) => state.projectExpandedById);
   const hiddenProjectKeys = useUiStateStore((state) => state.hiddenProjectKeys);
   const setProjectHidden = useUiStateStore((state) => state.setProjectHidden);
   const setProjectOrder = useUiStateStore((state) => state.setProjectOrder);
@@ -2530,20 +2548,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             : []),
           // Fork: a project's open threads by stage (fork/threadTriage).
           ...withStageRows<EnvironmentThreadShell, SidebarListItem>(
-            group.visibleThreads,
+            group,
+            section === "active",
             rowTriageOf,
             row,
-            (stage) =>
-              section === "active"
-                ? [
-                    {
-                      kind: "marker",
-                      marker: "stage-header",
-                      projectKey: group.project.projectKey,
-                      stage,
-                    },
-                  ]
-                : [],
+            (stage) => [
+              {
+                kind: "marker",
+                marker: "stage-header",
+                projectKey: group.project.projectKey,
+                stage,
+              },
+            ],
           ),
         ]),
         ...grouped.ungrouped.map(row),
@@ -4370,21 +4386,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : []),
                             // Fork: a project's open threads by stage (fork/threadTriage).
                             ...withStageRows(
-                              group.visibleThreads,
+                              group,
+                              section === "active",
                               rowTriageOf,
                               (thread) => renderThreadRow(thread, section),
-                              (stage, count) =>
-                                section === "active"
-                                  ? [
-                                      <SidebarStageHeader
-                                        key={`stage:${group.project.projectKey}:${stage}`}
-                                        projectKey={group.project.projectKey}
-                                        stage={stage}
-                                        count={count}
-                                        dimmed={from !== null}
-                                      />,
-                                    ]
-                                  : [],
+                              (stage) => {
+                                const expanded = isStageExpanded(
+                                  projectExpandedById,
+                                  group.project.projectKey,
+                                  stage,
+                                );
+                                return [
+                                  <SidebarStageHeader
+                                    key={`stage:${group.project.projectKey}:${stage}`}
+                                    projectKey={group.project.projectKey}
+                                    stage={stage}
+                                    expanded={expanded}
+                                    onToggle={() =>
+                                      setProjectExpanded(
+                                        stageExpansionKey(group.project.projectKey, stage),
+                                        !expanded,
+                                      )
+                                    }
+                                    dimmed={from !== null}
+                                  />,
+                                ];
+                              },
                             ),
                           ];
                         }),

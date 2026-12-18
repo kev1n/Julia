@@ -3,7 +3,7 @@ import { useCallback, useState } from "react";
 import type { HomeProjectScope } from "../home/homeThreadList";
 import type { ThreadListV2ListItem } from "./threadListV2";
 import type { ThreadTriageGroup } from "@t3tools/client-runtime/state/thread-triage-order";
-import { withProjectStageHeadings } from "../../fork/threadListStages";
+import { stageCollapseKey, withProjectStageHeadings } from "../../fork/threadListStages";
 
 export type SidebarRow =
   | ThreadListV2ListItem
@@ -87,11 +87,11 @@ export function groupThreadSidebarItems(input: {
               `${row.item.thread.environmentId}:${row.item.thread.id}` === input.selectedThreadKey,
           ),
           (row) => stageOf.get(row as SidebarRow) ?? "uncataloged",
-          (group, count) => ({
+          (group) => ({
             type: "v2-stage",
             key: `v2-stage:${collapseKey}:${group}`,
             stage: group,
-            count,
+            collapseKey: stageCollapseKey(collapseKey, group),
           }),
         ),
       );

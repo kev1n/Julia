@@ -13,7 +13,7 @@ import {
   groupThreadSidebarItems,
   type GroupedSidebarRow,
 } from "../features/threads/threadSidebarGroups";
-import { sameTriageRankRows } from "./threadListStages";
+import { collapseStageRows, sameTriageRankRows } from "./threadListStages";
 
 const environmentId = EnvironmentId.make("local");
 const NOW = "2026-01-03T00:00:00.000Z";
@@ -54,7 +54,7 @@ const rowLabel = (row: GroupedSidebarRow) =>
   row.type === "v2-thread"
     ? row.item.thread.id
     : row.type === "v2-stage"
-      ? `[${row.stage} ${row.count}]`
+      ? `[${row.stage}]`
       : row.type === "project-header"
         ? `<${row.scope.title}>`
         : row.type;
@@ -70,14 +70,14 @@ describe("phone thread list stages", () => {
   it("heads the open threads by stage, most urgent first, and leaves pins alone", () => {
     expect(items.map(rowLabel)).toEqual([
       "pin",
-      "[waiting_on_user 1]",
+      "[waiting_on_user]",
       "waiting-q",
-      "[doing 2]",
+      "[doing]",
       "doing-q",
       "doing-p",
-      "[done 1]",
+      "[done]",
       "done-q",
-      "[uncataloged 1]",
+      "[uncataloged]",
       "plain-p",
     ]);
   });
@@ -93,16 +93,16 @@ describe("phone thread list stages", () => {
     ).toEqual([
       "pin",
       "<p>",
-      "[doing 1]",
+      "[doing]",
       "doing-p",
-      "[uncataloged 1]",
+      "[uncataloged]",
       "plain-p",
       "<q>",
-      "[waiting_on_user 1]",
+      "[waiting_on_user]",
       "waiting-q",
-      "[doing 1]",
+      "[doing]",
       "doing-q",
-      "[done 1]",
+      "[done]",
       "done-q",
     ]);
   });
@@ -149,16 +149,16 @@ describe("phone thread list stages", () => {
     ).toEqual([
       "pin",
       "<p>",
-      "[doing 1]",
+      "[doing]",
       "doing-p",
-      "[uncataloged 1]",
+      "[uncataloged]",
       "plain-p",
       "<q>",
-      "[waiting_on_user 1]",
+      "[waiting_on_user]",
       "waiting-q",
-      "[doing 1]",
+      "[doing]",
       "doing-q",
-      "[done 1]",
+      "[done]",
       "done-q",
     ]);
     const keys = folderItems.map((row) => row.key);
@@ -174,5 +174,64 @@ describe("phone thread list stages", () => {
       now: NOW,
     });
     expect(plainLayout.stageHeadings).toEqual([]);
+  });
+});
+
+describe("collapsing a stage group", () => {
+  const layout = buildThreadListV2Items({ threads, environmentId, searchQuery: "", now: NOW });
+  const grouped = groupThreadSidebarItems({
+    items: buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      stageHeadings: layout.stageHeadings ?? [],
+    }),
+    scopes,
+    collapsedKeys: new Set(),
+    selectedThreadKey: null,
+  });
+  const qDoing = `active:${scopes[1]!.key}:stage:doing`;
+
+  it("hides that project's stage rows, keeps the selected one, and leaves other projects alone", () => {
+    expect(collapseStageRows(grouped, new Set([qDoing]), null).map(rowLabel)).toEqual([
+      "pin",
+      "<p>",
+      "[doing]",
+      "doing-p",
+      "[uncataloged]",
+      "plain-p",
+      "<q>",
+      "[waiting_on_user]",
+      "waiting-q",
+      "[doing]",
+      "[done]",
+      "done-q",
+    ]);
+    expect(
+      collapseStageRows(grouped, new Set([qDoing]), `${environmentId}:doing-q`).map(rowLabel),
+    ).toContain("doing-q");
+  });
+
+  it("marks each heading expanded or not, keyed by project and stage, with no count", () => {
+    const headings = collapseStageRows(grouped, new Set([qDoing]), null).filter(
+      (row) => row.type === "v2-stage",
+    );
+    expect(headings.map((row) => [row.collapseKey, row.expanded])).toEqual([
+      [`active:${scopes[0]!.key}:stage:doing`, true],
+      [`active:${scopes[0]!.key}:stage:uncataloged`, true],
+      [`active:${scopes[1]!.key}:stage:waiting_on_user`, true],
+      [qDoing, false],
+      [`active:${scopes[1]!.key}:stage:done`, true],
+    ]);
+    expect(headings.every((row) => !("count" in row))).toBe(true);
+  });
+
+  it("keys a heading of the list without folders by its first row's project", () => {
+    const flat = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      stageHeadings: layout.stageHeadings ?? [],
+    });
+    const key = `active:${environmentId}:q:stage:waiting_on_user`;
+    expect(collapseStageRows(flat, new Set([key]), null).map(rowLabel)).not.toContain("waiting-q");
   });
 });

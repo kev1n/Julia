@@ -77,6 +77,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-triage-order";
 import {
   folderStageHeadings,
+  stageCollapseKey,
   threadListStageHeadings,
   withStageHeadings,
   type ThreadListStageHeading,
@@ -443,7 +444,9 @@ export interface ThreadListV2StageListItem {
   readonly type: "v2-stage";
   readonly key: string;
   readonly stage: ThreadTriageGroup;
-  readonly count: number;
+  /** Its project and stage, for collapsing; from its first row when absent (fork/threadListStages.ts). */
+  readonly collapseKey?: string;
+  readonly expanded?: boolean;
 }
 
 export type ThreadListV2ListItem =
@@ -505,7 +508,8 @@ export function threadListV2ListItemsAreEqual(
       return (
         previous.type === "v2-stage" &&
         previous.stage === item.stage &&
-        previous.count === item.count
+        previous.collapseKey === item.collapseKey &&
+        previous.expanded === item.expanded
       );
     case "v2-group":
       return (
@@ -696,7 +700,11 @@ export function buildThreadListV2ListItems(input: {
                 type: "v2-stage",
                 key: `v2-stage:${heading.folderKey ?? ""}:${heading.stage}`,
                 stage: heading.stage,
-                count: heading.count,
+                ...(heading.folderKey === undefined
+                  ? {}
+                  : {
+                      collapseKey: stageCollapseKey(`active:${heading.folderKey}`, heading.stage),
+                    }),
               },
             ] as const,
           ]

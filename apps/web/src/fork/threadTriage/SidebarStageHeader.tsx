@@ -5,12 +5,17 @@ import {
 import { useMessages } from "gt-react";
 
 import { SortableSidebarMarker } from "../../components/sidebar/SidebarListMarkers";
+import { CollapsibleSectionHeader } from "../../components/ui/collapsible-section-header";
 
-/** Fork: a stage's small heading inside a project folder of the open threads. Not a drop target. */
+/**
+ * Fork: a stage's small heading inside a project folder of the open threads.
+ * Clicking it collapses or expands the stage. Not a drop target.
+ */
 export function SidebarStageHeader(props: {
   projectKey: string;
   stage: ThreadTriageGroup;
-  count: number;
+  expanded: boolean;
+  onToggle: () => void;
   dimmed: boolean;
 }) {
   const m = useMessages();
@@ -21,10 +26,11 @@ export function SidebarStageHeader(props: {
       stage={props.stage}
       dimmed={props.dimmed}
       data-testid={`sidebar-stage-${props.stage}`}
-      className="flex h-6 items-center justify-between pr-2 pl-7 text-xs text-sidebar-muted-foreground"
+      className="relative pl-5"
     >
-      <span>{threadTriageGroupLabel(props.stage, m)}</span>
-      <span className="tabular-nums">{props.count}</span>
+      <CollapsibleSectionHeader expanded={props.expanded} onClick={props.onToggle}>
+        {threadTriageGroupLabel(props.stage, m)}
+      </CollapsibleSectionHeader>
     </SortableSidebarMarker>
   );
 }

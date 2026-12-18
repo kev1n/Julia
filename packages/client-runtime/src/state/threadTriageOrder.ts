@@ -88,7 +88,6 @@ export interface StageHeading {
   /** The position of the stage's first row among the rows given. */
   readonly index: number;
   readonly group: ThreadTriageGroup;
-  readonly count: number;
 }
 
 /**
@@ -103,9 +102,7 @@ export function stageHeadings<T>(
   const headings: StageHeading[] = [];
   rows.forEach((row, index) => {
     const group = groupOf(row);
-    const last = headings.at(-1);
-    if (last?.group === group) headings[headings.length - 1] = { ...last, count: last.count + 1 };
-    else headings.push({ index, group, count: 1 });
+    if (headings.at(-1)?.group !== group) headings.push({ index, group });
   });
   return headings.every((heading) => heading.group === "uncataloged") ? [] : headings;
 }

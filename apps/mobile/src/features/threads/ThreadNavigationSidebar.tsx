@@ -32,6 +32,7 @@ import {
   type SidebarRow,
 } from "./threadSidebarGroups";
 import { ThreadListStageHeader } from "../../fork/ThreadListStageHeader";
+import { collapseStageRows } from "../../fork/threadListStages";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { FLOATING_TABS } from "../layout/workspace/floating-workspace-tabs";
@@ -452,7 +453,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           collapsedKeys: collapsedProjectKeys,
           selectedThreadKey,
         });
-  const listItems: readonly SidebarListItem[] = insertThreadListShelfSpacer(baseListItems);
+  // Fork: collapsed stage groups, kept with the project headers' state (fork/threadListStages.ts).
+  const stagedListItems = collapseStageRows(baseListItems, collapsedProjectKeys, selectedThreadKey);
+  const listItems: readonly SidebarListItem[] = insertThreadListShelfSpacer(stagedListItems);
   const iosListPaddingBottom = Math.max(noticeClearance, Math.max(insets.bottom, 16) + 16);
   const androidListPaddingBottom = Math.max(
     // The list ends this inset above the bottom the notice measures from.
@@ -468,7 +471,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     estimatedItemSize: 64,
     nativeTopInset: Platform.OS === "ios" ? barInset : 0,
     paddingBottom: Platform.OS === "ios" ? iosListPaddingBottom : androidListPaddingBottom,
-    hasShelves: listItems !== baseListItems,
+    hasShelves: listItems !== stagedListItems,
   });
   const { bindContainer, maintainVisibleContentPosition } = useThreadListScrollAnchor(
     listItems,
@@ -731,7 +734,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         );
       }
       case "v2-stage":
-        return <ThreadListStageHeader stage={item.stage} count={item.count} pane="sidebar" />;
+        return (
+          <ThreadListStageHeader
+            stage={item.stage}
+            expanded={item.expanded !== false}
+            onToggle={() => item.collapseKey && toggleProjectCollapsed(item.collapseKey)}
+            pane="sidebar"
+          />
+        );
       case "v2-group":
         return (
           <ThreadListV2GroupHeader
