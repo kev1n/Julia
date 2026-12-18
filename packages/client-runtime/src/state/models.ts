@@ -251,6 +251,8 @@ export interface EnvironmentThreadShell {
   readonly activeOrderKey: string | null;
   readonly activeOrderAt?: string | null;
   readonly group?: OrchestrationV2ThreadShell["group"];
+  /** Fork: its agent's catalog (state/threadTriageOrder.ts). */
+  readonly triage?: OrchestrationV2ThreadShell["triage"];
   readonly pullRequests: ReadonlyArray<import("@t3tools/contracts").ThreadPullRequestLink>;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly branchPullRequest?: ThreadLinkedPullRequest | null;
@@ -467,6 +469,7 @@ export function presentThreadShell(
       ? {}
       : { activeOrderAt: nullableIso(thread.activeOrderAt) }),
     ...(thread.group ? { group: thread.group } : {}),
+    ...(thread.triage ? { triage: thread.triage } : {}),
     ...(thread.lastVisitedAt === undefined
       ? {}
       : { lastVisitedAt: nullableIso(thread.lastVisitedAt) }),

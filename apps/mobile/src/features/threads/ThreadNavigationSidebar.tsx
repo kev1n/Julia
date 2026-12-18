@@ -31,6 +31,7 @@ import {
   type GroupedSidebarRow,
   type SidebarRow,
 } from "./threadSidebarGroups";
+import { ThreadListStageHeader } from "../../fork/ThreadListStageHeader";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { FLOATING_TABS } from "../layout/workspace/floating-workspace-tabs";
@@ -729,6 +730,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           />
         );
       }
+      case "v2-stage":
+        return <ThreadListStageHeader stage={item.stage} count={item.count} pane="sidebar" />;
       case "v2-group":
         return (
           <ThreadListV2GroupHeader

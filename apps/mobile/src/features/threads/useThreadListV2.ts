@@ -30,6 +30,7 @@ import {
   type ThreadListV2Item,
 } from "./threadListV2";
 import { computeThreadMoveAvailability } from "./threadOrder";
+import { triageRankKey } from "../../fork/threadListStages";
 
 /**
  * Screens' select handlers read the content-only key set; a fresh one per list rebuild gave
@@ -255,14 +256,16 @@ export function useThreadListV2(input: {
       : reorderableSectionMask(orderedReorderSections.active, input.activeReorderEnvironmentIds);
   // Compute move availability per section and project group; per-row planning is quadratic.
   const moveAvailability = useMemo(() => {
-    const groupKey = input.projectGroupKey ?? (() => "");
-    const allByGroup = groupRows(threads, groupKey);
+    const projectKey = input.projectGroupKey ?? (() => "");
     const sectionAvailability = (
       section: "pinned" | "active",
       ordered: ReadonlyArray<LayoutInput["threads"][number]>,
       reorderMask: string,
-    ) =>
-      ordered.length === 0
+    ) => {
+      // Fork: open threads move only among their own catalog rank (fork/threadListStages.ts).
+      const groupKey = section === "active" ? triageRankKey(threads, projectKey) : projectKey;
+      const allByGroup = groupRows(threads, groupKey);
+      return ordered.length === 0
         ? []
         : [...groupRows(ordered, groupKey)].flatMap(([key, rows]) => [
             ...computeThreadMoveAvailability({
@@ -273,6 +276,7 @@ export function useThreadListV2(input: {
               ordered: rows,
             }),
           ]);
+    };
     return new Map([
       ...sectionAvailability("pinned", orderedReorderSections.pinned, pinnedReorderMask),
       ...(activeReorderDisabled
@@ -433,6 +437,7 @@ export function useThreadListV2(input: {
       moveAvailability,
       shelfPreferencesLoading: !input.shelfPreferencesLoaded,
       groupHeadings: layout.groupHeadings,
+      stageHeadings: layout.stageHeadings,
       resolve: messages,
     });
   }, [

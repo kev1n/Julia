@@ -515,6 +515,10 @@
       "types": "./src/state/threadList.ts",
       "default": "./src/state/threadList.ts"
     },
+    "./state/thread-triage-order": {
+      "types": "./src/state/threadTriageOrder.ts",
+      "default": "./src/state/threadTriageOrder.ts"
+    },
     "./state/thread-selection": {
       "types": "./src/state/threadSelection.ts",
       "default": "./src/state/threadSelection.ts"

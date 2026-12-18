@@ -93,6 +93,8 @@ export function groupThreadSidebarItems(input: {
       flush();
       if (row.type in SHELF_SECTION)
         section = SHELF_SECTION[row.type as keyof typeof SHELF_SECTION];
+      // Fork: each stage keeps its own project folders (fork/threadListStages.ts).
+      if (row.type === "v2-stage") section = `active:${row.stage}`;
       output.push(row);
     }
   }

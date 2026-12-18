@@ -115,6 +115,7 @@ import {
   useCollapsedProjectKeys,
   type GroupedSidebarRow,
 } from "../threads/threadSidebarGroups";
+import { ThreadListStageHeader } from "../../fork/ThreadListStageHeader";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 import {
   buildHomeProjectScopes,
@@ -737,6 +738,15 @@ export function HomeScreen(props: HomeScreenProps) {
           onSwipeableWillOpen={handleSwipeableWillOpen}
           simultaneousSwipeGesture={homeScrollGesture}
           activationKey={item.key}
+        />
+      );
+    }
+    if (item.type === "v2-stage") {
+      return (
+        <ThreadListStageHeader
+          stage={item.stage}
+          count={item.count}
+          pane={sidebarSurface ? "sidebar" : "screen"}
         />
       );
     }

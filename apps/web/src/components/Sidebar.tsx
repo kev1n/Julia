@@ -128,6 +128,18 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
+  stripTriageOf,
+  threadTriageGroup,
+  threadTriageRank,
+} from "@t3tools/client-runtime/state/thread-triage-order";
+import { SidebarStageHeader } from "../fork/threadTriage/SidebarStageHeader";
+import {
+  groupSidebarStages,
+  sidebarStageHeaderKey,
+  sidebarStageProjectKey,
+  type SidebarStageBlock,
+} from "../fork/threadTriage/sidebarStages";
+import {
   buildSidebarProjectPickerEntries,
   buildSidebarProjectSnapshots,
   projectGroupsSpanEnvironments,
@@ -605,57 +617,73 @@ function useSidebarThreads(input: {
           };
         });
   const projectsInScope = scopedProjectGroups.length === 0 ? projectGroups : scopedProjectGroups;
+  const projectSection = (
+    section: SidebarSection,
+    grouped: Pick<SidebarStageBlock<EnvironmentThreadShell>, "groups" | "ungrouped">,
+    // Fork: a stage block of Active (fork/threadTriage); its folders keep their own state.
+    block: Pick<SidebarStageBlock<unknown>, "stage" | "allProjects"> = {
+      stage: null,
+      allProjects: true,
+    },
+  ) => ({
+    stage: block.stage,
+    allProjects: block.allProjects,
+    groups: grouped.groups
+      .filter((group) => !hiddenProjectKeys.includes(group.project.projectKey))
+      .map((group) => {
+        // Each shelf owns its accordion; the old project-only value is
+        // a fallback until this shelf is first toggled.
+        const expansionKey = `sidebar:${section}:${sidebarStageProjectKey(block, group.project.projectKey)}`;
+        const expanded = resolveProjectExpanded(projectExpandedById, [
+          expansionKey,
+          `sidebar:${section}:${group.project.projectKey}`,
+          group.project.projectKey,
+        ]);
+        return {
+          ...group,
+          draftProjectKeys: new Set(
+            group.project.memberProjects.map((project) => `${project.environmentId}:${project.id}`),
+          ),
+          draftCount:
+            section === "active" && block.allProjects
+              ? group.project.memberProjects.reduce(
+                  (total, project) =>
+                    total +
+                    (draftCountsByProjectKey.get(`${project.environmentId}:${project.id}`) ?? 0),
+                  0,
+                )
+              : 0,
+          expansionKey,
+          expanded,
+          visibleThreads: expanded
+            ? group.threads
+            : group.threads.filter((thread) => threadShellKey(thread) === routeRowThreadKey),
+        };
+      }),
+    ungrouped: grouped.ungrouped,
+  });
   const projectSections = Object.fromEntries(
     Object.entries({
       pinned: pinnedThreads,
-      active: activeThreads,
       working: visibleWorkingThreads,
       snoozed: visibleSnoozedThreads,
       settled: renderedSettledThreads,
-    }).map(([section, rows]) => {
-      const grouped = groupSidebarThreadsUnderProjects(rows, projectsInScope);
-      return [
-        section,
-        {
-          groups: grouped.groups
-            .filter((group) => !hiddenProjectKeys.includes(group.project.projectKey))
-            .map((group) => {
-              // Each shelf owns its accordion; the old project-only value is
-              // a fallback until this shelf is first toggled.
-              const expansionKey = `sidebar:${section}:${group.project.projectKey}`;
-              const expanded = resolveProjectExpanded(projectExpandedById, [
-                expansionKey,
-                group.project.projectKey,
-              ]);
-              return {
-                ...group,
-                draftProjectKeys: new Set(
-                  group.project.memberProjects.map(
-                    (project) => `${project.environmentId}:${project.id}`,
-                  ),
-                ),
-                draftCount:
-                  section === "active"
-                    ? group.project.memberProjects.reduce(
-                        (total, project) =>
-                          total +
-                          (draftCountsByProjectKey.get(`${project.environmentId}:${project.id}`) ??
-                            0),
-                        0,
-                      )
-                    : 0,
-                expansionKey,
-                expanded,
-                visibleThreads: expanded
-                  ? group.threads
-                  : group.threads.filter((thread) => threadShellKey(thread) === routeRowThreadKey),
-              };
-            }),
-          ungrouped: grouped.ungrouped,
-        },
-      ];
-    }),
+    }).map(([section, rows]) => [
+      section,
+      projectSection(
+        section as SidebarSection,
+        groupSidebarThreadsUnderProjects(rows, projectsInScope),
+      ),
+    ]),
   );
+  // Fork: Active lists by stage, with project folders inside each (fork/threadTriage).
+  const activeStages = groupSidebarStages(
+    activeThreads,
+    partition.rowTriageOf,
+    projectsInScope,
+  ).map((block) => projectSection("active", block, block));
+  const sectionBlocks = (section: SidebarSection) =>
+    section === "active" ? activeStages : [projectSections[section]!];
   const projectKeyByThreadProject = new Map(
     projectGroups.flatMap((project) =>
       project.memberProjectRefs.map(
@@ -675,8 +703,10 @@ function useSidebarThreads(input: {
           (key === undefined || !hiddenProjectKeys.includes(key))
         );
       });
-    const grouped = projectSections[section]!;
-    return [...grouped.groups.flatMap((group) => group.visibleThreads), ...grouped.ungrouped];
+    return sectionBlocks(section).flatMap((grouped) => [
+      ...grouped.groups.flatMap((group) => group.visibleThreads),
+      ...grouped.ungrouped,
+    ]);
   };
   const mainThreadSection = (thread: EnvironmentThreadShell): SidebarSection => {
     const session = partition.sessionByThreadKey.get(threadShellKey(thread));
@@ -739,7 +769,7 @@ function useSidebarThreads(input: {
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
-    projectSections,
+    sectionBlocks,
     threadsForSection,
     mainThreadSection,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
@@ -840,9 +870,12 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     shownBySortProxy.set(proxy, session.thread);
     sortProxyByThreadKey.set(threadShellKey(session.thread), proxy);
   }
+  // Fork: a chat with several tabs takes its most pressing tab's catalog (fork/threadTriage).
+  const rowTriageOf = stripTriageOf(ungrouped.visibleThreads);
   // Availability gates dragging only; sorting stays consistent across clients.
   const grouped = partitionThreadList({
     ...partitionInput,
+    triageOf: rowTriageOf,
     threads: [...sessionBySortProxy.keys()],
     overrideThread: (proxy) => {
       const session = sessionBySortProxy.get(proxy);
@@ -915,6 +948,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     inboxReturnAt: inboxObservation.returnedAt,
     sessionByThreadKey,
     sortProxyByThreadKey,
+    rowTriageOf,
   };
 }
 
@@ -1614,7 +1648,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleProjectFolderShowAll,
     renderedSettledThreads,
     threadsForSection,
-    projectSections,
+    sectionBlocks,
+    rowTriageOf,
     mainThreadSection,
     orderedThreadKeys,
     threadByKey,
@@ -2481,26 +2516,42 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (section: SidebarSection): SidebarListItem[] => {
-      const grouped = projectSections[section]!;
       const row = (thread: EnvironmentThreadShell): SidebarListItem => ({
         kind: "thread",
         key: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
         section,
         projectKey: projectKeyByThreadProject.get(`${thread.environmentId}:${thread.projectId}`),
+        triageRank: threadTriageRank(rowTriageOf(thread)),
+        triageStage: threadTriageGroup(rowTriageOf(thread)),
       });
       if (section === "pinned") return threadsForSection("pinned").map(row);
-      return [
+      return sectionBlocks(section).flatMap((grouped): SidebarListItem[] => [
+        ...(grouped.stage === null
+          ? []
+          : [
+              {
+                kind: "marker" as const,
+                marker: "stage-header" as const,
+                projectKey: sidebarStageHeaderKey(grouped.stage),
+              },
+            ]),
         ...grouped.groups.flatMap((group): SidebarListItem[] => [
           {
             kind: "project",
-            key: sidebarProjectHeaderId(section, group.project.projectKey),
+            key: sidebarProjectHeaderId(
+              section,
+              sidebarStageProjectKey(grouped, group.project.projectKey),
+            ),
             projectKey: group.project.projectKey,
             section,
             expanded: group.expanded,
             threadCount: group.threads.length + group.draftCount,
             visible: section === "active" || group.threads.length > 0,
+            ...(grouped.allProjects || grouped.stage === null
+              ? {}
+              : { triageStage: grouped.stage }),
           },
-          ...(section === "active"
+          ...(section === "active" && grouped.allProjects
             ? [
                 {
                   kind: "marker" as const,
@@ -2517,7 +2568,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ...group.visibleThreads.map(row),
         ]),
         ...grouped.ungrouped.map(row),
-      ];
+      ]);
     };
     const items: SidebarListItem[] = [];
     const activeRows = rowsOf("active");
@@ -2630,13 +2681,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return thread && operableEnvironments.has(thread.environmentId);
     }),
   );
-  // Active reorders only renumber neighbours inside the source project.
-  const projectThreadKeysFor = (projectKey: string | undefined) =>
-    new Set(
+  // Active reorders only renumber neighbours inside the source project. Fork: and
+  // inside the dragged row's stage, urgency and importance (fork/threadTriage).
+  const projectThreadKeysFor = (projectKey: string | undefined, draggedKey: string) => {
+    const dragged = sidebarListItems.find(
+      (item) => item.kind === "thread" && item.key === draggedKey,
+    );
+    const rank = dragged?.kind === "thread" ? dragged.triageRank : undefined;
+    return new Set(
       sidebarListItems.flatMap((item) =>
-        item.kind === "thread" && item.projectKey === projectKey ? [item.key] : [],
+        item.kind === "thread" && item.projectKey === projectKey && item.triageRank === rank
+          ? [item.key]
+          : [],
       ),
     );
+  };
   const draggedThreadKey = dragState?.activeKey;
   const draggedFromSection = dragState?.activeSection;
   const dragActivationY = dragState?.activationY;
@@ -2648,7 +2707,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const sourceProjectKey = projectKeyByThreadProject.get(
       `${source.environmentId}:${source.projectId}`,
     );
-    const sourceProjectThreadKeys = projectThreadKeysFor(sourceProjectKey);
+    const sourceProjectThreadKeys = projectThreadKeysFor(sourceProjectKey, draggedThreadKey);
     return createSidebarCollisionDetection(
       (id) => {
         const target = resolveSidebarDropTarget(sidebarListItems, draggedThreadKey, id);
@@ -2722,6 +2781,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       target,
       projectThreadKeys: projectThreadKeysFor(
         projectKeyByThreadProject.get(`${activeThread.environmentId}:${activeThread.projectId}`),
+        activeKey,
       ),
       pinnedOrder: pinnedKeys,
       pinnedKeysById,
@@ -4230,9 +4290,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         return threadsForSection("pinned").map((thread) =>
                           renderThreadRow(thread, "pinned"),
                         );
-                      const grouped = projectSections[section]!;
-                      return [
+                      return sectionBlocks(section).flatMap((grouped) => [
+                        ...(grouped.stage === null
+                          ? []
+                          : [
+                              <SidebarStageHeader
+                                key={sidebarStageHeaderKey(grouped.stage)}
+                                stage={grouped.stage}
+                                count={
+                                  grouped.groups.reduce(
+                                    (total, group) => total + group.threads.length,
+                                    0,
+                                  ) + grouped.ungrouped.length
+                                }
+                                dimmed={from !== null}
+                              />,
+                            ]),
                         ...grouped.groups.flatMap((group) => {
+                          const stageProjectKey = sidebarStageProjectKey(
+                            grouped,
+                            group.project.projectKey,
+                          );
                           const targetProject =
                             group.project.memberProjects.find(
                               (project) => project.environmentId === primaryEnvironmentId,
@@ -4249,6 +4327,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           };
                           const showReturnTarget =
                             section === "active" &&
+                            grouped.allProjects &&
                             dragProjectKey === group.project.projectKey &&
                             group.expanded &&
                             group.draftCount === 0 &&
@@ -4259,9 +4338,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 threadShellKey(group.visibleThreads[0]!) === dragState?.activeKey));
                           return [
                             <SidebarProjectHeader
-                              key={`${section}:${group.project.projectKey}`}
+                              key={`${section}:${stageProjectKey}`}
                               project={group.project}
-                              sortableId={sidebarProjectHeaderId(section, group.project.projectKey)}
+                              sortableId={sidebarProjectHeaderId(section, stageProjectKey)}
                               visible={section === "active" || group.threads.length > 0}
                               expanded={group.expanded}
                               count={group.threads.length + group.draftCount}
@@ -4283,7 +4362,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 handleProjectDrop(draggedKey, group.project.projectKey, position)
                               }
                             />,
-                            ...(section === "active"
+                            ...(section === "active" && grouped.allProjects
                               ? [
                                   <SortableSidebarMarker
                                     key={`return-target:${section}:${group.project.projectKey}`}
@@ -4336,7 +4415,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           ];
                         }),
                         // Drafts whose project is not loaded have no group.
-                        ...(section === "active"
+                        ...(section === "active" && grouped.allProjects
                           ? [
                               <SidebarDraftBlock
                                 key="drafts:ungrouped"
@@ -4361,7 +4440,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             section === "active" ? mainThreadSection(thread) : section,
                           ),
                         ),
-                      ];
+                      ]);
                     };
                     const items: ReactNode[] = [];
                     for (const item of sidebarListItems) {

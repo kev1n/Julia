@@ -24,7 +24,6 @@ import {
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import { createInboxReturnTracker } from "@t3tools/client-runtime/state/thread-inbox";
 import {
-  buildProjectFolderSections,
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
   filterVisibleThreadListThreads,
@@ -70,6 +69,18 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
+import {
+  orderByThreadTriage,
+  stripTriageOf,
+  type ThreadTriageGroup,
+} from "@t3tools/client-runtime/state/thread-triage-order";
+import {
+  buildStagedProjectFolders,
+  threadListStageHeadings,
+  withFolderStageHeadings,
+  withStageHeadings,
+  type ThreadListStageHeading,
+} from "../../fork/threadListStages";
 import type { ThreadMoveAvailability } from "./threadOrder";
 
 import { relativeTime } from "../../lib/time";
@@ -329,12 +340,14 @@ export function getThreadListV2OrderedSection(input: {
       ? reconcilePendingThreadOrder(input.pendingOrder, ordered)
       : null;
   // Moves plan against the visible order, which keeps group members together.
-  return [
-    ...adjacentGroupMembers(
-      applyPendingThreadOrder(ordered, input.section, pending),
-      input.section !== "pinned",
-    ),
-  ];
+  const grouped = adjacentGroupMembers(
+    applyPendingThreadOrder(ordered, input.section, pending),
+    input.section !== "pinned",
+  );
+  // Fork: open threads list by stage, then urgency and importance (fork/threadListStages.ts).
+  return input.section === "active"
+    ? orderByThreadTriage(grouped, stripTriageOf(visible))
+    : [...grouped];
 }
 
 export interface ThreadListV2Item {
@@ -373,6 +386,8 @@ export interface ThreadListV2Layout {
   readonly contentOnlyThreadKeys: ReadonlySet<string>;
   /** In list order. */
   readonly groupHeadings?: ReadonlyArray<ThreadListV2GroupHeadingPlacement>;
+  /** Fork: the open rows' stage headings, in list order. */
+  readonly stageHeadings?: ReadonlyArray<ThreadListStageHeading>;
 }
 
 export interface ThreadListV2ThreadListItem {
@@ -423,8 +438,17 @@ export interface ThreadListV2SettledShelfListItem {
   readonly disabled: boolean;
 }
 
+/** Fork: a stage's heading in the open threads (fork/threadListStages.ts). */
+export interface ThreadListV2StageListItem {
+  readonly type: "v2-stage";
+  readonly key: string;
+  readonly stage: ThreadTriageGroup;
+  readonly count: number;
+}
+
 export type ThreadListV2ListItem =
   | ThreadListV2ThreadListItem
+  | ThreadListV2StageListItem
   | ThreadListV2GroupListItem
   | ThreadListV2PendingListItem
   | ThreadListV2ProjectFolderListItem
@@ -438,6 +462,7 @@ export function isThreadListV2ListItem(value: {
 }): value is ThreadListV2ListItem {
   return (
     value.type === "v2-thread" ||
+    value.type === "v2-stage" ||
     value.type === "v2-group" ||
     value.type === "v2-pending" ||
     value.type === "v2-project-folder" ||
@@ -475,6 +500,12 @@ export function threadListV2ListItemsAreEqual(
         previous.reorderSupported === item.reorderSupported &&
         previous.canMoveUp === item.canMoveUp &&
         previous.canMoveDown === item.canMoveDown
+      );
+    case "v2-stage":
+      return (
+        previous.type === "v2-stage" &&
+        previous.stage === item.stage &&
+        previous.count === item.count
       );
     case "v2-group":
       return (
@@ -572,6 +603,7 @@ export function buildThreadListV2ListItems(input: {
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
   readonly shelfPreferencesLoading?: boolean;
   readonly groupHeadings?: ThreadListV2Layout["groupHeadings"];
+  readonly stageHeadings?: ThreadListV2Layout["stageHeadings"];
   readonly resolve?: MessageResolver;
 }): ThreadListV2ListItem[] {
   const resolve = input.resolve ?? m;
@@ -653,16 +685,34 @@ export function buildThreadListV2ListItems(input: {
   const folders = input.projectFolders;
   // Folders list only the active section, whose rows have no headings.
   const pinnedEnd = folders?.[0]?.startIndex ?? activeEnd;
+  const stageItem = (heading: ThreadListStageHeading): ThreadListV2ListItem => ({
+    type: "v2-stage",
+    key: `v2-stage:${heading.stage}`,
+    stage: heading.stage,
+    count: heading.count,
+  });
+  const stageHeadingByRowKey = new Map<string, ThreadListV2ListItem>(
+    (input.stageHeadings ?? []).flatMap((heading) => {
+      const row = threadItems[heading.index];
+      return row && heading.folderStart === undefined
+        ? [[row.key, stageItem(heading)] as const]
+        : [];
+    }),
+  );
   const result: ThreadListV2ListItem[] = [
     ...pendingItems,
     ...(folders != null
       ? [
           ...section(0, pinnedEnd, ["pinned"]),
-          ...spliceProjectFolderListItems(threadItems, activeEnd, folders, shelfDisabled).slice(
-            pinnedEnd,
+          ...withFolderStageHeadings(
+            spliceProjectFolderListItems(threadItems, activeEnd, folders, shelfDisabled).slice(
+              pinnedEnd,
+            ),
+            input.stageHeadings ?? [],
+            stageItem,
           ),
         ]
-      : section(0, activeEnd, ["pinned", "active"])),
+      : withStageHeadings(section(0, activeEnd, ["pinned", "active"]), stageHeadingByRowKey)),
   ];
   if (workingShelfHeaderIndex !== null && workingCount > 0) {
     result.push({
@@ -802,8 +852,7 @@ export function buildThreadListV2Items(input: {
       (thread) => sectionByThread.get(thread)!,
     ).map((session) => [session.thread, session] as const),
   );
-  const tabsOf = (thread: EnvironmentThreadShell) =>
-    sessionByThread.get(thread)?.chats ?? [thread];
+  const tabsOf = (thread: EnvironmentThreadShell) => sessionByThread.get(thread)?.chats ?? [thread];
   // Switching tabs must not move a session, so each strip sorts by its anchor.
   const shownBySortProxy = new Map<EnvironmentThreadShell, EnvironmentThreadShell>();
   const sectionByProxy = new Map<EnvironmentThreadShell, WorkspaceChatSection>();
@@ -816,11 +865,14 @@ export function buildThreadListV2Items(input: {
   }
   const shown = (list: readonly EnvironmentThreadShell[]) =>
     list.map((thread) => shownBySortProxy.get(thread) ?? thread);
+  // Fork: a chat with several tabs takes its most pressing tab's catalog.
+  const rowTriageOf = stripTriageOf(ungrouped.visibleThreads);
   const sorted =
     sessionByThread.size === ungrouped.visibleThreads.length
       ? ungrouped
       : partitionThreadList({
           ...partitionInput,
+          triageOf: rowTriageOf,
           threads: [...sectionByProxy.keys()],
           overrideThread: (thread) => ({ section: sectionByProxy.get(thread)!, thread }),
         });
@@ -895,9 +947,12 @@ export function buildThreadListV2Items(input: {
   const orderedActive =
     projectFolders !== null || workingShelfEnabled
       ? partition.activeThreads
-      : adjacentGroupMembers(
-          applyPendingThreadOrder(partition.activeThreads, "active", pending),
-          true,
+      : orderByThreadTriage(
+          adjacentGroupMembers(
+            applyPendingThreadOrder(partition.activeThreads, "active", pending),
+            true,
+          ),
+          rowTriageOf,
         );
   const selectedThreadKey = input.selectedThreadKey ?? null;
   const shelves = deriveThreadListShelves({
@@ -951,15 +1006,20 @@ export function buildThreadListV2Items(input: {
     }
   };
   push("pinned", orderedPinned, { variant: "card", snoozed: false, pinned: true });
+  const activeStart = items.length;
+  // Fork: in folder mode, each stage lists its own project folders (fork/threadListStages.ts).
   const builtFolders =
     projectFolders === null
       ? null
-      : buildProjectFolderSections({
-          projectFolders,
-          activeThreads: orderedActive,
-          startIndex: items.length,
-          selectedThreadKey,
-        });
+      : buildStagedProjectFolders(
+          {
+            projectFolders,
+            activeThreads: orderedActive,
+            startIndex: items.length,
+            selectedThreadKey,
+          },
+          rowTriageOf,
+        );
   if (builtFolders) {
     push("active", builtFolders.visibleThreads, {
       variant: "folder",
@@ -969,6 +1029,9 @@ export function buildThreadListV2Items(input: {
   } else {
     push("active", orderedActive, { variant: "card", snoozed: false, pinned: false });
   }
+  const stageHeadings = builtFolders
+    ? builtFolders.headings
+    : threadListStageHeadings(items, activeStart, items.length, rowTriageOf);
   const workingShelfHeaderIndex = shelves.workingCount > 0 ? items.length : null;
   push(
     "working",
@@ -1008,5 +1071,6 @@ export function buildThreadListV2Items(input: {
     nextSnoozeWakeAt: ungrouped.nextSnoozeWakeAt,
     contentOnlyThreadKeys: new Set<string>(),
     groupHeadings,
+    stageHeadings,
   };
 }

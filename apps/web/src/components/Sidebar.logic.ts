@@ -29,6 +29,8 @@ import {
   type useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import type { ThreadTriageGroup } from "@t3tools/client-runtime/state/thread-triage-order";
+import { crossesTriageRank } from "../fork/threadTriage/sidebarStages";
 import {
   type ContextMenuItem,
   type EnvironmentId,
@@ -244,7 +246,9 @@ export type SidebarListMarker =
   | "draft-block"
   | "working-header"
   | "snoozed-header"
-  | "settled-header";
+  | "settled-header"
+  // Fork: a stage's heading in Active (fork/threadTriage), keyed by its stage.
+  | "stage-header";
 
 export function sidebarMarkerId(marker: SidebarListMarker, projectKey?: string): string {
   return `${SIDEBAR_MARKER_PREFIX}${marker}${projectKey === undefined ? "" : `:${projectKey}`}`;
@@ -261,6 +265,9 @@ export type SidebarListItem =
       readonly hidden?: true;
       /** Fork: the project group the row lists under. */
       readonly projectKey?: string | undefined;
+      /** Fork: its catalog's rank and stage (fork/threadTriage). */
+      readonly triageRank?: number | undefined;
+      readonly triageStage?: ThreadTriageGroup | undefined;
     }
   | {
       /** A thread group's heading. Its members follow it. */
@@ -282,6 +289,8 @@ export type SidebarListItem =
       readonly threadCount: number;
       readonly visible: boolean;
       readonly group?: undefined;
+      /** Fork: set on a folder inside a stage of Active (fork/threadTriage). */
+      readonly triageStage?: ThreadTriageGroup | undefined;
     }
   | {
       readonly kind: "marker";
@@ -377,6 +386,7 @@ export function resolveSidebarDropTarget(
       overProjectKey !== active.projectKey
     )
       return null;
+    if (section === "active" && crossesTriageRank(active, over)) return null;
     const moved = items.filter((_, index) => index !== activeIndex);
     moved.splice(overIndex, 0, { ...active, section });
     return {
