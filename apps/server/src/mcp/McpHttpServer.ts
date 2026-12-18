@@ -124,6 +124,7 @@ import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import * as ForkFleet from "../fork/fleet/index.ts";
+import * as ForkThreadTriage from "../fork/threadTriage/triageTool.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
@@ -1962,8 +1963,7 @@ export const layer = layerHttp(
     layerToolSearch,
     layerMilestoneEvents,
     ForkFleet.layer(toolkitRegistration),
-  ).pipe(
-    Layer.provide(ToolFailures.layer),
-  ),
+    ForkThreadTriage.layer(toolkitRegistration),
+  ).pipe(Layer.provide(ToolFailures.layer)),
   ForkFleet.layerRoutes,
 );

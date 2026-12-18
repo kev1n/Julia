@@ -115,6 +115,8 @@ import {
   useCollapsedProjectKeys,
   type GroupedSidebarRow,
 } from "../threads/threadSidebarGroups";
+import { ThreadListStageHeader } from "../../fork/ThreadListStageHeader";
+import { collapseStageRows } from "../../fork/threadListStages";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 import {
   buildHomeProjectScopes,
@@ -613,7 +615,13 @@ export function HomeScreen(props: HomeScreenProps) {
         collapsedKeys: collapsedProjectKeys,
         selectedThreadKey,
       });
-  const homeListItems = insertThreadListShelfSpacer(groupedListItems);
+  // Fork: collapsed stage groups, kept with the project headers' state (fork/threadListStages.ts).
+  const stagedListItems = collapseStageRows(
+    groupedListItems,
+    collapsedProjectKeys,
+    selectedThreadKey,
+  );
+  const homeListItems = insertThreadListShelfSpacer(stagedListItems);
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
@@ -649,7 +657,7 @@ export function HomeScreen(props: HomeScreenProps) {
     estimatedItemSize: ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT,
     nativeTopInset: Platform.OS === "ios" ? contentTopInset : 0,
     paddingBottom: listPaddingBottom,
-    hasShelves: homeListItems !== groupedListItems,
+    hasShelves: homeListItems !== stagedListItems,
   });
   const { bindContainer, maintainVisibleContentPosition } = useThreadListScrollAnchor(
     homeListItems,
@@ -737,6 +745,16 @@ export function HomeScreen(props: HomeScreenProps) {
           onSwipeableWillOpen={handleSwipeableWillOpen}
           simultaneousSwipeGesture={homeScrollGesture}
           activationKey={item.key}
+        />
+      );
+    }
+    if (item.type === "v2-stage") {
+      return (
+        <ThreadListStageHeader
+          stage={item.stage}
+          expanded={item.expanded !== false}
+          onToggle={() => item.collapseKey && toggleProjectCollapsed(item.collapseKey)}
+          pane={sidebarSurface ? "sidebar" : "screen"}
         />
       );
     }

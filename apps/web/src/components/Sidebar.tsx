@@ -128,6 +128,19 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
+  stripTriageOf,
+  threadTriageGroup,
+  threadTriageRank,
+} from "@t3tools/client-runtime/state/thread-triage-order";
+import { SidebarStageHeader } from "../fork/threadTriage/SidebarStageHeader";
+import {
+  isStageExpanded,
+  sidebarListItemKey,
+  stageExpansionKey,
+  visibleInStageGroups,
+  withStageRows,
+} from "../fork/threadTriage/sidebarStages";
+import {
   buildSidebarProjectPickerEntries,
   buildSidebarProjectSnapshots,
   projectGroupsSpanEnvironments,
@@ -646,9 +659,19 @@ function useSidebarThreads(input: {
                     : 0,
                 expansionKey,
                 expanded,
-                visibleThreads: expanded
-                  ? group.threads
-                  : group.threads.filter((thread) => threadShellKey(thread) === routeRowThreadKey),
+                // Fork: collapsed stage groups keep only the open thread (fork/threadTriage).
+                visibleThreads: visibleInStageGroups(
+                  expanded
+                    ? group.threads
+                    : group.threads.filter(
+                        (thread) => threadShellKey(thread) === routeRowThreadKey,
+                      ),
+                  section === "active",
+                  projectExpandedById,
+                  group.project.projectKey,
+                  partition.rowTriageOf,
+                  (thread) => threadShellKey(thread) === routeRowThreadKey,
+                ),
               };
             }),
           ungrouped: grouped.ungrouped,
@@ -840,9 +863,12 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     shownBySortProxy.set(proxy, session.thread);
     sortProxyByThreadKey.set(threadShellKey(session.thread), proxy);
   }
+  // Fork: a chat with several tabs takes its most pressing tab's catalog (fork/threadTriage).
+  const rowTriageOf = stripTriageOf(ungrouped.visibleThreads);
   // Availability gates dragging only; sorting stays consistent across clients.
   const grouped = partitionThreadList({
     ...partitionInput,
+    triageOf: rowTriageOf,
     threads: [...sessionBySortProxy.keys()],
     overrideThread: (proxy) => {
       const session = sessionBySortProxy.get(proxy);
@@ -915,6 +941,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     inboxReturnAt: inboxObservation.returnedAt,
     sessionByThreadKey,
     sortProxyByThreadKey,
+    rowTriageOf,
   };
 }
 
@@ -1149,6 +1176,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } = useSidebarLookups();
   const delegatedUnderParent = useDelegatedUnderParent();
   const setProjectExpanded = useUiStateStore((state) => state.setProjectExpanded);
+  // Fork: stage groups keep their collapse state with the project folders' (fork/threadTriage).
+  const projectExpandedById = useUiStateStore((state) => state.projectExpandedById);
   const hiddenProjectKeys = useUiStateStore((state) => state.hiddenProjectKeys);
   const setProjectHidden = useUiStateStore((state) => state.setProjectHidden);
   const setProjectOrder = useUiStateStore((state) => state.setProjectOrder);
@@ -1615,6 +1644,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     renderedSettledThreads,
     threadsForSection,
     projectSections,
+    rowTriageOf,
     mainThreadSection,
     orderedThreadKeys,
     threadByKey,
@@ -2487,6 +2517,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         key: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
         section,
         projectKey: projectKeyByThreadProject.get(`${thread.environmentId}:${thread.projectId}`),
+        triageRank: threadTriageRank(rowTriageOf(thread)),
+        triageStage: threadTriageGroup(rowTriageOf(thread)),
       });
       if (section === "pinned") return threadsForSection("pinned").map(row);
       return [
@@ -2514,7 +2546,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 },
               ]
             : []),
-          ...group.visibleThreads.map(row),
+          // Fork: a project's open threads by stage (fork/threadTriage).
+          ...withStageRows<EnvironmentThreadShell, SidebarListItem>(
+            group,
+            section === "active",
+            rowTriageOf,
+            row,
+            (stage) => [
+              {
+                kind: "marker",
+                marker: "stage-header",
+                projectKey: group.project.projectKey,
+                stage,
+              },
+            ],
+          ),
         ]),
         ...grouped.ungrouped.map(row),
       ];
@@ -2542,9 +2588,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return items;
   })();
   // Preserve the list while streamed updates leave order unchanged to retain row memoization.
-  const sidebarListItemsKey = sidebarListItemsFresh
-    .map((item) => (item.kind === "marker" ? item.marker : item.section + ":" + item.key))
-    .join("\n");
+  // Fork: a row's catalog rank is in the key, since the drag checks read it (fork/threadTriage).
+  const sidebarListItemsKey = sidebarListItemsFresh.map(sidebarListItemKey).join("\n");
   const [sidebarListItemsState, setSidebarListItems] = useState(sidebarListItemsFresh);
   const [sidebarListItemsKeyState, setSidebarListItemsKeyState] = useState(sidebarListItemsKey);
   let sidebarListItems = sidebarListItemsState;
@@ -2630,13 +2675,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return thread && operableEnvironments.has(thread.environmentId);
     }),
   );
-  // Active reorders only renumber neighbours inside the source project.
-  const projectThreadKeysFor = (projectKey: string | undefined) =>
-    new Set(
+  // Active reorders only renumber neighbours inside the source project. Fork: and
+  // inside the dragged row's stage, urgency and importance (fork/threadTriage).
+  const projectThreadKeysFor = (projectKey: string | undefined, draggedKey: string) => {
+    const dragged = sidebarListItems.find(
+      (item) => item.kind === "thread" && item.key === draggedKey,
+    );
+    const rank = dragged?.kind === "thread" ? dragged.triageRank : undefined;
+    return new Set(
       sidebarListItems.flatMap((item) =>
-        item.kind === "thread" && item.projectKey === projectKey ? [item.key] : [],
+        item.kind === "thread" && item.projectKey === projectKey && item.triageRank === rank
+          ? [item.key]
+          : [],
       ),
     );
+  };
   const draggedThreadKey = dragState?.activeKey;
   const draggedFromSection = dragState?.activeSection;
   const dragActivationY = dragState?.activationY;
@@ -2648,7 +2701,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const sourceProjectKey = projectKeyByThreadProject.get(
       `${source.environmentId}:${source.projectId}`,
     );
-    const sourceProjectThreadKeys = projectThreadKeysFor(sourceProjectKey);
+    const sourceProjectThreadKeys = projectThreadKeysFor(sourceProjectKey, draggedThreadKey);
     return createSidebarCollisionDetection(
       (id) => {
         const target = resolveSidebarDropTarget(sidebarListItems, draggedThreadKey, id);
@@ -2722,6 +2775,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       target,
       projectThreadKeys: projectThreadKeysFor(
         projectKeyByThreadProject.get(`${activeThread.environmentId}:${activeThread.projectId}`),
+        activeKey,
       ),
       pinnedOrder: pinnedKeys,
       pinnedKeysById,
@@ -4330,8 +4384,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   </SortableSidebarMarker>,
                                 ]
                               : []),
-                            ...group.visibleThreads.map((thread) =>
-                              renderThreadRow(thread, section),
+                            // Fork: a project's open threads by stage (fork/threadTriage).
+                            ...withStageRows(
+                              group,
+                              section === "active",
+                              rowTriageOf,
+                              (thread) => renderThreadRow(thread, section),
+                              (stage) => {
+                                const expanded = isStageExpanded(
+                                  projectExpandedById,
+                                  group.project.projectKey,
+                                  stage,
+                                );
+                                return [
+                                  <SidebarStageHeader
+                                    key={`stage:${group.project.projectKey}:${stage}`}
+                                    projectKey={group.project.projectKey}
+                                    stage={stage}
+                                    expanded={expanded}
+                                    onToggle={() =>
+                                      setProjectExpanded(
+                                        stageExpansionKey(group.project.projectKey, stage),
+                                        !expanded,
+                                      )
+                                    }
+                                    dimmed={from !== null}
+                                  />,
+                                ];
+                              },
                             ),
                           ];
                         }),

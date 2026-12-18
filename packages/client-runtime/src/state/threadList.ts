@@ -17,6 +17,7 @@ import {
 } from "./threadSearch.ts";
 import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
+import { orderByThreadTriage, stripTriageOf, type TriageOf } from "./threadTriageOrder.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
   sortActiveThreadsByOrderKey,
@@ -146,6 +147,7 @@ export function resolveThreadListSection(input: {
 export type PartitionableThread = Pick<
   EnvironmentThreadShell,
   | "archivedAt"
+  | "chatGroupId"
   | "createdAt"
   | "environmentId"
   | "handoff"
@@ -174,6 +176,7 @@ export type PartitionableThread = Pick<
   | "unsettledAt"
   | "updatedAt"
   | "activeOrderKey"
+  | "triage"
 > & {
   readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
 };
@@ -194,6 +197,8 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly isWorking?: ((thread: T) => boolean) | undefined;
   readonly inboxReturnAt?: ((thread: T) => number | undefined) | undefined;
   readonly sortSettled?: ((threads: readonly T[]) => readonly T[]) | undefined;
+  /** Fork: each row's catalog for the stage order; defaults to its chat's most pressing tab. */
+  readonly triageOf?: TriageOf<T> | undefined;
   readonly overrideThread?:
     | ((
         thread: T,
@@ -271,13 +276,17 @@ export function partitionThreadList<T extends PartitionableThread>(
 
   placePinnedGroups(pinned, active);
   const pinnedThreads = adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned));
-  const activeThreads = adjacentGroupMembers(
-    input.sortActiveBySend
-      ? sortWorkingThreadsBySend(active)
-      : workingShelfEnabled
-        ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
-        : sortActiveThreadsByOrderKey(active, undefined, visibleThreads),
-    true,
+  // Fork: stage groups, then urgency and importance, outrank every other order.
+  const activeThreads = orderByThreadTriage(
+    adjacentGroupMembers(
+      input.sortActiveBySend
+        ? sortWorkingThreadsBySend(active)
+        : workingShelfEnabled
+          ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
+          : sortActiveThreadsByOrderKey(active, undefined, visibleThreads),
+      true,
+    ),
+    input.triageOf ?? stripTriageOf(visibleThreads),
   );
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
   const snoozedByWake = sortSnoozedThreads(snoozed);

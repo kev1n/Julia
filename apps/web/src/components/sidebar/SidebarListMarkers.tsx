@@ -13,6 +13,8 @@ import { SIDEBAR_SORTABLE_DRAG_DISABLED, SIDEBAR_SORTABLE_TRANSITION } from "./S
 export function SortableSidebarMarker(props: {
   marker: SidebarListMarker;
   projectKey?: string | undefined;
+  /** Fork: the stage a `stage-header` heads (fork/threadTriage). */
+  stage?: string | undefined;
   className?: string;
   children?: ReactNode;
   revealOverflow?: boolean;
@@ -20,7 +22,7 @@ export function SortableSidebarMarker(props: {
   dimmed?: boolean;
 }) {
   const { node, setNodeRef, transform, transition } = useSortable({
-    id: sidebarMarkerId(props.marker, props.projectKey),
+    id: sidebarMarkerId(props.marker, props.projectKey, props.stage),
     disabled: SIDEBAR_SORTABLE_DRAG_DISABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
     transition: SIDEBAR_SORTABLE_TRANSITION,

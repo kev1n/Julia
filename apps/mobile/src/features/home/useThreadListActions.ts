@@ -42,6 +42,7 @@ import {
   threadDropLifecycle,
 } from "../threads/threadOrder";
 import { getThreadListV2OrderedSection } from "../threads/threadListV2";
+import { sameTriageRankRows } from "../../fork/threadListStages";
 import { threadCanArchive } from "./threadArchive";
 import { resolveThreadTitleRename } from "../threads/thread-title-rename";
 import { useStableCallback } from "../../lib/useStableCallback";
@@ -1025,11 +1026,14 @@ export function useThreadListActions(): {
     });
     const projectKeys =
       projectRefs && new Set(projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
-    const scopedOrder = projectKeys
+    const projectOrder = projectKeys
       ? ordered.filter((row) => projectKeys.has(`${row.environmentId}:${row.projectId}`))
       : ordered;
+    // Fork: open threads move only among their own catalog rank (fork/threadListStages.ts).
+    const scopedOrder =
+      section === "active" ? sameTriageRankRows(projectOrder, thread, shells) : projectOrder;
     let pendingDirection = direction;
-    if (projectKeys && typeof direction === "string") {
+    if ((projectKeys || section === "active") && typeof direction === "string") {
       const index = scopedOrder.findIndex(
         (row) => row.id === thread.id && row.environmentId === thread.environmentId,
       );

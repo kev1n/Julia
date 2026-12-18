@@ -540,6 +540,34 @@ same key, so it installs over the old one and keeps the pairings.
 - Manual: `fork/scripts/build-mobile.sh build <version> <out> ~/t3-fork/out/mobile` then
   `fork/scripts/build-mobile.sh publish <out> ~/t3-fork/out/mobile`.
 
+**Thread triage** (`apps/server/src/fork/threadTriage/`, `packages/contracts/src/threadTriage.ts`,
+`packages/client-runtime/src/state/threadTriageOrder.ts`, `apps/web/src/fork/threadTriage/`,
+`apps/mobile/src/fork/threadListStages.ts`). Each top-level thread's agent catalogs it with
+`t3_thread_triage`: urgency and importance (high, medium, low) and a stage (Waiting on you,
+Doing, Shipping, Done). T3's own agent instructions, which every provider gets with the T3 tools,
+ask for it on a thread's first turn and again whenever the stage changes. The catalog rides the
+existing `thread.metadata.update` command and `thread.metadata-updated` event, stored in the
+thread's JSON (no migration) without counting as activity, and shows in `t3_thread_list` and
+`t3_thread_read`. When a completed run leaves a thread the user started in the app (web, desktop
+or phone; top level, not delegated, not from a scheduled task, not settled or snoozed) still
+uncataloged, the server records that it asked (`triageNudgedAt`) and queues one short message
+asking the agent to catalog it, once per thread.
+
+The open threads (not Pins, Working, Snoozed or Settled) list by stage, Waiting on you, Doing,
+Shipping, Done, then Uncataloged, each most urgent first, then most important, and otherwise in
+their usual order. A chat with several tabs takes its most pressing tab's catalog. Where project
+folders show (the web sidebar's project headers; the phone's project headers and its project
+folder mode), the project stays the outer grouping, each project listed once as before, and
+inside it the project's open threads split by stage under small headings, only for the stages it
+has. Without folders (the phone filtered to one project), the stages head the open list. A project,
+or a list, with nothing cataloged has no stage headings. A stage heading shows no count and
+collapses or expands its group like a project folder, keeping the open thread in view; each
+project and stage keeps its own state, where that surface keeps its folders' (web: the stored
+sidebar state; phone: the list's own, as its project headers). Dragging (web) and moving (phone) reorder
+only among threads of one project, stage, urgency and importance (the phone's folder mode has
+moving off, as upstream).
+Old threads are not backfilled; they stay Uncataloged until their agent next catalogs them.
+
 **No telemetry** (`packages/shared/src/forkTelemetry.ts`, `apps/server/src/fork/noAnalytics.ts`,
 `apps/mobile/src/fork/appConfig.ts`). No build sends usage or diagnostic data to T3 Code, PostHog
 or Axiom, whatever the environment variables, settings or managed policy say: the server drops
@@ -828,6 +856,34 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `apps/mobile/src/features/observability/observe.ts`: crash reporting is unavailable the same way.
   `apps/web/src/components/onboarding/WelcomePage.tsx`: its usage-data notice is removed;
   `apps/web/src/components/settings/SettingsPanels.tsx`: so is the privacy policy row's.
+- `packages/contracts/src/threadTriage.ts` (new), `index.ts`: the catalog's schema.
+- `packages/contracts/src/orchestrationV2.ts`: `triage` and `triageNudgedAt` on the thread (and its
+  JSON form), `triage` on the shell and its patch, both on `thread.metadata.update`;
+  `orchestrationV2ShellWire.ts`: `triage` kept on the wire; `orchestratorMcp.ts`: `triage` on the
+  MCP thread list item and detail.
+- `apps/server/src/orchestration-v2/Orchestrator.ts`: `thread.metadata.update` stores both without
+  moving `updatedAt`; `ProjectionStore.ts`: copies `triage` onto shells;
+  `apps/server/src/mcp/OrchestratorMcpService.ts`: lists and reads it.
+- `apps/server/src/mcp/McpHttpServer.ts`: registers `t3_thread_triage`;
+  `apps/server/src/orchestration-v2/runtimeLayer.ts`: registers the nudge;
+  `packages/shared/src/t3McpToolPresentation.ts`: the tool's label.
+- `packages/provider-core/src/server/orchestrationInstructions.ts`: the bullet asking for it;
+  `apps/server/src/provider/agentContextBudget.json`: the measured sizes.
+- `packages/client-runtime/src/state/threadTriageOrder.ts` (new), `package.json` (its export),
+  `models.ts` (`triage` on client shells), `threadList.ts` (open threads in stage order).
+- `apps/web/src/components/Sidebar.tsx`: stage headings inside each project folder of Active,
+  drop renumbering within one rank; `Sidebar.logic.ts`: the `stage-header` marker and its id,
+  rank fields on list items, and the drop check; `Sidebar.drag.ts`: keeps stage headings above
+  their rows while a row is dragged; `sidebar/SidebarListMarkers.tsx`: a marker's stage in its id.
+  `Sidebar.tsx` also hides a collapsed stage group's rows and toggles it.
+- `apps/mobile/src/features/threads/threadListV2.ts`: stage order and `v2-stage` headings;
+  `useThreadListV2.ts`, `apps/mobile/src/features/home/useThreadListActions.ts`: moves within one
+  rank; `threadSidebarGroups.ts`: stage headings inside each project; `ThreadNavigationSidebar.tsx`,
+  `apps/mobile/src/features/home/HomeScreen.tsx`: draw the headings and collapse stage groups.
+- `apps/web/src/i18n/translations/*.json`, `apps/mobile/src/i18n/translations/*.json`: the five
+  stage headings (English seeds).
+- `evals/mcp-tool-use/run.ts`: offers `t3_thread_triage` to the models;
+  `evals/mcp-tool-use/cases/thread-triage.ndjson` (new): its cases.
 
 Commit series on the fork branch (oldest first), one series per feature so each can be dropped or
 proposed on its own: free disk + Auto (2 commits), pictures (1), Claude tier + Usage by account
@@ -840,7 +896,7 @@ then Machines (1; adds total disk to the free disk commit's field and owner), th
 machine pickers (1), account limits in the model pickers (1), then Auto's account on the phone and
 in scheduled runs (1; moves the account rule to `packages/shared`), then limited accounts on
 desktop and the Codex default (1), then providers on every machine (1), then settled threads
-offloaded (1), then no telemetry (1).
+offloaded (1), then no telemetry (1), then thread triage (1).
 
 ## Sync, build, deploy
 
@@ -1182,3 +1238,10 @@ Each series is independent of the packaging and tooling commits.
   `AnalyticsService.ts`, so upstream's delivery tests still describe upstream's code unchanged;
   the fork never builds that layer. `docs/user/telemetry.md` stays upstream's; this file's No
   telemetry entry is the fork's account.
+- Thread triage reads "user-created" as `createdBy: "user"` from the web, desktop or phone app
+  (`creationSource` web or mobile), so threads an agent, an MCP client or an outside routine
+  opened are never nudged. Neither is a thread a scheduled task started (its first message came
+  from the task; no thread field records it), even after the user replies in it, nor a run a
+  scheduled task sent, nor a settled or snoozed thread, so the nudge never wakes one the user
+  parked. A chat's row takes the catalog of its
+  most pressing tab whole (that tab's urgency and importance).
