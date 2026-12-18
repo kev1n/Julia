@@ -214,7 +214,6 @@ function setup() {
       ]),
     ),
     providersByEnvironment: new Map([a, b].map((id) => [id, [provider]])),
-    loadBalancingSettings: { loadBalancingWeights: {} },
     referencedThreadContexts: [],
     activeProviderInstanceId: provider.instanceId,
     selectedProvider: provider.driver,
@@ -241,10 +240,9 @@ function withOfflineMachine(
 
 it("moves an automatic draft off the preferred machine when it goes offline", async () => {
   const { a, b, draftId, input, store } = setup();
-  const preferred = { ...input, loadBalancingSettings: { loadBalancingWeights: { [a]: 100 } } };
-  await using screen = await render(<Harness input={preferred} />);
+  await using screen = await render(<Harness input={input} />);
   expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
-  await screen.rerender(<Harness input={withOfflineMachine(preferred, a)} />);
+  await screen.rerender(<Harness input={withOfflineMachine(input, a)} />);
   expect(store.getDraftSession(draftId)).toMatchObject({
     environmentId: b,
     environmentSelection: "auto",
@@ -609,7 +607,6 @@ it("keeps a remote base the user picked when Auto balance moves the draft to ano
     <Harness
       input={{
         ...input,
-        loadBalancingSettings: { loadBalancingWeights: { [b]: 100 } },
         draftThread: store.getDraftSession(draftId),
       }}
     />,

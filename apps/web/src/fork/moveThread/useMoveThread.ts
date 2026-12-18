@@ -30,7 +30,6 @@ import {
   useEnvironmentsWithScope,
 } from "../../state/session";
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { useClientSettings } from "../../hooks/useSettings";
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { newMessageId, newThreadId } from "../../lib/utils";
 import { readThreadShell, useThreadShell, useProjects } from "../../state/entities";
@@ -76,7 +75,6 @@ export function useMoveThread(unstableThreadRef: ScopedThreadRef | null) {
   const navigate = useNavigate();
   const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProviders();
-  const weights = useClientSettings((settings) => settings.loadBalancingWeights);
   const { settleThread } = useThreadActions();
 
   const thread = useThreadShell(threadRef);
@@ -139,7 +137,6 @@ export function useMoveThread(unstableThreadRef: ScopedThreadRef | null) {
             serverConfig: environment.serverConfig,
             providers: providersByEnvironment.get(environment.environmentId),
             kind: resolveEnvironmentMachineKind(environment.serverConfig),
-            weights,
             driver,
           }),
         )

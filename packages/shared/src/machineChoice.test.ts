@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { autoWeight, chooseAutoMachine, type MachineFacts } from "./machineChoice";
+import { autoWeight, chooseAutoMachine, type MachineFacts } from "./machineChoice.ts";
 
 const GB = 1024 ** 3;
 const machine = (
@@ -8,10 +8,12 @@ const machine = (
   memoryGb: number,
   running: number,
   diskGb: number | null,
+  busyCiJobs: number | null = null,
 ): MachineFacts => ({
   environmentId: label,
   label,
   availableMemoryBytes: memoryGb * GB,
+  busyCiJobs,
   runningThreadCount: running,
   freeDiskBytes: diskGb === null ? null : diskGb * GB,
 });
@@ -25,6 +27,15 @@ describe("chooseAutoMachine", () => {
       environmentId: "studio-b",
       reason: "most free memory",
     });
+  });
+
+  it("then fewer busy CI jobs, an unknown count never deciding", () => {
+    expect(
+      chooseAutoMachine([machine("studio-a", 8, 0, 500, 2), machine("studio-b", 8, 3, 100, 0)]),
+    ).toEqual({ kind: "chosen", environmentId: "studio-b", reason: "fewest busy CI jobs" });
+    expect(
+      chooseAutoMachine([machine("studio-a", 8, 2, 500, null), machine("studio-b", 8, 1, 100, 0)]),
+    ).toMatchObject({ environmentId: "studio-b", reason: "fewest running threads" });
   });
 
   it("then fewer running threads", () => {
@@ -64,9 +75,9 @@ describe("chooseAutoMachine", () => {
 
 describe("autoWeight", () => {
   it("leaves a laptop out until its preference is set", () => {
-    expect(autoWeight({}, "macbook", "laptop")).toBe(0);
-    expect(autoWeight({ macbook: 50 }, "macbook", "laptop")).toBe(50);
-    expect(autoWeight({}, "studio-a", "mac-mini")).toBe(50);
-    expect(autoWeight({ "studio-a": 0 }, "studio-a", "mac-mini")).toBe(0);
+    expect(autoWeight(null, "laptop")).toBe(0);
+    expect(autoWeight(50, "laptop")).toBe(50);
+    expect(autoWeight(null, "mac-mini")).toBe(50);
+    expect(autoWeight(0, "mac-mini")).toBe(0);
   });
 });

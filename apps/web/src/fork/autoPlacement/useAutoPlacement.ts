@@ -16,7 +16,7 @@ import { useContext, useState } from "react";
 
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
-import { autoWeight, chooseAutoMachine, type MachineDecision } from "./machineChoice";
+import { autoWeight, chooseAutoMachine, type MachineDecision } from "@t3tools/shared/machineChoice";
 
 // Mirrors `isRunning` in state/threads.ts: a thread counts while it prepares, starts, or runs.
 const isRunningStatus = (status: string) =>
@@ -34,13 +34,12 @@ export function isAutoCandidate(input: {
   readonly providers: ReadonlyArray<ServerProvider> | undefined;
   /** The destination project, whose settings may override the machine's provider switch. */
   readonly projectId?: ProjectId | null;
-  readonly kind: Parameters<typeof autoWeight>[2];
-  readonly weights: Readonly<Record<string, number>>;
+  readonly kind: Parameters<typeof autoWeight>[1];
   readonly driver: string;
 }): boolean {
   return (
     input.connected &&
-    autoWeight(input.weights, input.environmentId, input.kind) > 0 &&
+    autoWeight(input.serverConfig?.settings.autoWeight, input.kind) > 0 &&
     (input.providers?.some(
       (provider) =>
         provider.driver === input.driver &&
@@ -91,6 +90,7 @@ export function useAutoPlacement(
               candidates.find((candidate) => candidate.environmentId === environmentId)?.label ??
               environmentId,
             availableMemoryBytes: result.value.availableMemoryBytes,
+            busyCiJobs: null,
             runningThreadCount: running,
             freeDiskBytes: result.value.freeDiskBytes ?? null,
           },
@@ -125,6 +125,7 @@ export function useAutoPlacement(
               environmentId: entry.environmentId,
               label: entry.label,
               availableMemoryBytes: entry.resources.availableMemoryBytes,
+              busyCiJobs: null,
               runningThreadCount: entry.running,
               freeDiskBytes: entry.resources.freeDiskBytes ?? null,
             },

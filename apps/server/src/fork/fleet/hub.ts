@@ -7,8 +7,10 @@
 import { STALE_AFTER_MS } from "./config.ts";
 import { mergeSnapshot } from "./fleetIndex.ts";
 import type { FleetEnvironmentEntry, FleetIndex, FleetSnapshot } from "./model.ts";
+import { makePlacer, type PlaceAnswer, type PlaceRequest } from "./placement.ts";
 
 const entries = new Map<string, FleetEnvironmentEntry>();
+const placer = makePlacer();
 
 export function hubPublish(
   snapshot: FleetSnapshot,
@@ -22,4 +24,13 @@ export function hubPublish(
 
 export function hubIndex(now: number): FleetIndex {
   return { asOf: now, staleAfterMs: STALE_AFTER_MS, environments: [...entries.values()] };
+}
+
+/** Auto placement of one delegated task (`placement.ts`), reserved at once. */
+export function hubPlace(request: PlaceRequest, now: number): PlaceAnswer {
+  return placer.place([...entries.values()], request, now);
+}
+
+export function hubRelease(key: string) {
+  placer.release(key);
 }

@@ -1624,7 +1624,6 @@ export default function ChatView(props: ChatViewProps) {
 
   const loadBalancingSettings = useClientSettings((settings) => ({
     loadBalancingEnabled: settings.loadBalancingEnabled,
-    loadBalancingWeights: settings.loadBalancingWeights,
   }));
   const automaticEnvironment = Boolean(
     clientSettingsHydrated &&
@@ -2225,7 +2224,6 @@ export default function ChatView(props: ChatViewProps) {
     logicalProjectEnvironments,
     environmentById,
     providersByEnvironment,
-    loadBalancingSettings,
     referencedThreadContexts,
     activeProviderInstanceId,
     selectedProvider,
@@ -4489,7 +4487,7 @@ export default function ChatView(props: ChatViewProps) {
                                   !canOperateThread
                                     ? gt`This connection cannot change threads.`
                                     : (movedThreadSendBlockReason ??
-                                      ((missingWorkspace && !queuedRunEdit.isEditing
+                                      (missingWorkspace && !queuedRunEdit.isEditing
                                         ? gt`Workspace folder missing`
                                         : null) ??
                                       threadHandoffSendBlockReason(activeThreadShell, messages) ??
@@ -4503,7 +4501,7 @@ export default function ChatView(props: ChatViewProps) {
                                               ? gt`Messages loading`
                                               : worktreeSetupBlocksSend
                                                 ? gt`Preparing worktree`
-                                                : projectCloneSendBlockReason)))
+                                                : projectCloneSendBlockReason))
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 scrollToEndShown={showScrollToBottom && !isThreadFindActive}
