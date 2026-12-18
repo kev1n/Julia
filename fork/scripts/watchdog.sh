@@ -36,7 +36,10 @@ fi
 
 pid=$(lsof -nP -t -iTCP:$port -sTCP:LISTEN 2>/dev/null | head -1)
 reason=""
+identity=""
 if [ -n "$pid" ]; then
+  # PID plus start time: after a reboot a new process can reuse the PID of one that answered.
+  identity="$pid $(ps -o lstart= -p "$pid")"
   rss_kb=$(ps -o rss= -p "$pid" | tr -d ' ')
   if [ -n "$rss_kb" ] && [ "$rss_kb" -gt "$max_rss_kb" ]; then
     reason="memory $((rss_kb / 1024)) MB over $((max_rss_kb / 1024)) MB"
@@ -45,10 +48,10 @@ fi
 if [ -z "$reason" ]; then
   if [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:$port/api/health")" = "200" ]; then
     rm -f "$counter"
-    [ -z "$pid" ] || echo "$pid" > "$answered"
+    [ -z "$pid" ] || echo "$identity" > "$answered"
     exit 0
   fi
-  if [ -z "$pid" ] || [ "$pid" != "$(cat "$answered" 2>/dev/null)" ]; then
+  if [ -z "$pid" ] || [ "$identity" != "$(cat "$answered" 2>/dev/null)" ]; then
     rm -f "$counter"
     echo "$(date) health check failed; pid ${pid:-none} has not answered since it started, not counting"
     exit 0

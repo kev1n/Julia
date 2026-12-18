@@ -10,7 +10,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 launchctl() { [ "$1" = print ] || echo "launchctl $*" >> "$STUB_TMP/calls"; }
 lsof() { echo "$STUB_PID"; }
-ps() { echo 1024; }
+ps() { case "$*" in *lstart*) echo "${STUB_START:-Mon Dec 14 09:00:00 2026}" ;; *) echo 1024 ;; esac; }
 curl() { echo "$STUB_HTTP"; }
 sample() { :; }
 export -f launchctl lsof ps curl sample
@@ -43,6 +43,11 @@ check "" 000
 check 200 200
 for _ in 1 2 3; do check 200 000; done
 [ "$(restarts)" = 2 ] || fail "a process that answered once was never restarted"
+
+# After a reboot a new process can get the pid of one that answered: it has not answered yet.
+STUB_START="Mon Dec 14 09:00:00 2026" check 300 200
+for _ in 1 2 3; do STUB_START="Tue Dec 15 09:00:00 2026" check 300 000; done
+[ "$(restarts)" = 2 ] || fail "a new process that reused an answered pid inherited its failures"
 
 [ "$status" = 0 ] && echo ok
 exit "$status"
