@@ -1451,3 +1451,55 @@ describe("sidebar thread hover card", () => {
     await expect.poll(() => cardLine()?.getAttribute("dir")).toBe("rtl");
   });
 });
+
+// Fork: thread triage (FORK.md "Thread triage").
+describe("sidebar triage marker", () => {
+  it("marks a row with several chat tabs by its most pressing tab", async () => {
+    const previousSettings = getClientSettings();
+    using stack = new DisposableStack();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const web = project("web");
+    const strip = ThreadId.make("thread-0");
+    const calm: EnvironmentThreadShell = {
+      ...threadShell(web.id, 0),
+      chatGroupId: strip,
+      triage: { urgency: "low", importance: "low", stage: "doing" },
+    };
+    const pressing: EnvironmentThreadShell = {
+      ...threadShell(web.id, 1),
+      chatGroupId: strip,
+      triage: { urgency: "high", importance: "medium", stage: "doing" },
+    };
+    vi.mocked(useProjects).mockReturnValue([web]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([calm, pressing]);
+    // The open tab is the calm one; the row still takes the pressing tab's catalog.
+    const routeThreadRef = scopeThreadRef(calm.environmentId, calm.id);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("[data-tab-session]")).not.toBeNull(),
+    );
+    await expect
+      .element(screen.getByRole("img", { name: "High urgency, medium importance" }))
+      .toBeInTheDocument();
+    expect(screen.container.querySelectorAll('[role="img"][aria-label*="urgency"]')).toHaveLength(
+      1,
+    );
+  });
+});

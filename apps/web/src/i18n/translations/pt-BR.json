@@ -23485,5 +23485,18 @@
   "afad0b6b88a15084": "Doing",
   "661e3b9d61ea15f9": "Shipping",
   "d682a4e8221f95ac": "Done",
-  "3f133aa78427d2fe": "Uncataloged"
+  "3f133aa78427d2fe": "Uncataloged",
+  "27d8775f339a06e4": [
+    [
+      "urgency",
+      "select",
+      { "high": "High urgency", "medium": "Medium urgency", "other": "Low urgency" }
+    ],
+    ", ",
+    [
+      "importance",
+      "select",
+      { "high": "high importance", "medium": "medium importance", "other": "low importance" }
+    ]
+  ]
 }
