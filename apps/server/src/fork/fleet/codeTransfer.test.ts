@@ -1,10 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { EventId, ProjectId } from "@t3tools/contracts";
+import { EventId, ProjectId, VcsProcessExitError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import { ChildProcessSpawner } from "effect/process";
 import { describe, expect } from "vite-plus/test";
 
 import * as ServerConfig from "../../config.ts";
@@ -162,6 +163,84 @@ it.layer(layer)("carrying a parent's code to an Auto child", (it) => {
       }).pipe(Effect.flip);
       expect(refused).toMatch(new RegExp(`sent ${packed.snapshot}, not ${packed.tip}`));
     }),
+  );
+});
+
+/** Real git, except the first `failures` `git add` runs exit as git does with this stderr. */
+const failingAdd = (failures: number, stderr: string) =>
+  HandoffGit.layer.pipe(
+    Layer.provideMerge(
+      Layer.effect(
+        VcsProcess.VcsProcess,
+        Effect.gen(function* () {
+          const real = yield* VcsProcess.VcsProcess;
+          let left = failures;
+          return VcsProcess.VcsProcess.of({
+            run: (input) =>
+              Effect.suspend(() =>
+                !input.args.includes("add") || left-- <= 0
+                  ? real.run(input)
+                  : input.allowNonZeroExit
+                    ? Effect.succeed({
+                        exitCode: ChildProcessSpawner.ExitCode(128),
+                        stdout: "",
+                        stderr,
+                        stdoutTruncated: false,
+                        stderrTruncated: false,
+                        stdoutInvalidUtf8: false,
+                        stderrInvalidUtf8: false,
+                      })
+                    : Effect.fail(
+                        VcsProcessExitError.fromProcessExit(
+                          { operation: input.operation, command: "git", cwd: input.cwd },
+                          { exitCode: 128, stderr, stderrTruncated: false },
+                          "command-failed",
+                          { retryable: true },
+                        ),
+                      ),
+              ),
+          });
+        }),
+      ).pipe(Layer.provide(VcsProcess.layer)),
+    ),
+    Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+  );
+
+describe("packing a checkout whose working tree changes as git reads it", () => {
+  // What `git add --all` prints when a file is deleted between its directory scan and its stat.
+  const vanished = "fatal: unable to stat 'build.tmp': No such file or directory\n";
+
+  it.live("tries again when a file disappears during the add", () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const { origin } = originWithSeed(root);
+      const parent = `${root}/parent`;
+      git(root, "clone", "--quiet", origin, parent);
+      write(`${parent}/untracked.ts`, "export const untracked = true;\n");
+      const packed = yield* (yield* HandoffGit.HandoffGit).snapshot({
+        cwd: parent,
+        snapshotId: "child",
+      });
+      expect(git(parent, "show", `${packed.snapshot}:untracked.ts`)).toBe(
+        "export const untracked = true;",
+      );
+    }).pipe(Effect.provide(failingAdd(1, vanished))),
+  );
+
+  it.live("names git's reason when the add keeps failing", () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const { origin } = originWithSeed(root);
+      const parent = `${root}/parent`;
+      git(root, "clone", "--quiet", origin, parent);
+      write(`${parent}/untracked.ts`, "export const untracked = true;\n");
+      const refused = yield* (yield* HandoffGit.HandoffGit)
+        .snapshot({ cwd: parent, snapshotId: "child" })
+        .pipe(Effect.flip);
+      expect(refused.message).toBe(
+        "git add failed: fatal: unable to stat 'build.tmp': No such file or directory",
+      );
+    }).pipe(Effect.provide(failingAdd(Infinity, `warning: noise\n${vanished}`))),
   );
 });
 

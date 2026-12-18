@@ -222,9 +222,10 @@ const classifyNonZeroExit = (
 };
 
 // Classify before discarding stderr; keep paths and process output out of errors.
-const isTransientGitExit = (stderr: string) =>
+export const isTransientGitExit = (stderr: string) =>
   /unable to create [^\n]*\.lock['"]?: file exists/i.test(stderr) ||
   /(?:unable to stat|lstat\(|error: open\()[^\n]+: no such file or directory/i.test(stderr);
+export const TRANSIENT_GIT_RETRY = { times: 2, schedule: Schedule.spaced(Duration.millis(75)) };
 
 // On macOS, Git's fsync uses F_FULLFSYNC; writeout-only still uses fsync(2).
 // Network mounts can reject F_FULLFSYNC. Ref writes omit errno, so retry their
@@ -427,9 +428,8 @@ export const make = Effect.gen(function* () {
           }),
         ),
         Effect.retry({
-          times: 2,
+          ...TRANSIENT_GIT_RETRY,
           while: (error) => error._tag === "VcsProcessExitError" && error.retryable === true,
-          schedule: Schedule.spaced(Duration.millis(75)),
         }),
       );
     }

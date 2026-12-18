@@ -880,8 +880,8 @@ any Mac, on demand  <prefix>.deploy-when-idle-<sha>  ~/t3-fork/deploy-when-idle.
              live (checked every 30 s, logged), drains the server for the restart and installs
              that release, then removes itself; a newer release supersedes it
 every Mac every 60 s <prefix>.watchdog ~/t3-fork/watchdog.sh
-             restarts the T3 service after 3 failed localhost health checks or above 12 GB
-             RSS, first saving a 5 s `sample` to ~/t3-fork/logs/watchdog-sample-*.txt
+             restarts the T3 service after 3 failed localhost health checks (counted once the
+             process has answered since it started) or above 12 GB RSS, first saving a 5 s `sample` to ~/t3-fork/logs/watchdog-sample-*.txt
 ```
 
 `<prefix>` is `job_label_prefix`. To ship a release to a Mac without waiting for 05:45, schedule
