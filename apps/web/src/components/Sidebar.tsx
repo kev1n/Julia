@@ -4403,7 +4403,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                         jumpLabelByDraftId={draftJumpLabelById}
                                         projectByKey={projectByKey}
                                         projectIconFallbacksByKey={projectIconFallbacksByKey}
-                                        layout={rowLayout}
                                         projectDisplayNameByKey={projectDisplayNameByKey}
                                         scopedProjectKeys={group.draftProjectKeys}
                                         expanded={group.expanded}
@@ -4457,7 +4456,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 jumpLabelByDraftId={draftJumpLabelById}
                                 projectByKey={projectByKey}
                                 projectIconFallbacksByKey={projectIconFallbacksByKey}
-                                layout={rowLayout}
                                 projectDisplayNameByKey={projectDisplayNameByKey}
                                 excludedProjectKeys={knownProjectKeys}
                                 routeDraftId={routeDraftIdForRows}

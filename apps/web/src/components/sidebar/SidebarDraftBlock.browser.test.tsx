@@ -3,11 +3,12 @@ import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contract
 import { Profiler } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
+import "~/index.css";
+
 import { act, render } from "../../../test/render";
 import { formatAssistantCitationForComposer } from "../../composer-logic";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { SidebarDraftBlock, useSidebarDrafts } from "./SidebarDraftBlock";
-import { DEFAULT_SIDEBAR_ROW_LAYOUT } from "./sidebarRowLayout";
 
 const NO_TERMINAL_LABELS: ReadonlyMap<string, string> = new Map();
 
@@ -28,7 +29,6 @@ function DraftBlock(props: {
       projectByKey={new Map()}
       projectDisplayNameByKey={props.projectDisplayNameByKey ?? new Map()}
       routeDraftId={routeDraftId}
-      layout={DEFAULT_SIDEBAR_ROW_LAYOUT}
       onNavigateToDraft={vi.fn()}
       onDraftContextMenu={vi.fn()}
     />
@@ -103,7 +103,7 @@ it("keeps draft previews current through edits, promotion and removal", async ()
   await expect.element(row).not.toBeInTheDocument();
 });
 
-it("lays a right-to-left project name out right to left above the draft preview", async () => {
+it("renders a draft as one line at the slim thread row height", async () => {
   const initial = useComposerDraftStore.getState();
   using _store = {
     [Symbol.dispose]: () => useComposerDraftStore.setState(initial, true),
@@ -113,12 +113,14 @@ it("lays a right-to-left project name out right to left above the draft preview"
     draftThreadsByThreadKey: {},
     logicalProjectDraftThreadKeyByLogicalProjectKey: {},
   });
-  const environmentId = EnvironmentId.make("draft-rtl-environment");
-  const projectId = ProjectId.make("draft-rtl-project");
-  const draftId = DraftId.make("draft-rtl");
-  const projectName = "مشروع الموقع الجديد";
+  const environmentId = EnvironmentId.make("draft-line-environment");
+  const projectId = ProjectId.make("draft-line-project");
+  const draftId = DraftId.make("draft-line");
+  const projectName = "Launch site";
   await using screen = await render(
     <ul>
+      {/* The slim and folder thread rows' height class. */}
+      <li data-testid="slim-row-height" className="h-9" />
       <DraftBlock
         projectDisplayNameByKey={new Map([[`${environmentId}:${projectId}`, projectName]])}
       />
@@ -127,12 +129,18 @@ it("lays a right-to-left project name out right to left above the draft preview"
 
   await act(() => {
     initial.setProjectDraftThreadId(scopeProjectRef(environmentId, projectId), draftId, {
-      threadId: ThreadId.make("draft-rtl-thread"),
+      threadId: ThreadId.make("draft-line-thread"),
     });
     initial.setPrompt(draftId, "Plan the launch");
   });
 
-  await expect.element(screen.getByText(projectName)).toHaveAttribute("dir", "rtl");
+  const row = screen.getByTestId("sidebar-draft-row");
+  await expect.element(row).toHaveAccessibleName(`Plan the launch, Unsent draft, ${projectName}`);
+  const slimHeight = screen.getByTestId("slim-row-height").element().getBoundingClientRect().height;
+  expect(row.element().getBoundingClientRect().height).toBe(slimHeight);
+  // The list item too, so padding around the row cannot make the draft taller than a thread row.
+  expect(row.element().closest("li")?.getBoundingClientRect().height).toBe(slimHeight);
+  await expect.element(screen.getByText(projectName)).not.toBeInTheDocument();
 });
 
 it("does not re-render while typing in the open draft", async () => {
