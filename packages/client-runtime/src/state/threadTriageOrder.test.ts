@@ -22,17 +22,18 @@ const ids = (rows: readonly Row[]) => rows.map((row) => row.id);
 describe("orderByThreadTriage", () => {
   it("lists by stage, then urgency, then importance, and keeps the order given on ties", () => {
     const rows: Row[] = [
+      { id: "waiting-for-time", triage: triage("waiting", "high", "high") },
       { id: "uncataloged" },
       { id: "done", triage: triage("done", "high", "high") },
       { id: "doing-low", triage: triage("doing", "low") },
-      { id: "waiting", triage: triage("waiting_on_user", "low", "low") },
+      { id: "waiting-on-user", triage: triage("waiting_on_user", "low", "low") },
       { id: "doing-high-a", triage: triage("doing", "high", "low") },
       { id: "shipping", triage: triage("shipping") },
       { id: "doing-high-important", triage: triage("doing", "high", "high") },
       { id: "doing-high-b", triage: triage("doing", "high", "low") },
     ];
     expect(ids(orderByThreadTriage(rows, (row) => row.triage))).toEqual([
-      "waiting",
+      "waiting-on-user",
       "doing-high-important",
       "doing-high-a",
       "doing-high-b",
@@ -40,6 +41,7 @@ describe("orderByThreadTriage", () => {
       "shipping",
       "done",
       "uncataloged",
+      "waiting-for-time",
     ]);
   });
 });

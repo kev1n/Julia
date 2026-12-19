@@ -290,6 +290,10 @@ it.layer(layerTest)("thread triage", (it) => {
         importance: "medium",
         stage: "doing",
       });
+      // `waiting` (check back once time passes) is a stage of its own.
+      const later = yield* call({ threadId, urgency: "low", importance: "low", stage: "waiting" });
+      assert.notStrictEqual(later.isError, true, JSON.stringify(later.content));
+      assert.strictEqual((yield* readThread(threadId)).thread.triage?.stage, "waiting");
 
       const invalid = yield* call({
         threadId,
@@ -298,7 +302,7 @@ it.layer(layerTest)("thread triage", (it) => {
         stage: "done",
       }).pipe(Effect.result);
       assert.strictEqual(invalid._tag, "Failure");
-      assert.strictEqual((yield* readThread(threadId)).thread.triage?.stage, "doing");
+      assert.strictEqual((yield* readThread(threadId)).thread.triage?.stage, "waiting");
     }),
   );
 });

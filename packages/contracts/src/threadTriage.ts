@@ -9,8 +9,14 @@ const THREAD_TRIAGE_LEVELS = ["high", "medium", "low"] as const;
 export const ThreadTriageLevel = Schema.Literals(THREAD_TRIAGE_LEVELS);
 export type ThreadTriageLevel = typeof ThreadTriageLevel.Type;
 
-/** In the order the thread lists show them. */
-export const THREAD_TRIAGE_STAGES = ["waiting_on_user", "doing", "shipping", "done"] as const;
+/** The thread lists order them through `@t3tools/client-runtime/state/thread-triage-order`. */
+export const THREAD_TRIAGE_STAGES = [
+  "waiting_on_user",
+  "doing",
+  "shipping",
+  "done",
+  "waiting",
+] as const;
 export const ThreadTriageStage = Schema.Literals(THREAD_TRIAGE_STAGES);
 export type ThreadTriageStage = typeof ThreadTriageStage.Type;
 
