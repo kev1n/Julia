@@ -23,7 +23,7 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 
 const ThreadTriageTool = Tool.make("t3_thread_triage", {
   description:
-    "Catalog a thread for the user's thread list. Omit `threadId` for this thread. `stage`: doing (you are working), waiting_on_user (it needs the user), shipping (merging or deploying), done, waiting (nothing to do until time passes; you check back later). Call again whenever the stage changes.",
+    "Catalog a thread for the user's thread list. Omit `threadId` for this thread. `stage`: doing (you are working), waiting_on_user (it needs the user), shipping (merging or deploying), done, waiting (nothing to do until time passes; you check back later). A run starting sets doing and ending sets waiting_on_user, so before you end a turn, call again if the thread is now done, shipping or waiting.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
