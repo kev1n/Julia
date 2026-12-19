@@ -1,3 +1,5 @@
+import * as Option from "effect/Option";
+
 import { FORK_DESKTOP_HOME_DIRNAME, FORK_DESKTOP_PROFILE_DIRNAME } from "./identity.ts";
 
 /**
@@ -19,4 +21,15 @@ export function forkDesktopHomeDirname(upstream: string): string {
 /** The Electron profile directory under Application Support. */
 export function forkUserDataDirname(upstream: string): string {
   return IS_FORK_APP ? FORK_DESKTOP_PROFILE_DIRNAME : upstream;
+}
+
+/**
+ * T3CODE_HOME names the server's home. Agent shells export it, so a Julia relaunched from one
+ * would open the official app's state, fail to decrypt its pairings and show no environments.
+ */
+export function forkConfiguredT3Home(
+  t3Home: Option.Option<string>,
+  isForkApp: boolean = IS_FORK_APP,
+): Option.Option<string> {
+  return isForkApp ? Option.none() : t3Home;
 }
