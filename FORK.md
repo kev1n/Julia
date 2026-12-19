@@ -888,6 +888,11 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `apps/mobile/src/features/home/HomeScreen.tsx`: draw the headings and collapse stage groups.
 - `apps/web/src/i18n/translations/*.json`, `apps/mobile/src/i18n/translations/*.json`: the five
   stage headings, and on the web the row marker's label (English seeds).
+- `apps/web/src/components/Sidebar.tsx`: rows memoized again, a sortable context that holds an idle
+  strategy between drags, the row layout from its own hook, a stable rename handler, and the open
+  thread's key only on its own row, so a sidebar render leaves other rows alone;
+  `Sidebar.browser.test.tsx`: card layout and thread group tests removed (the sidebar draws compact
+  rows under project headers), and the projects menu test counts favicons from when it opens.
 - `evals/mcp-tool-use/run.ts`: offers `t3_thread_triage` to the models;
   `evals/mcp-tool-use/cases/thread-triage.ndjson` (new): its cases.
 
@@ -1184,6 +1189,10 @@ Each series is independent of the packaging and tooling commits.
 
 ## Deviations
 
+- The web and desktop sidebar has no Thread groups (beta) (owner decision, 2026-12-18): its rows
+  sit under project headers, where group headings do not fit. `apps/web/src/components/sidebar/SidebarThreadGroup.tsx`
+  and its sidebar test are removed; the phone, the server and the contracts keep groups, and
+  `docs/user/thread-sidebar.md` describes them as phone-only.
 - Limit failover names its tab on the source before sending the tab's first message. A crash between the two would leave a named tab that never starts, so the usage-limit
   sweep keeps such a source as a candidate until the tab's `<tab id>:continue` message exists,
   bounded like every failover by the limit's reset. That branch ignores the source's settled or
