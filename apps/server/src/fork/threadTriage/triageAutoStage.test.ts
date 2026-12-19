@@ -8,13 +8,18 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   type ThreadTriage,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { CodexProviderCapabilitiesV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
@@ -28,7 +33,9 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import * as ProviderReplayHarness from "../../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { applyAutoTriage, autoTriage, runEdge } from "./triageAutoStage.ts";
+import * as TriageAutoStage from "./triageAutoStage.ts";
+import { applyAutoTriage, autoStageMove, runEdge } from "./triageAutoStage.ts";
+import * as TriageNudge from "./triageNudge.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const projectId = ProjectId.make("auto-stage-project");
@@ -81,32 +88,46 @@ describe("runEdge", () => {
   it("starts a run on its first live update only, and ends it on a terminal one", () => {
     const started = new Set<RunId>();
     const id = RunId.make("run");
-    assert.strictEqual(runEdge({ id, status: "queued" }, started), null);
-    assert.strictEqual(runEdge({ id, status: "starting" }, started), "start");
-    assert.strictEqual(runEdge({ id, status: "running" }, started), null);
-    assert.strictEqual(runEdge({ id, status: "waiting" }, started), null);
+    const run = (status: OrchestrationV2Run["status"]) => ({ id, status, startedAt: null });
+    assert.strictEqual(runEdge(run("queued"), started), null);
+    assert.strictEqual(runEdge(run("starting"), started), "start");
+    assert.strictEqual(runEdge(run("running"), started), null);
+    assert.strictEqual(runEdge(run("waiting"), started), null);
     for (const status of ["completed", "failed", "interrupted", "cancelled"] as const) {
-      assert.strictEqual(runEdge({ id, status }, started), "end");
+      started.add(id);
+      assert.strictEqual(runEdge(run(status), started), "end");
     }
-    assert.strictEqual(runEdge({ id, status: "rolled_back" }, started), null);
+    started.add(id);
+    assert.strictEqual(runEdge(run("rolled_back"), started), null);
+  });
+
+  it("never ends a queued run cancelled before it started", () => {
+    const id = RunId.make("queued");
+    assert.strictEqual(runEdge({ id, status: "cancelled", startedAt: null }, new Set()), null);
+    // A run this listener did not see start, as after a server restart, ends if it started.
+    const startedAt = DateTime.makeUnsafe("2026-12-18T00:00:00.000Z");
+    assert.strictEqual(runEdge({ id, status: "completed", startedAt }, new Set()), "end");
   });
 });
 
-describe("autoTriage", () => {
+describe("autoStageMove", () => {
+  const toStage = (shell: OrchestrationV2ThreadShell, edge: "start" | "end") =>
+    autoStageMove(shell, edge)?.to ?? null;
+
   it("moves waiting_on_user, done and waiting to doing when a run starts", () => {
     for (const stage of ["waiting_on_user", "done", "waiting"] as const) {
-      assert.deepEqual(
-        autoTriage(shellWith({ triage: catalog(stage) }), "start"),
-        catalog("doing"),
-      );
+      assert.strictEqual(toStage(shellWith({ triage: catalog(stage) }), "start"), "doing");
     }
     for (const stage of ["doing", "shipping"] as const) {
-      assert.isNull(autoTriage(shellWith({ triage: catalog(stage) }), "start"));
+      assert.isNull(toStage(shellWith({ triage: catalog(stage) }), "start"));
     }
   });
 
   it("moves doing to waiting_on_user when a run ends with nothing left running", () => {
-    assert.deepEqual(autoTriage(shellWith({}), "end"), catalog("waiting_on_user"));
+    assert.deepEqual(autoStageMove(shellWith({}), "end"), {
+      from: ["doing"],
+      to: "waiting_on_user",
+    });
   });
 
   it("keeps doing when the run left work running", () => {
@@ -115,23 +136,23 @@ describe("autoTriage", () => {
       [{ taskId: "child", kind: "subagent" } as const],
       [awaitedCommand],
     ]) {
-      assert.isNull(autoTriage(shellWith({ pendingBackgroundTasks }), "end"));
+      assert.isNull(toStage(shellWith({ pendingBackgroundTasks }), "end"));
     }
     // A dev server the agent never waits on does not hold the thread.
     const devServer = [{ taskId: "dev", kind: "command" } as const];
-    assert.deepEqual(
-      autoTriage(shellWith({ pendingBackgroundTasks: devServer }), "end"),
-      catalog("waiting_on_user"),
+    assert.strictEqual(
+      toStage(shellWith({ pendingBackgroundTasks: devServer }), "end"),
+      "waiting_on_user",
     );
   });
 
   it("keeps doing when the next run is already live", () => {
-    assert.isNull(autoTriage(shellWith({ activityRunStatus: "starting" }), "end"));
+    assert.isNull(toStage(shellWith({ activityRunStatus: "starting" }), "end"));
   });
 
   it("leaves done, waiting and shipping the agent set during the run", () => {
     for (const stage of ["done", "waiting", "shipping", "waiting_on_user"] as const) {
-      assert.isNull(autoTriage(shellWith({ triage: catalog(stage) }), "end"));
+      assert.isNull(toStage(shellWith({ triage: catalog(stage) }), "end"));
     }
   });
 
@@ -145,8 +166,8 @@ describe("autoTriage", () => {
       { snoozedUntil: at },
     ]) {
       for (const edge of ["start", "end"] as const) {
-        assert.isNull(autoTriage(shellWith({ triage: catalog("done"), ...patch }), edge));
-        assert.isNull(autoTriage(shellWith(patch), edge));
+        assert.isNull(toStage(shellWith({ triage: catalog("done"), ...patch }), edge));
+        assert.isNull(toStage(shellWith(patch), edge));
       }
     }
   });
@@ -249,7 +270,45 @@ it.layer(layerTest)("automatic triage stage", (it) => {
     }),
   );
 
-  it.effect("leaves a done thread done when T3 compacts it while idle", () =>
+  it.effect("a stage move lands only on the stage it expects, keeping the current levels", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("auto-stage-conditional");
+      yield* createThread(threadId, catalog("doing"));
+      const move = (id: string) =>
+        orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`move:${id}`),
+          threadId,
+          triageStageMove: { from: ["doing"], to: "waiting_on_user" },
+        });
+      const agentSets = { urgency: "medium", importance: "high", stage: "done" } as const;
+
+      // The agent catalogs after the server read Doing and before its move lands.
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("agent:conditional:done"),
+        threadId,
+        triage: agentSets,
+      });
+      yield* move("stale");
+      assert.deepEqual((yield* readShell(threadId))?.triage, agentSets);
+
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("agent:conditional:doing"),
+        threadId,
+        triage: { ...agentSets, stage: "doing" },
+      });
+      yield* move("current");
+      assert.deepEqual((yield* readShell(threadId))?.triage, {
+        ...agentSets,
+        stage: "waiting_on_user",
+      });
+    }),
+  );
+
+  it.effect("leaves the stage alone when T3 compacts the thread while idle", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make("auto-stage-idle-compaction");
@@ -270,8 +329,11 @@ it.layer(layerTest)("automatic triage stage", (it) => {
       });
 
       yield* applyAutoTriage(run, "start");
-
       assert.deepEqual((yield* readShell(threadId))?.triage, catalog("done"));
+
+      yield* agentCatalogs(threadId, "doing", "compact");
+      yield* applyAutoTriage(run, "end");
+      assert.deepEqual((yield* readShell(threadId))?.triage, catalog("doing"));
     }),
   );
 
@@ -285,5 +347,66 @@ it.layer(layerTest)("automatic triage stage", (it) => {
 
       assert.isUndefined((yield* readShell(threadId))?.triage ?? undefined);
     }),
+  );
+});
+
+describe("run event listeners", () => {
+  const threadId = ThreadId.make("listener-thread");
+  // The first subscription fails; the next one delivers a run event.
+  const listenerSeesEventAfterStreamFailure = (
+    layer: typeof TriageAutoStage.layer,
+    event: Omit<OrchestrationV2DomainEvent, "id">,
+  ) =>
+    Effect.gen(function* () {
+      const seen = yield* Deferred.make<void>();
+      let subscriptions = 0;
+      const streamDomainEvents = Stream.suspend(() =>
+        subscriptions++ === 0
+          ? Stream.fail(new Error("subscription lost"))
+          : Stream.concat(Stream.make(event), Stream.never),
+      ) as unknown as Orchestrator.OrchestratorV2["Service"]["streamDomainEvents"];
+      yield* Layer.build(
+        layer.pipe(
+          Layer.provide(
+            Layer.succeed(
+              Orchestrator.OrchestratorV2,
+              Orchestrator.OrchestratorV2.of({ streamDomainEvents } as never),
+            ),
+          ),
+          Layer.provide(
+            Layer.succeed(
+              ThreadManagement.ThreadManagementService,
+              ThreadManagement.ThreadManagementService.of({
+                getThreadShell: () => Deferred.succeed(seen, undefined).pipe(Effect.as(null)),
+              } as never),
+            ),
+          ),
+        ),
+      );
+      const waited = yield* Deferred.await(seen).pipe(Effect.timeout("1 minute"), Effect.forkChild);
+      yield* TestClock.adjust("1 minute");
+      yield* Fiber.join(waited);
+    });
+  const run = {
+    id: RunId.make("listener-run"),
+    threadId,
+    userMessageId: MessageId.make("listener-message"),
+    startedAt: null,
+  };
+
+  it.effect("the stage listener resubscribes after its event stream fails", () =>
+    listenerSeesEventAfterStreamFailure(TriageAutoStage.layer, {
+      type: "run.created",
+      threadId,
+      payload: { ...run, status: "starting" },
+    } as never).pipe(Effect.scoped),
+  );
+
+  it.effect("the nudge listener resubscribes after its event stream fails", () =>
+    listenerSeesEventAfterStreamFailure(TriageNudge.layer, {
+      type: "run.updated",
+      threadId,
+      payload: { ...run, status: "completed" },
+    } as never).pipe(Effect.scoped),
   );
 });
