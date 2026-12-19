@@ -136,9 +136,10 @@ it("renders a draft as one line at the slim thread row height", async () => {
 
   const row = screen.getByTestId("sidebar-draft-row");
   await expect.element(row).toHaveAccessibleName(`Plan the launch, Unsent draft, ${projectName}`);
-  expect(row.element().getBoundingClientRect().height).toBe(
-    screen.getByTestId("slim-row-height").element().getBoundingClientRect().height,
-  );
+  const slimHeight = screen.getByTestId("slim-row-height").element().getBoundingClientRect().height;
+  expect(row.element().getBoundingClientRect().height).toBe(slimHeight);
+  // The list item too, so padding around the row cannot make the draft taller than a thread row.
+  expect(row.element().closest("li")?.getBoundingClientRect().height).toBe(slimHeight);
   await expect.element(screen.getByText(projectName)).not.toBeInTheDocument();
 });
 
