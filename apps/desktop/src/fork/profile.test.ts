@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Option from "effect/Option";
 
-import { isForkDesktopExecutable } from "./profile.ts";
+import { forkConfiguredT3Home, isForkDesktopExecutable } from "./profile.ts";
 
 describe("fork desktop identity", () => {
   it.each([
@@ -17,5 +18,11 @@ describe("fork desktop identity", () => {
     "/usr/local/bin/node",
   ])("does not change official or development profile identity for %s", (path) => {
     expect(isForkDesktopExecutable(path)).toBe(false);
+  });
+
+  it("ignores an inherited T3CODE_HOME only in the fork app", () => {
+    const inherited = Option.some("/Users/alice/.t3");
+    expect(forkConfiguredT3Home(inherited, true)).toEqual(Option.none());
+    expect(forkConfiguredT3Home(inherited, false)).toEqual(inherited);
   });
 });

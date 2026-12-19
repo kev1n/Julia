@@ -1,10 +1,11 @@
 import * as Option from "effect/Option";
 
-import { forkDesktopHomeDirname } from "../fork/profile.ts";
+import { forkConfiguredT3Home, forkDesktopHomeDirname } from "../fork/profile.ts";
 
 export type JoinPath = (first: string, ...segments: string[]) => string;
 
-function normalizeConfiguredBaseDir(t3Home: Option.Option<string>): Option.Option<string> {
+function normalizeConfiguredBaseDir(configured: Option.Option<string>): Option.Option<string> {
+  const t3Home = forkConfiguredT3Home(configured);
   if (Option.isNone(t3Home)) {
     return Option.none();
   }
