@@ -94,6 +94,16 @@ describe("stripTriageOf", () => {
     }
     expect(threadTriageGroup(triageOf(tabs[4]!))).toBe("uncataloged");
   });
+
+  it("lists a chat with a Waiting tab and an uncataloged tab as uncataloged", () => {
+    const strip = ThreadId.make("waiting-strip");
+    const tabs = [
+      { environmentId, id: strip, triage: triage("waiting", "high", "high") },
+      { environmentId, id: ThreadId.make("waiting-strip-tab"), chatGroupId: strip },
+    ];
+    const triageOf = stripTriageOf(tabs);
+    for (const tab of tabs) expect(threadTriageGroup(triageOf(tab))).toBe("uncataloged");
+  });
 });
 
 it("partitionThreadList lists open threads by stage and leaves pinned threads alone", () => {

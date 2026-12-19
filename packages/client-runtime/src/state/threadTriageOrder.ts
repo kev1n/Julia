@@ -80,15 +80,16 @@ export function stripTriageOf<T extends StripThread>(threads: readonly T[]): Tri
   const byId = new Map(threads.map((thread) => [`${thread.environmentId}:${thread.id}`, thread]));
   const stripKey = (thread: T) =>
     `${thread.environmentId}:${chatStripId(thread, (id) => byId.get(`${thread.environmentId}:${id}`))}`;
-  const best = new Map<string, ThreadTriage>();
+  // An uncataloged tab competes too: it outranks a Waiting tab.
+  const best = new Map<string, ThreadTriage | null>();
   for (const thread of threads) {
-    if (!thread.triage) continue;
+    const triage = thread.triage ?? null;
     const key = stripKey(thread);
-    const current = best.get(key);
-    if (!current || threadTriageRank(thread.triage) < threadTriageRank(current))
-      best.set(key, thread.triage);
+    if (!best.has(key) || threadTriageRank(triage) < threadTriageRank(best.get(key)))
+      best.set(key, triage);
   }
-  return (thread) => best.get(stripKey(thread)) ?? thread.triage ?? null;
+  return (thread) =>
+    (best.has(stripKey(thread)) ? best.get(stripKey(thread))! : thread.triage) ?? null;
 }
 
 export interface StageHeading {
