@@ -5962,6 +5962,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(parsedTabClosedAt === undefined ? {} : { tabClosedAt: parsedTabClosedAt }),
             // Fork: fork/threadTriage. Cataloging is organization, not activity.
             ...(command.triage === undefined ? {} : { triage: command.triage }),
+            ...(command.triageStageMove !== undefined &&
+            thread.triage != null &&
+            command.triageStageMove.from.includes(thread.triage.stage)
+              ? { triage: { ...thread.triage, stage: command.triageStageMove.to } }
+              : {}),
             ...(command.triageNudgedAt === undefined
               ? {}
               : { triageNudgedAt: DateTime.makeUnsafe(command.triageNudgedAt) }),
@@ -6017,6 +6022,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt:
               (parsedTabClosedAt !== undefined ||
                 command.triage !== undefined ||
+                command.triageStageMove !== undefined ||
                 command.triageNudgedAt !== undefined) &&
               command.title === undefined &&
               command.regenerateTitle === undefined &&

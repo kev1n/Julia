@@ -53,7 +53,7 @@ import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
-import { StoredThreadTriage, ThreadTriage } from "./threadTriage.ts";
+import { StoredThreadTriage, ThreadTriage, ThreadTriageStage } from "./threadTriage.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
 import {
@@ -3710,6 +3710,10 @@ export const OrchestrationV2Command = Schema.Union([
     tabClosedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
     /** Its agent's catalog of the thread (fork). Neither field counts as activity. */
     triage: Schema.optional(ThreadTriage),
+    /** Move a cataloged thread's stage to `to` only while it is one of `from`, keeping its levels (fork). */
+    triageStageMove: Schema.optional(
+      Schema.Struct({ from: Schema.Array(ThreadTriageStage), to: ThreadTriageStage }),
+    ),
     triageNudgedAt: Schema.optional(IsoDateTime),
     /** Link (object) or unlink (null) a pull request; absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),

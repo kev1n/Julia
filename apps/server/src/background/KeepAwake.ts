@@ -133,7 +133,7 @@ export const holdWhileWanted = <E, R>(
 
 // Reads, the event subscription and the inhibitor retry until they succeed; the cap keeps a
 // host without an inhibitor (e.g. no logind) from retrying and warning constantly.
-const backoff = Schedule.exponential("5 seconds").pipe(
+export const backoff = Schedule.exponential("5 seconds").pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.minutes(10))),
   ),

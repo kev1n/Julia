@@ -546,7 +546,19 @@ same key, so it installs over the old one and keeps the pairings.
 `t3_thread_triage`: urgency and importance (high, medium, low) and a stage (Waiting on you,
 Doing, Shipping, Done, or Waiting: nothing to do until time passes and the agent checks back, as
 while a metric collects or a deploy soaks; Waiting on you is for what needs the user). T3's own agent instructions, which every provider gets with the T3 tools,
-ask for it on a thread's first turn and again whenever the stage changes. The catalog rides the
+ask for it on a thread's first turn and again before a turn ends on Done, Shipping or Waiting.
+The server moves the stage itself (owner decision, 2026-12-18; `triageAutoStage.ts`): when a run
+starts on a cataloged thread that is Waiting on you, Done or Waiting, it moves to Doing; when a run
+that started ends (completed, failed, interrupted or cancelled; a queued run cancelled before it
+started does not count) and the thread is still Doing, it moves to
+Waiting on you, unless the next run is already live or the run left work that holds the thread as
+the sidebar's Working does (a subagent, a background task, an awaited command, Monitor or pull
+request watch). Any other stage, urgency and importance stay the agent's; uncataloged, archived,
+settled and snoozed threads are left alone, as are the runs of T3's own idle compaction. A move
+rides `thread.metadata.update` as `triageStageMove` (from stages, to stage), which the
+orchestrator applies only while the stage is still one it moves from, keeping the agent's levels,
+so a catalog the agent records meanwhile wins. Each move is keyed to its run and edge, so a
+replayed event changes nothing. The catalog rides the
 existing `thread.metadata.update` command and `thread.metadata-updated` event, stored in the
 thread's JSON (no migration) without counting as activity, and shows in `t3_thread_list` and
 `t3_thread_read`. When a completed run leaves a thread the user started in the app (web, desktop

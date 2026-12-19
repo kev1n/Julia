@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
+import * as KeepAwake from "../../background/KeepAwake.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../../serverActivation.ts";
@@ -105,6 +106,11 @@ export const layer = Layer.effectDiscard(
     const threads = yield* ThreadManagement.ThreadManagementService;
     yield* forkParked(
       orchestrator.streamDomainEvents.pipe(
+        // A failed subscription resubscribes, as KeepAwake's does.
+        Stream.tapCause((cause) =>
+          Effect.logWarning("fork.thread-triage.nudge-stream-failed", { cause }),
+        ),
+        Stream.retry(KeepAwake.backoff),
         Stream.runForEach((event) =>
           event.type === "run.updated" && event.payload.status === "completed"
             ? nudge(event).pipe(
