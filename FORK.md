@@ -229,8 +229,10 @@ environment and thread id plus the repository's canonical key; paths are reposit
   active threads; lifecycle events (run created/updated, thread created, archived, settled,
   deleted, renamed) trigger an immediate rebuild and publish, and a turn ending rescans that
   thread's checkout first. Measured on a large repository's worktree: `git status -uall` 22 ms, base diff
-  7 ms, ref listing 7 ms, so about 36 ms per checkout once the base is cached (about 100 ms more
-  when HEAD or a branch tip moved). Six active checkouts cost about 0.2 s of one core per 10 s.
+  7 ms, and one `for-each-ref --format=%(ahead-behind:HEAD)` walk that measures every local
+  branch as a base candidate, about 40 ms even with 1840 local branches (a merge-base and a
+  rev-list per branch took 25 s there and held the heartbeat for minutes). Six active checkouts
+  cost well under a second of one core per 10 s.
   Records turn stale after three missed heartbeats (30 s) and are never deleted for being absent;
   a complete snapshot drops what it no longer lists (deleted threads, removed worktrees), an
   incomplete one only adds, and a failed scan keeps the last good evidence with `scanError`.

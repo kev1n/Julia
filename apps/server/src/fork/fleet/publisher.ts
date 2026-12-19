@@ -32,7 +32,7 @@ import {
   readFleetConfig,
   type FleetConfig,
 } from "./config.ts";
-import { forgetCheckoutsExcept, scanCheckout } from "./gitScan.ts";
+import { scanCheckout } from "./gitScan.ts";
 import { eligibilityOf, loadOf, readCiJobs } from "./load.ts";
 import { pendingPlacements } from "./pendingTasks.ts";
 import { carriesCode } from "./gitServices.ts";
@@ -211,7 +211,6 @@ const buildSnapshot = Effect.fn("fork.fleet.buildSnapshot")(function* (input: {
   for (const path of checkoutScans.keys()) {
     if (!activePaths.has(path) || !NodeFS.existsSync(path)) checkoutScans.delete(path);
   }
-  forgetCheckoutsExcept(activePaths);
   for (const path of activePaths) {
     if (!NodeFS.existsSync(path)) continue;
     const previous = checkoutScans.get(path);

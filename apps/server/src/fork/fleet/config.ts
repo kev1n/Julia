@@ -25,7 +25,7 @@ export interface FleetConfig {
 
 /**
  * Every server republishes its full snapshot and rescans its active checkouts this often (about
- * 36 ms per checkout, ~2% of a core for six). Also the fleet HTTP timeout: an answer older than
+ * 40 to 100 ms per checkout, gitScan.ts). Also the fleet HTTP timeout: an answer older than
  * one heartbeat is superseded anyway.
  */
 export const HEARTBEAT_MS = 10_000;

@@ -88,4 +88,49 @@ describe("scanCheckout", () => {
     ]);
     NodeFS.rmSync(root, { recursive: true, force: true });
   });
+
+  it("measures every branch in one git walk, however many local branches there are", async () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fleet-scan-"));
+    const run = (cwd: string, ...args: string[]) =>
+      NodeChildProcess.execFileSync("git", args, { cwd, stdio: "pipe" }).toString();
+    run(root, "init", "-q", "-b", "main", "work");
+    const work = NodePath.join(root, "work");
+    run(work, "config", "user.email", "t@example.com");
+    run(work, "config", "user.name", "t");
+    run(work, "commit", "-q", "--allow-empty", "-m", "base");
+    for (let index = 0; index < 60; index += 1) run(work, "branch", `side-${index}`);
+    run(work, "checkout", "-q", "-b", "top");
+    run(work, "commit", "-q", "--allow-empty", "-m", "top");
+    // A git on PATH that logs each call, so the test counts processes, not milliseconds.
+    const realGit = run(root, "--exec-path").trim() + "/git";
+    const bin = NodePath.join(root, "bin");
+    const log = NodePath.join(root, "calls.log");
+    NodeFS.mkdirSync(bin);
+    NodeFS.writeFileSync(
+      NodePath.join(bin, "git"),
+      `#!/bin/sh\necho "$1" >> '${log}'\nexec '${realGit}' "$@"\n`,
+      { mode: 0o755 },
+    );
+    const scanCountingCalls = async () => {
+      NodeFS.writeFileSync(log, "");
+      const path = process.env.PATH;
+      process.env.PATH = `${bin}${NodePath.delimiter}${path}`;
+      try {
+        const scan = await scanCheckout(work);
+        return { base: scan.base?.ref ?? null, calls: NodeFS.readFileSync(log, "utf8").trim() };
+      } finally {
+        process.env.PATH = path;
+      }
+    };
+    const stacked = await scanCountingCalls();
+    expect(stacked.base).toBe("main");
+    expect(stacked.calls.split("\n").length).toBeLessThanOrEqual(8);
+    // An orphan branch shares no history with any of them: no base, and still a few calls.
+    run(work, "checkout", "-q", "--orphan", "pages");
+    run(work, "commit", "-q", "--allow-empty", "-m", "pages");
+    const orphan = await scanCountingCalls();
+    expect(orphan.base).toBe(null);
+    expect(orphan.calls.split("\n").length).toBeLessThanOrEqual(8);
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  });
 });
