@@ -893,6 +893,11 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   thread's key only on its own row, so a sidebar render leaves other rows alone;
   `Sidebar.browser.test.tsx`: card layout and thread group tests removed (the sidebar draws compact
   rows under project headers), and the projects menu test counts favicons from when it opens.
+- `apps/web/src/components/sidebar/SidebarDraftBlock.tsx`: an unsent draft is a one-line row
+  at the slim thread row's height, without the card height or the project name line;
+  `SidebarThreadRow.tsx`: `sidebarCardHeightRem` no longer exported; `Sidebar.tsx`: no row layout
+  passed to the draft blocks; `SidebarDraftBlock.browser.test.tsx`: the one-line height test
+  replaces the project name test.
 - `evals/mcp-tool-use/run.ts`: offers `t3_thread_triage` to the models;
   `evals/mcp-tool-use/cases/thread-triage.ndjson` (new): its cases.
 
@@ -1189,6 +1194,9 @@ Each series is independent of the packaging and tooling commits.
 
 ## Deviations
 
+- Unsent drafts in the web and desktop sidebar are one-line rows (pencil, project favicon,
+  preview) the height of the compact thread rows beside them, not upstream's thread-card-height
+  card with a project name line (owner decision, 2026-12-18): the fork draws only compact rows.
 - The web and desktop sidebar has no Thread groups (beta) (owner decision, 2026-12-18): its rows
   sit under project headers, where group headings do not fit. `apps/web/src/components/sidebar/SidebarThreadGroup.tsx`
   and its sidebar test are removed; the phone, the server and the contracts keep groups, and
