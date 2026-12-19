@@ -78,6 +78,7 @@ describe("open threads with project folders", () => {
   it("keeps each project once, with its threads split by stage inside it", () => {
     expect(
       layout([
+        row("later-a", "a", "waiting"),
         row("plain-a", "a"),
         row("doing-b", "b", "doing"),
         row("waiting-b", "b", "waiting_on_user"),
@@ -90,6 +91,8 @@ describe("open threads with project folders", () => {
       "doing-a",
       "[uncataloged]",
       "plain-a",
+      "[waiting]",
+      "later-a",
       "<b>",
       "[waiting_on_user]",
       "waiting-b",

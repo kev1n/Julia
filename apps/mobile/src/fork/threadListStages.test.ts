@@ -82,6 +82,27 @@ describe("phone thread list stages", () => {
     ]);
   });
 
+  it("lists Waiting below Uncataloged", () => {
+    const withLater = [...threads, thread("later-p", "p", { triage: triage("waiting", "high") })];
+    const later = buildThreadListV2Items({
+      threads: withLater,
+      environmentId,
+      searchQuery: "",
+      now: NOW,
+    });
+    const rows = buildThreadListV2ListItems({
+      items: later.items,
+      pendingTasks: [],
+      stageHeadings: later.stageHeadings ?? [],
+    });
+    expect(rows.map(rowLabel).slice(-4)).toEqual([
+      "[uncataloged]",
+      "plain-p",
+      "[waiting]",
+      "later-p",
+    ]);
+  });
+
   it("keeps each project once, with its threads split by stage inside it", () => {
     expect(
       groupThreadSidebarItems({

@@ -544,7 +544,8 @@ same key, so it installs over the old one and keeps the pairings.
 `packages/client-runtime/src/state/threadTriageOrder.ts`, `apps/web/src/fork/threadTriage/`,
 `apps/mobile/src/fork/threadListStages.ts`). Each top-level thread's agent catalogs it with
 `t3_thread_triage`: urgency and importance (high, medium, low) and a stage (Waiting on you,
-Doing, Shipping, Done). T3's own agent instructions, which every provider gets with the T3 tools,
+Doing, Shipping, Done, or Waiting: nothing to do until time passes and the agent checks back, as
+while a metric collects or a deploy soaks; Waiting on you is for what needs the user). T3's own agent instructions, which every provider gets with the T3 tools,
 ask for it on a thread's first turn and again whenever the stage changes. The catalog rides the
 existing `thread.metadata.update` command and `thread.metadata-updated` event, stored in the
 thread's JSON (no migration) without counting as activity, and shows in `t3_thread_list` and
@@ -554,7 +555,8 @@ uncataloged, the server records that it asked (`triageNudgedAt`) and queues one 
 asking the agent to catalog it, once per thread.
 
 The open threads (not Pins, Working, Snoozed or Settled) list by stage, Waiting on you, Doing,
-Shipping, Done, then Uncataloged, each most urgent first, then most important, and otherwise in
+Shipping, Done, Uncataloged, then Waiting (below Uncataloged: owner decision, 2026-12-18), each
+most urgent first, then most important, and otherwise in
 their usual order. A chat with several tabs takes its most pressing tab's catalog. Where project
 folders show (the web sidebar's project headers; the phone's project headers and its project
 folder mode), the project stays the outer grouping, each project listed once as before, and
