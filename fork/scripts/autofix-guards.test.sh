@@ -1,7 +1,6 @@
 #!/bin/bash
-# autofix-guards.sh accepts an auto-fix branch that drops new upstream tests along with
-# code the fork already removes, and rejects one that loses fork tests, drops upstream
-# tests elsewhere, or adds a skip.
+# autofix-guards.sh rejects an auto-fix branch that adds a skip or changes the fork's commit
+# series, and accepts one with fewer test cases, naming them for the release notes.
 #   fork/scripts/autofix-guards.test.sh
 set -uo pipefail
 guards="$(cd "$(dirname "$0")" && pwd)/autofix-guards.sh"
@@ -22,14 +21,21 @@ snapshot() {
   done
   git add -A && git commit -qm "${subject:-$tag}" --allow-empty && git tag "$tag"
 }
+out=
 expect() {
-  local want=$1 label=$2 out
+  local want=$1 label=$2
   out=$("$guards" base "${4:-before}" latest "$3")
   local got=$?
   if [ "$got" -ne "$want" ]; then
     echo "FAIL: $label (exit $got, want $want): $out"
     failures=$((failures + 1))
   fi
+}
+
+names() {
+  grep -qF "$1" <<<"$out" && return
+  echo "FAIL: the notes do not name $2: $out"
+  failures=$((failures + 1))
 }
 
 # The fork adds f1 and strips upstream's settle tests; upstream then adds settle s3.
@@ -41,9 +47,11 @@ result() { git checkout -q --detach latest && subject='fork change' snapshot "$@
 result ok settle= core=c1,c2 fork=f1
 expect 0 "a new upstream test leaves with code the fork removes" ok
 result lost-fork settle= core=c1,c2 fork=
-expect 1 "a fork test is lost" lost-fork
+expect 0 "a finished update is not thrown away over a lost fork test" lost-fork
+names 'fork.test.ts:it("f1"' "the lost fork test"
 result dropped-core settle= core=c1 fork=f1
-expect 1 "an upstream test goes from a file the fork never stripped" dropped-core
+expect 0 "a finished update is not thrown away over a dropped upstream test" dropped-core
+names 'core.test.ts:it("c2"' "the dropped upstream test"
 result skipped settle= core=c1,c2 fork=f1
 echo 'it.skip("x", () => {});' >> core.test.ts && git commit -q --amend -a --no-edit && git tag -f skipped >/dev/null
 expect 1 "a skip is added" skipped
