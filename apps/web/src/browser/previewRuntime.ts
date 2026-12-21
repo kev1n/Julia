@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   allowsPreviewTunnel,
-  ASIDE_BROWSER_PROFILE_ID,
   type EnvironmentId,
   type PreviewRuntime,
   type PreviewSessionSnapshot,
@@ -31,11 +30,7 @@ const desktopLoadsLoopbackAtom = Atom.family((environmentId: EnvironmentId) =>
   }).pipe(Atom.withLabel(`preview:desktop-loads-loopback:${environmentId}`)),
 );
 
-export function previewRuntimeFor(
-  environmentId: EnvironmentId,
-  profileId?: string,
-): PreviewRuntime | undefined {
-  if (profileId === ASIDE_BROWSER_PROFILE_ID) return "server";
+export function previewRuntimeFor(environmentId: EnvironmentId): PreviewRuntime | undefined {
   if (!readEnvironmentSupportsServerBrowser(environmentId)) return undefined;
   // Without its tunnel, another environment's tabs stream from it, as on the web.
   if (
@@ -53,10 +48,8 @@ export function alternatePreviewRuntime(
   primaryEnvironmentId: EnvironmentId | null,
   serverBrowser: boolean,
   desktopLoadsLoopback: boolean,
-  snapshot: Pick<PreviewSessionSnapshot, "runtime" | "profileId"> | null | undefined,
+  snapshot: Pick<PreviewSessionSnapshot, "runtime"> | null | undefined,
 ): PreviewRuntime | null {
-  // Aside's profile lives in the environment's native browser, not Electron.
-  if (snapshot?.profileId === ASIDE_BROWSER_PROFILE_ID) return null;
   if (!snapshot || !serverBrowser || !isPreviewSupportedInRuntime()) return null;
   if (environmentId === primaryEnvironmentId) return null;
   if (snapshot.runtime === "server") return desktopLoadsLoopback ? "desktop" : null;
@@ -76,17 +69,15 @@ export function usePreviewAvailable(environmentId: EnvironmentId | null): boolea
   return isPreviewSupportedInRuntime() || serverBrowser;
 }
 
-/** Aside tabs (the fork's) live in the Aside browser, so they always stream. */
 export function rendersServerTabNatively(
   environmentId: EnvironmentId,
   primaryEnvironmentId: EnvironmentId | null,
-  snapshot: Pick<PreviewSessionSnapshot, "runtime" | "headless" | "profileId"> | null | undefined,
+  snapshot: Pick<PreviewSessionSnapshot, "runtime" | "headless"> | null | undefined,
 ): boolean {
   return (
     isElectron &&
     snapshot?.runtime === "server" &&
     !snapshot.headless &&
-    snapshot.profileId !== ASIDE_BROWSER_PROFILE_ID &&
     primaryEnvironmentId !== null &&
     environmentId === primaryEnvironmentId
   );
@@ -94,7 +85,7 @@ export function rendersServerTabNatively(
 
 export function useRendersServerTabNatively(
   environmentId: EnvironmentId,
-  snapshot: Pick<PreviewSessionSnapshot, "runtime" | "headless" | "profileId"> | null | undefined,
+  snapshot: Pick<PreviewSessionSnapshot, "runtime" | "headless"> | null | undefined,
 ): boolean {
   return rendersServerTabNatively(environmentId, useAtomValue(primaryEnvironmentIdAtom), snapshot);
 }

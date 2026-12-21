@@ -8,7 +8,6 @@ import {
   AuthPreviewOperateScope,
   AuthSessionId,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
-  PREVIEW_STREAM_LAUNCH_FAILED_CLOSE_CODE,
   PreviewStreamHostSetup,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts";
@@ -22,7 +21,6 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServer } from "effect/http";
 
-import { AsideUnavailableError } from "../fork/asideBrowser.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
@@ -489,17 +487,11 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
 const decodeHostSetup = Schema.decodeUnknownEffect(Schema.fromJsonString(PreviewStreamHostSetup));
 
 it.effect.each([
-  { error: new Error("Timeout 15000ms exceeded"), need: null },
   {
     error: new PreviewBrowserHost.PreviewBrowserSandboxError({
       setupCommand: "sudo t3 browser setup",
     }),
     need: "sandbox",
-  },
-  {
-    error: new AsideUnavailableError({ cause: new Error("missing helper") }),
-    need: "aside",
-    command: "bash fork/scripts/install-aside-helper.sh",
   },
   {
     error: new PreviewBrowserHost.PreviewBrowserLibrariesError({
@@ -556,22 +548,13 @@ it.effect.each([
       (socket) => Effect.sync(() => socket.close()),
     );
     const { code, reason } = yield* Effect.promise(() => closed.promise);
-    if (need === null) {
-      expect(code).toBe(PREVIEW_STREAM_LAUNCH_FAILED_CLOSE_CODE);
-      expect(reason).toBe("The browser could not connect on this host. Try again.");
-      return;
-    }
     expect(code).toBe(PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE);
     expect(yield* decodeHostSetup(reason)).toEqual({
       need,
       command: command ?? "sudo t3 browser setup",
     });
     expect(messages.map((message) => JSON.parse(message))).toEqual([
-      {
-        type: "hostSetup",
-        need,
-        command: "setupCommand" in error ? error.setupCommand : command,
-      },
+      { type: "hostSetup", need, command: error.setupCommand },
     ]);
   }),
 );
