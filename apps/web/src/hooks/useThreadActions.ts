@@ -963,14 +963,15 @@ export function useThreadActions() {
     if (opts.scope === "strip") {
       const refs = readTabRefs(target, () => true);
       if (refs.length > 1) {
-        const allDeletedKeys = new Set(opts.deletedThreadKeys);
-        for (const ref of refs) allDeletedKeys.add(scopedThreadKey(ref));
-        // Delete non-target tabs first so worktree prompt and fallback run once on the last tab.
+        // Each tab counts the ones still there, so only the last asks about the shared worktree.
+        const deletedKeys = new Set(opts.deletedThreadKeys);
         for (const ref of refs.slice(1)) {
-          const result = await deleteSingleThread(ref, { deletedThreadKeys: allDeletedKeys });
+          deletedKeys.add(scopedThreadKey(ref));
+          const result = await deleteSingleThread(ref, { deletedThreadKeys: deletedKeys });
           if (result._tag === "Failure") return result;
         }
-        return deleteSingleThread(refs[0]!, { deletedThreadKeys: allDeletedKeys });
+        deletedKeys.add(scopedThreadKey(refs[0]!));
+        return deleteSingleThread(refs[0]!, { deletedThreadKeys: deletedKeys });
       }
     }
     return deleteSingleThread(target, opts);
