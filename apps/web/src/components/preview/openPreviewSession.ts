@@ -1,4 +1,3 @@
-import { ASIDE_BROWSER_PROFILE_ID } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   PreviewAppearancePreference,
@@ -42,18 +41,14 @@ export async function openPreviewSession<E>(
   if (isBrowserSettingsReadError(defaults)) {
     return AsyncResult.failure(Cause.fail(defaults));
   }
-  const profileId = input.profileId ?? defaults.profileId;
-  const runtime =
-    profileId === ASIDE_BROWSER_PROFILE_ID
-      ? "server"
-      : (input.runtime ?? previewRuntimeFor(input.threadRef.environmentId, profileId));
+  const runtime = input.runtime ?? previewRuntimeFor(input.threadRef.environmentId);
   const result = await input.openPreview({
     environmentId: input.threadRef.environmentId,
     input: {
       threadId: input.threadRef.threadId,
       ...(input.url === undefined ? {} : { url: input.url }),
       viewport: input.viewport ?? defaults.viewport,
-      profileId,
+      profileId: input.profileId ?? defaults.profileId,
       ...(runtime === undefined || runtime === "desktop"
         ? {}
         : {

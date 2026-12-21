@@ -69,11 +69,6 @@ vi.mock("./ServerBrowserContexts.ts", () => ({
     async scratchPage() {
       return encoderPageOverride ?? (makeEncoderPage() as unknown as Page);
     }
-    async asidePage() {
-      const context = makeContext(undefined, "about:blank", true);
-      contexts.push(context);
-      return context.page as unknown as Page;
-    }
     async connectDesktopPage(endpoint: string) {
       const context = makeContext(undefined, desktopPageUrl);
       context.page.viewportSize.mockReturnValue(null);
@@ -136,15 +131,7 @@ function makeSession(
         events.emit("Fetch.authRequired", initialAuthChallenge);
       }
       if (method === "Page.getNavigationHistory") return { currentIndex: 0, entries: [{}] };
-      if (method === "Page.getLayoutMetrics")
-        return {
-          cssVisualViewport: {
-            pageX: 0,
-            pageY: 0,
-            clientWidth: nativeSize.width,
-            clientHeight: nativeSize.height,
-          },
-        };
+      if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { pageX: 0, pageY: 0 } };
       if (method === "Page.captureScreenshot") {
         if ((input as { format: string }).format === "jpeg" && heldStill) await heldStill();
         // A snapshot sizes its screenshot from the PNG header; viewers get JPEG frames as-is.
@@ -203,17 +190,13 @@ function fileChooserElement(accept: string) {
   };
 }
 
-function makeContext(
-  onClose?: (context: BrowserContext) => void,
-  initialUrl = "about:blank",
-  native = false,
-) {
+function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "about:blank") {
   const events = new NodeEvents.EventEmitter();
   const nativeFileChooser = vi.fn();
   const setChooserFiles = vi.fn(async (_files: unknown) => {});
   const sessions: ReturnType<typeof makeSession>[] = [];
   let url = initialUrl;
-  let viewport: ReturnType<Page["viewportSize"]> = native ? null : { width: 1280, height: 800 };
+  let viewport: ReturnType<Page["viewportSize"]> = { width: 1280, height: 800 };
   const cssViewport = { width: 1920, height: 1080 };
   let closed = false;
   let contextClosed = false;
@@ -259,21 +242,16 @@ function makeContext(
       events.emit("load");
     }),
     goBack: vi.fn(async () => {}),
-    bringToFront: vi.fn(async () => {}),
     goForward: vi.fn(async () => {}),
     reload: vi.fn(async () => {}),
     emulateMedia: vi.fn(async () => {}),
     waitForLoadState: vi.fn(async (_state?: string, _options?: { timeout?: number }) => {}),
-    evaluate: vi.fn(async (script?: unknown) =>
-      script === "document.visibilityState"
-        ? pageVisibility
-        : {
-            url,
-            title: "test page",
-            loading: false,
-            visibleText: "delete",
-          },
-    ),
+    evaluate: vi.fn(async () => ({
+      url,
+      title: "test page",
+      loading: false,
+      visibleText: "delete",
+    })),
     ariaSnapshot: vi.fn(async () => '- button "delete" [ref=e1]'),
     locator: vi.fn((): unknown => {
       throw new Error("Unexpected locator action");
@@ -611,22 +589,14 @@ const viewerInput = (tabId: string, canOperate: boolean) => ({
   quality: 70,
 });
 /** Fills a viewer's output with frames; resolves once every one of them is acknowledged. */
-const fillViewerOutput = (
-  viewer: ServerBrowser.ServerBrowserViewer,
-  ack: Effect.Effect<void> = Effect.void,
-) => {
-  const output = viewer.output as unknown as Queue.Queue<ServerBrowser.ServerBrowserViewerOutput>;
-  let filled = 0;
-  while (Queue.offerUnsafe(output, { _tag: "frame", data: Buffer.alloc(0), ack })) filled++;
-  return filled;
-};
 const stallViewer = (viewer: ServerBrowser.ServerBrowserViewer) => {
+  const output = viewer.output as unknown as Queue.Queue<ServerBrowser.ServerBrowserViewerOutput>;
   const acked = Promise.withResolvers<void>();
   let unacked = 0;
   const ack = Effect.sync(() => {
     if (--unacked === 0) acked.resolve();
   });
-  unacked = fillViewerOutput(viewer, ack);
+  while (Queue.offerUnsafe(output, { _tag: "frame", data: Buffer.alloc(0), ack })) unacked++;
   return Effect.promise(() => acked.promise);
 };
 const viewportSizes = (items: ReadonlyArray<ServerBrowser.ServerBrowserViewerOutput>) =>
@@ -646,11 +616,7 @@ const openDesktopViewer = Effect.gen(function* () {
   return { tabId, viewer, context, cdp, resize };
 });
 
-let nativeSize = { width: 640, height: 400 };
-let pageVisibility = "visible";
 beforeEach(() => {
-  pageVisibility = "visible";
-  nativeSize = { width: 640, height: 400 };
   contexts.length = 0;
   encoderPageOverride = undefined;
   realContextOverride = undefined;
@@ -949,136 +915,6 @@ it.effect("a server started without the desktop browser channel marks its tabs h
       ),
     ),
   ),
-);
-
-it.live.each([false, true])(
-  "Aside frames retain CSS coordinates at native zoom with backlog=%s",
-  (stalled) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const browser = yield* ServerBrowser.ServerBrowser;
-        const manager = yield* Manager.PreviewManager;
-        const opened = yield* manager.open({
-          threadId: scope.thread.threadId,
-          runtime: "server",
-          profileId: "aside",
-        });
-        const viewer = yield* browser.attachViewer(viewerInput(opened.tabId, true));
-        yield* Queue.clear(viewer.output);
-        if (stalled) fillViewerOutput(viewer);
-        const session = contexts[0]!.sessions.at(-1)!;
-        const frameListener = session.on.mock.calls.find(
-          ([name]) => name === "Page.screencastFrame",
-        )?.[1] as (frame: unknown) => void;
-        nativeSize = { width: 400, height: 300 };
-        const delivered = Promise.withResolvers<void>();
-        frameListener({
-          get data() {
-            delivered.resolve();
-            return "ZnJhbWU=";
-          },
-          sessionId: 1,
-          metadata: { deviceWidth: 800, deviceHeight: 600 },
-        });
-        yield* Effect.promise(() => delivered.promise);
-        // A stalled viewer's backlog compacts to the new size, still ahead of the frame.
-        expect(yield* Queue.take(viewer.output)).toEqual({
-          _tag: "viewport",
-          width: 400,
-          height: 300,
-        });
-        expect((yield* Queue.take(viewer.output))._tag).toBe("frame");
-        fillViewerOutput(viewer);
-        yield* viewer.input({ type: "releaseControl" });
-        expect(yield* Queue.take(viewer.output)).toMatchObject({
-          _tag: "control",
-          controller: "unclaimed",
-        });
-        yield* viewer.input({ type: "takeControl" });
-        yield* viewer.input({ type: "mouse", action: "down", x: 200, y: 150, button: "left" });
-        expect(session.send).toHaveBeenCalledWith(
-          "Input.dispatchMouseEvent",
-          expect.objectContaining({ x: 200, y: 150 }),
-        );
-      }),
-    ).pipe(Effect.provide(layer)),
-);
-
-it.live.each([
-  ["visible", 0],
-  ["hidden", 1],
-] as const)("only taking control of a %s Aside tab raises it, %s times", ([visibility, raises]) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const browser = yield* ServerBrowser.ServerBrowser;
-      const manager = yield* Manager.PreviewManager;
-      const opened = yield* manager.open({
-        threadId: scope.thread.threadId,
-        runtime: "server",
-        profileId: "aside",
-      });
-      pageVisibility = visibility;
-      const viewer = yield* browser.attachViewer(viewerInput(opened.tabId, true));
-      // Raising activates Aside over the person's other apps, so viewing never does.
-      expect(contexts[0]!.page.bringToFront).not.toHaveBeenCalled();
-      yield* viewer.input({ type: "takeControl" });
-      expect(contexts[0]!.page.bringToFront).toHaveBeenCalledTimes(raises);
-    }),
-  ).pipe(Effect.provide(layer)),
-);
-
-it.live(
-  "a native viewport backlog replacement retains undelivered ownership and picker state",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const browser = yield* ServerBrowser.ServerBrowser;
-        const manager = yield* Manager.PreviewManager;
-        const opened = yield* manager.open({
-          threadId: scope.thread.threadId,
-          runtime: "server",
-          profileId: "aside",
-        });
-        const viewer = yield* browser.attachViewer(viewerInput(opened.tabId, true));
-        yield* Queue.clear(viewer.output);
-        yield* viewer.input({ type: "takeControl" });
-        const pickerReady = Promise.withResolvers<void>();
-        contexts[0]!.page.emit("filechooser", {
-          isMultiple: () => {
-            pickerReady.resolve();
-            return false;
-          },
-          element: () => fileChooserElement(".csv"),
-          setFiles: async () => {},
-        });
-        yield* Effect.promise(() => pickerReady.promise);
-        fillViewerOutput(viewer);
-        nativeSize = { width: 400, height: 300 };
-        const delivered = Promise.withResolvers<void>();
-        const session = contexts[0]!.sessions.at(-1)!;
-        const frameListener = session.on.mock.calls.find(
-          ([name]) => name === "Page.screencastFrame",
-        )?.[1] as (frame: unknown) => void;
-        frameListener({
-          get data() {
-            delivered.resolve();
-            return "ZnJhbWU=";
-          },
-          sessionId: 1,
-          metadata: { deviceWidth: 800, deviceHeight: 600 },
-        });
-        yield* Effect.promise(() => delivered.promise);
-        const messages = yield* Queue.clear(viewer.output);
-        expect(messages.map((x) => x._tag)).toEqual([
-          "fileChooser",
-          "control",
-          "viewport",
-          "frame",
-        ]);
-        expect(messages[0]).toMatchObject({ multiple: false, accept: ".csv" });
-        expect(messages[1]).toMatchObject({ controller: "you", dialog: null });
-      }),
-    ).pipe(Effect.provide(layer)),
 );
 
 it.effect.each([
@@ -3920,7 +3756,6 @@ it.effect(
           profiles: [
             { id: "default", name: "Default" },
             { id: "incognito", name: "Incognito", incognito: true },
-            { id: "aside", name: "Aside" },
             { id: "profile-work", name: "Work" },
           ],
         });
@@ -3928,7 +3763,7 @@ it.effect(
         expect(unknown).toMatchObject({
           _tag: "PreviewAutomationExecutionError",
           reason:
-            'No browser profile is named "Personal". Use one of: Default (id default), Incognito (id incognito), Aside (id aside), Work (id profile-work).',
+            'No browser profile is named "Personal". Use one of: Default (id default), Incognito (id incognito), Work (id profile-work).',
         });
       }),
     ).pipe(Effect.provide(layer)),
@@ -4035,7 +3870,6 @@ it.effect(
         profiles: [
           { id: "default", name: "Default" },
           { id: "incognito", name: "Incognito", incognito: true },
-          { id: "aside", name: "Aside" },
           ...[...fromA, ...fromB].map(({ id, name }) => ({ id, name })),
         ],
       });

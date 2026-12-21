@@ -4,7 +4,6 @@ import {
   AuthPreviewOperateScope,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
-  PREVIEW_STREAM_LAUNCH_FAILED_CLOSE_CODE,
   PreviewStreamHostSetup,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -23,7 +22,6 @@ import {
 } from "effect/http";
 import * as Socket from "effect/socket/Socket";
 
-import { AsideUnavailableError } from "../fork/asideBrowser.ts";
 import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import { assetResponseHeaders } from "../http.ts";
@@ -134,11 +132,9 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             ServerBrowserLaunchError: (error) => {
               const setup = hostSetup(error.cause);
               if (setup !== undefined) return Effect.succeed({ _tag: "hostSetup" as const, setup });
-              if (isBrowserUnavailable(error.cause))
-                return Effect.succeed({ _tag: "unavailable" as const, message: error.cause.message });
-              return Effect.logWarning("browser viewer attachment failed", {
-                cause: error.cause,
-              }).pipe(Effect.as({ _tag: "failed" as const }));
+              return isBrowserUnavailable(error.cause)
+                ? Effect.succeed({ _tag: "unavailable" as const, message: error.cause.message })
+                : Effect.fail(error);
             },
           }),
         );
@@ -172,15 +168,6 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             Buffer.byteLength(attached.message) <= 123
               ? attached.message
               : "T3's headless browser is not available.",
-          ),
-        );
-        return HttpServerResponse.empty();
-      }
-      if (attached._tag === "failed") {
-        yield* writer.write(
-          new Socket.CloseEvent(
-            PREVIEW_STREAM_LAUNCH_FAILED_CLOSE_CODE,
-            "The browser could not connect on this host. Try again.",
           ),
         );
         return HttpServerResponse.empty();
@@ -310,7 +297,15 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         Effect.onInterrupt(() => Effect.sync(() => transport.destroy())),
       );
     }),
-  ).pipe(Effect.orElseSucceed(() => HttpServerResponse.empty()));
+  ).pipe(
+    Effect.catchTags({
+      ServerBrowserLaunchError: (error) =>
+        Effect.logWarning("server preview browser failed to start", { cause: error.cause }).pipe(
+          Effect.as(HttpServerResponse.text("Service Unavailable", { status: 503 })),
+        ),
+    }),
+    Effect.orElseSucceed(() => HttpServerResponse.empty()),
+  );
   return yield* Effect.raceFirst(
     stream,
     sessions.awaitInvalidation(session.sessionId).pipe(
@@ -328,10 +323,7 @@ const hostSetup = (cause: unknown): PreviewStreamHostSetup | undefined =>
     ? { need: "sandbox", command: cause.setupCommand }
     : isLibrariesError(cause)
       ? { need: "libraries", command: cause.setupCommand }
-      : isAsideUnavailable(cause)
-        ? { need: "aside", command: "bash fork/scripts/install-aside-helper.sh" }
-        : undefined;
-const isAsideUnavailable = Schema.is(AsideUnavailableError);
+      : undefined;
 const isSandboxError = Schema.is(PreviewBrowserHost.PreviewBrowserSandboxError);
 const isLibrariesError = Schema.is(PreviewBrowserHost.PreviewBrowserLibrariesError);
 const isBrowserUnavailable = Schema.is(
