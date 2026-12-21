@@ -32,7 +32,6 @@ import {
   composerDraftHasUserContent,
   DraftId,
   useComposerDraftStore,
-  type DraftSessionState,
 } from "../../composerDraftStore";
 import { setChatTabOrigin } from "./chatTabOrigins";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -67,7 +66,6 @@ type TabEntry =
       readonly kind: "draft";
       readonly key: string;
       readonly draftId: DraftId;
-      readonly session: DraftSessionState;
       readonly label: string;
     };
 
@@ -112,33 +110,31 @@ export function WorkspaceChatTabs(props: {
   } | null>(null);
   const renameCommittedRef = useRef(false);
 
-  const attachedDrafts = useComposerDraftStore(
-    useShallow((store) => {
-      const entries: Array<{
-        readonly draftId: DraftId;
-        readonly session: DraftSessionState;
-        readonly prompt: string;
-      }> = [];
-      for (const [draftKey, session] of Object.entries(store.draftThreadsByThreadKey)) {
-        if (session.promotedTo != null) continue;
-        if (session.environmentId !== props.activeThread.environmentId) continue;
-        if (!isChatTabDraft(session) || session.chatGroupId !== stripId) continue;
-        const draftId = DraftId.make(draftKey);
-        const composer = store.draftsByThreadKey[draftKey];
-        if (draftId !== props.activeDraftId && !composerDraftHasUserContent(composer)) continue;
-        entries.push({
-          draftId,
-          session,
-          prompt: composer?.prompt.trim().split("\n", 1)[0] ?? "",
-        });
-      }
-      entries.sort(
-        (left, right) =>
-          left.session.createdAt.localeCompare(right.session.createdAt) ||
-          left.draftId.localeCompare(right.draftId),
-      );
-      return entries;
-    }),
+  // Keyed to labels, not objects: useShallow compares values by identity, so an object built here
+  // would never be equal and the tab bar would render forever.
+  const draftTabLabels = useComposerDraftStore(
+    useShallow((store) =>
+      Object.fromEntries(
+        Object.entries(store.draftThreadsByThreadKey)
+          .filter(
+            ([draftKey, session]) =>
+              session.promotedTo == null &&
+              session.environmentId === props.activeThread.environmentId &&
+              isChatTabDraft(session) &&
+              session.chatGroupId === stripId &&
+              (draftKey === props.activeDraftId ||
+                composerDraftHasUserContent(store.draftsByThreadKey[draftKey])),
+          )
+          .sort(
+            ([leftKey, left], [rightKey, right]) =>
+              left.createdAt.localeCompare(right.createdAt) || leftKey.localeCompare(rightKey),
+          )
+          .map(([draftKey]) => [
+            draftKey,
+            store.draftsByThreadKey[draftKey]?.prompt.trim().split("\n", 1)[0] ?? "",
+          ]),
+      ),
+    ),
   );
 
   const isServerTabClosed = (thread: EnvironmentThreadShell) => {
@@ -162,11 +158,10 @@ export function WorkspaceChatTabs(props: {
       key: `server:${thread.id}`,
       thread,
     })),
-    ...attachedDrafts.map(({ draftId, session, prompt }) => ({
+    ...Object.entries(draftTabLabels).map(([draftKey, prompt]) => ({
       kind: "draft" as const,
-      key: `draft:${draftId}`,
-      draftId,
-      session,
+      key: `draft:${draftKey}`,
+      draftId: DraftId.make(draftKey),
       label: prompt.length > 0 ? prompt : gt`New chat`,
     })),
   ];
@@ -562,8 +557,7 @@ export function WorkspaceChatTabs(props: {
           );
         })}
         {!props.isServerThread &&
-        (props.activeDraftId == null ||
-          !attachedDrafts.some((entry) => entry.draftId === props.activeDraftId)) ? (
+        (props.activeDraftId == null || !(props.activeDraftId in draftTabLabels)) ? (
           <span
             role="tab"
             tabIndex={0}
@@ -605,11 +599,7 @@ export function WorkspaceChatTabs(props: {
           <Menu>
             <MenuTrigger
               render={
-                <button
-                  type="button"
-                  aria-label={gt`Reopen a chat tab`}
-                  className={actionClass}
-                />
+                <button type="button" aria-label={gt`Reopen a chat tab`} className={actionClass} />
               }
             >
               <ChevronDownIcon aria-hidden className="size-4" />
