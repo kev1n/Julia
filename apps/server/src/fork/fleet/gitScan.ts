@@ -135,9 +135,8 @@ async function defaultRemoteRef(cwd: string): Promise<string | null> {
 /**
  * The closest base: the default remote branch or the local branch with the fewest commits of
  * HEAD's own, preferring the default on a tie. One `for-each-ref` walk measures every candidate
- * against the scanned HEAD (`ahead-behind`'s second number is `git rev-list --count ref..HEAD`),
- * so a repository with thousands of local branches costs a few git processes, not two per branch
- * (a clone with 1840 local branches: 24.5 s per checkout before, 40 ms after, 2026-12-19).
+ * (`ahead-behind`'s second number is `rev-list --count ref..HEAD`), never two git runs per
+ * branch: those took 24.5 s per checkout on a clone with 1840 local branches.
  */
 async function resolveBase(
   cwd: string,
