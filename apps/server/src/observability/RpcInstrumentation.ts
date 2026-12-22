@@ -224,8 +224,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.filesystemGetMetadata]: "workspace",
   [WS_METHODS.agentSessionsScan]: "workspace",
   [WS_METHODS.agentSessionsImport]: "workspace",
-  // Fork: move a thread to another machine.
-  [WS_METHODS.forkMoveReceive]: "workspace",
   [WS_METHODS.forkThreadHistory]: "orchestration",
   [WS_METHODS.assetsCreateUrl]: "workspace",
   [WS_METHODS.assetsPersistChatAttachments]: "orchestration",

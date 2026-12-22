@@ -3526,7 +3526,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 titleRegeneration: configLoaded,
               },
               snoozePresets,
-            }),
+              // Fork: a move starts from the composer's machine picker or the agent's card, not a menu.
+            }).filter((item) => item.id !== "continue-elsewhere"),
             position,
             source,
           ),

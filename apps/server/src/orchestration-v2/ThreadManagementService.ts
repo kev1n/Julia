@@ -472,6 +472,7 @@ export interface ThreadManagementServiceShape {
   readonly getThreadRecords: Orchestrator.OrchestratorV2["Service"]["getThreadRecords"];
   readonly getWorkspaceMoveBlocker: Orchestrator.OrchestratorV2["Service"]["getWorkspaceMoveBlocker"];
   readonly hasUnsettledCheckpointCapture: Orchestrator.OrchestratorV2["Service"]["hasUnsettledCheckpointCapture"];
+  readonly liveStripSiblingsForThread: Orchestrator.OrchestratorV2["Service"]["liveStripSiblingsForThread"];
   readonly awaitActiveSteerDelivery: Orchestrator.OrchestratorV2["Service"]["awaitActiveSteerDelivery"];
   readonly getThreadProjection: (
     threadId: ThreadId,
@@ -2281,6 +2282,7 @@ const make = Effect.gen(function* () {
     ),
     getWorkspaceMoveBlocker: orchestrator.getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture: orchestrator.hasUnsettledCheckpointCapture,
+    liveStripSiblingsForThread: orchestrator.liveStripSiblingsForThread,
     awaitActiveSteerDelivery: orchestrator.awaitActiveSteerDelivery,
     getThreadProjection,
     getCheckpointContext,

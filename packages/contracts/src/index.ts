@@ -83,5 +83,4 @@ export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
 
 export * from "./readAloud.ts";
-export * from "./forkMoveThread.ts";
 export * from "./forkThreadHistory.ts";

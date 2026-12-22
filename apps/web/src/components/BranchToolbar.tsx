@@ -57,10 +57,11 @@ import {
   type BranchToolbarBranchSelectorHandle,
 } from "./BranchToolbarBranchSelector";
 import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
-import { useMoveThread } from "../fork/moveThread/useMoveThread";
 import { openAddProjectToMachine } from "./AddProjectToMachineDialog";
 import { type AddProjectTarget, useAddProjectTargets } from "../hooks/useAddProjectTargets";
 import { MachineUsageLine } from "../fork/machines/MachineUsageLine";
+import { useMoveMachines } from "../fork/machines/useMoveMachines";
+import { openThreadHandoffDialog } from "../state/threadHandoff";
 import { BranchToolbarEnvModeSelector } from "./BranchToolbarEnvModeSelector";
 import { PreviousWorktreeItemContent } from "./PreviousWorktreeItemContent";
 import { WorktreeRepositoriesControl } from "./WorktreeRepositoriesControl";
@@ -175,7 +176,6 @@ function showWorkspaceContextMenu(event: ReactMouseEvent, workspacePath: string)
 interface RunContextSelectorProps {
   mode?: "toolbar" | "machine" | "workspace";
   workspaceRoot?: string;
-  threadRef: import("@t3tools/contracts").ScopedThreadRef | null;
   forceNewWorktree: boolean;
   /** False when the folder has no repository a worktree could come from. */
   offersWorkspaceModes: boolean;
@@ -204,7 +204,6 @@ const RunContextSelector = memo(function RunContextSelector({
   workspaceRoot,
   forceNewWorktree: requestedForceNewWorktree,
   offersWorkspaceModes,
-  threadRef,
   autoEnvironmentLabel,
   autoEnvironmentDetail,
   onAutoEnvironment,
@@ -230,23 +229,9 @@ const RunContextSelector = memo(function RunContextSelector({
   const setEnvironmentPinned = useSetEnvironmentPinned();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const pinShortcutLabel = shortcutLabelForCommand(keybindings, "thread.pin");
-  const moveThread = useMoveThread(envLocked && mode !== "workspace" ? threadRef : null);
-  const canMove = envLocked && moveThread.choices.length > 0;
-  const machineOptions: readonly EnvironmentOption[] | undefined = canMove
-    ? [
-        ...(availableEnvironments?.filter((env) => env.environmentId === environmentId) ?? []),
-        ...moveThread.choices.map((choice) => ({
-          environmentId: choice.environmentId,
-          projectId: null,
-          label: choice.label,
-          isPrimary: false,
-          machine: choice.machine,
-        })),
-      ]
-    : availableEnvironments;
   const composerFloatingLayerProps = useComposerMenuProps();
   const orderedEnvironments = useOrderWhileOpen(
-    machineOptions ?? [],
+    availableEnvironments ?? [],
     (env) => env.environmentId,
     menuOpen,
   );
@@ -269,13 +254,15 @@ const RunContextSelector = memo(function RunContextSelector({
         ? resolveEnvModeLabel("worktree", m)
         : resolveCurrentWorkspaceLabel(activeWorktreePath, m);
   const isPanel = mode !== "toolbar";
-  const showMachineMenu =
-    mode !== "workspace" && (canMove || showEnvironmentPicker || addTargets.length > 0);
+  const showMachineMenu = mode !== "workspace" && (showEnvironmentPicker || addTargets.length > 0);
   const showWorkspaceMenu =
     mode !== "machine" && offersWorkspaceModes && (mode === "toolbar" || !forceNewWorktree);
+  // Fork: a started thread's workspace is fixed, but its machine can still be picked.
   const isLocked =
-    (envLocked || (mode === "machine" ? !showMachineMenu : envModeLocked || !showWorkspaceMenu)) &&
-    !(canMove && mode !== "workspace");
+    envLocked ||
+    (mode === "machine"
+      ? !showMachineMenu
+      : (envModeLocked && !showEnvironmentPicker) || !showWorkspaceMenu);
   const showEnvironmentIndicator = mode === "machine" || (mode === "toolbar" && showToolbarMachine);
   const machineLabel = autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`;
   const context = showEnvironmentIndicator ? machineLabel : workspaceLabel;
@@ -377,7 +364,7 @@ const RunContextSelector = memo(function RunContextSelector({
         aria-label={panelLabel}
         data-composer-context-control
         data-composer-shortcut={[
-          (showMachineMenu && showEnvironmentPicker) || canMove ? "composer.host" : "",
+          showMachineMenu && showEnvironmentPicker ? "composer.host" : "",
           showWorkspaceMenu && !envModeLocked ? "composer.workspace" : "",
         ].join(" ")}
       >
@@ -407,23 +394,18 @@ const RunContextSelector = memo(function RunContextSelector({
         {showMachineMenu ? (
           <>
             <MenuGroup>
-              <MenuGroupLabel>{canMove ? gt`Move to another machine` : gt`Run on`}</MenuGroupLabel>
-              {canMove && moveThread.disabledReason ? (
-                <MenuGroupLabel>{moveThread.disabledReason}</MenuGroupLabel>
-              ) : null}
+              <MenuGroupLabel>
+                <T>Run on</T>
+              </MenuGroupLabel>
               <MenuRadioGroup
-                value={!envLocked && autoEnvironmentLabel ? "auto" : environmentId}
-                onValueChange={(value) => {
-                  if (canMove) {
-                    const choice = moveThread.choices.find(
-                      (choice) => choice.environmentId === value,
-                    );
-                    if (choice) void moveThread.move(choice.menuId);
-                  } else if (value === "auto") onAutoEnvironment?.();
-                  else onEnvironmentChange?.(value as EnvironmentId);
-                }}
+                value={autoEnvironmentLabel ? "auto" : environmentId}
+                onValueChange={(value) =>
+                  value === "auto"
+                    ? onAutoEnvironment?.()
+                    : onEnvironmentChange?.(value as EnvironmentId)
+                }
               >
-                {!envLocked && onAutoEnvironment && (
+                {onAutoEnvironment && (
                   <MenuRadioItem
                     value="auto"
                     disabled={envLocked}
@@ -453,12 +435,8 @@ const RunContextSelector = memo(function RunContextSelector({
                         data-pin-item-id={env.environmentId}
                         disabled={
                           env.disabled === true ||
-                          (canMove
-                            ? moveThread.disabledReason !== null ||
-                              moveThread.isMoving ||
-                              env.environmentId === environmentId
-                            : envLocked ||
-                              (!onEnvironmentChange && env.environmentId !== environmentId))
+                          envLocked ||
+                          (!onEnvironmentChange && env.environmentId !== environmentId)
                         }
                         value={env.environmentId}
                         closeOnClick
@@ -758,8 +736,8 @@ export const BranchToolbar = memo(function BranchToolbar({
   envLocked,
   onCheckoutPullRequestRequest,
   onComposerFocusRequest,
-  availableEnvironments,
-  onEnvironmentChange,
+  availableEnvironments: offeredEnvironments,
+  onEnvironmentChange: onDraftEnvironmentChange,
   trailing,
 }: BranchToolbarProps) {
   const m = useMessages();
@@ -814,6 +792,17 @@ export const BranchToolbar = memo(function BranchToolbar({
     ],
   );
 
+  // Fork: a started thread still picks a machine, under the message box and in the thread details,
+  // where the box's strip is hidden by default. Picking one opens the move dialog.
+  const moveMachines = useMoveMachines(threadRef, activeProject);
+  const picksMove = isServerThread && envLocked && moveMachines !== null;
+  const machineLocked = envLocked && !picksMove;
+  const availableEnvironments = picksMove ? moveMachines : offeredEnvironments;
+  const onEnvironmentChange = picksMove
+    ? (machine: EnvironmentId) => {
+        if (machine !== environmentId) openThreadHandoffDialog(threadRef, machine);
+      }
+    : onDraftEnvironmentChange;
   const addTargets = useAddProjectTargets(activeProject, availableEnvironments);
   const onAddToMachine = (targetEnvironmentId: EnvironmentId | null) =>
     openAddProjectToMachine({ projectRef: activeProjectRef, targetEnvironmentId });
@@ -824,12 +813,10 @@ export const BranchToolbar = memo(function BranchToolbar({
     availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null;
   // Started threads get no handler but still show which machine they run on,
   // matching the strip visibility ChatView computes from the same inputs.
-  const showEnvironmentIndicator =
-    isServerThread ||
-    shouldShowEnvironmentIndicator({
-      activeEnvironment: activeEnvironmentOption,
-      canPickEnvironment: hasMultipleEnvironments,
-    });
+  const showEnvironmentIndicator = shouldShowEnvironmentIndicator({
+    activeEnvironment: activeEnvironmentOption,
+    canPickEnvironment: hasMultipleEnvironments,
+  });
   const [attachStrip, labelsOverflow] = useLabelsOverflow();
   const plainProjectBaseBranch = useWorktreeBaseBranch(activeProject ?? null);
 
@@ -844,14 +831,13 @@ export const BranchToolbar = memo(function BranchToolbar({
     (activeProject.trackedFolders?.length ?? 0) > 0;
 
   const runContextProps = {
-    threadRef: isServerThread ? threadRef : null,
     forceNewWorktree,
     offersWorkspaceModes: showGitControls,
     workspaceRoot: activeProject.workspaceRoot,
     autoEnvironmentLabel,
     autoEnvironmentDetail,
     onAutoEnvironment,
-    envLocked,
+    envLocked: machineLocked,
     envModeLocked,
     environmentId,
     availableEnvironments,
@@ -880,7 +866,7 @@ export const BranchToolbar = memo(function BranchToolbar({
           <>
             {showMachine ? <RunContextSelector {...runContextProps} mode="machine" /> : null}
             {showGitControls || !showMachine ? (
-              <RunContextSelector {...runContextProps} mode="workspace" />
+              <RunContextSelector {...runContextProps} envLocked={envLocked} mode="workspace" />
             ) : null}
           </>
         ) : null}
@@ -928,11 +914,10 @@ export const BranchToolbar = memo(function BranchToolbar({
           {showEnvironmentIndicator && availableEnvironments && (
             <>
               <BranchToolbarEnvironmentSelector
-                threadRef={isServerThread ? threadRef : null}
                 autoEnvironmentLabel={autoEnvironmentLabel}
                 autoEnvironmentDetail={autoEnvironmentDetail}
                 onAutoEnvironment={onAutoEnvironment}
-                envLocked={envLocked}
+                envLocked={machineLocked}
                 environmentId={environmentId}
                 availableEnvironments={availableEnvironments}
                 {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}

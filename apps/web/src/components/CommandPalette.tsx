@@ -2,8 +2,6 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
-import { MachineUsageLine } from "../fork/machines/MachineUsageLine";
-import { useMoveThread } from "../fork/moveThread/useMoveThread";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 
@@ -65,7 +63,6 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   AppWindowIcon,
-  ArrowRightLeftIcon,
   ArrowLeftIcon,
   BotIcon,
   BugIcon,
@@ -639,9 +636,6 @@ function OpenCommandPaletteDialog(props: {
       )
     : undefined;
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
-  const moveThread = useMoveThread(
-    activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
-  );
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
   );
@@ -1917,33 +1911,6 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (moveThread.choices.length > 0) {
-    // Fork: see fork/moveThread.
-    actionItems.push({
-      kind: "submenu",
-      value: "action:fork-move-thread",
-      searchTerms: ["move thread to another machine", "move", "machine", "mini", "handoff"],
-      title: gt`Move thread to another machine...`,
-      icon: <ArrowRightLeftIcon className={ITEM_ICON_CLASS} />,
-      addonIcon: <ArrowRightLeftIcon className={ADDON_ICON_CLASS} />,
-      groups: [
-        {
-          value: "machines",
-          label: gt`Machines`,
-          items: moveThread.choices.map(({ menuId, label, environmentId }) => ({
-            kind: "action" as const,
-            value: `action:${menuId}`,
-            searchTerms: [label],
-            title: label,
-            description: <MachineUsageLine environmentId={environmentId} />,
-            icon: <ArrowRightLeftIcon className={ITEM_ICON_CLASS} />,
-            run: () => moveThread.move(menuId),
-          })),
-        },
-      ],
-    });
-  }
-
   if (activeThread !== null) {
     const thread = activeThread;
     actionItems.push({
@@ -2323,22 +2290,23 @@ function OpenCommandPaletteDialog(props: {
           ? addProjectEntryGroups()
           : currentView?.groups[0]?.value === "environments"
             ? addProjectEnvironmentGroups
-          : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
-            ? [
-                {
-                  value: NEW_THREAD_IN_GROUP,
-                  label: gt`Projects`,
-                  // Every project archived and no "No project" home leaves only adding one.
-                  items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
-                },
-              ]
-            : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
-              ? portForwardItem.groups
-              : currentView?.groups[0]?.value === "themes"
-                ? changeThemeItem.groups
-                : currentView?.groups[0]?.value === "appearance"
-                  ? changeAppearanceItem.groups
-                  : (currentView?.groups ?? rootGroups);
+            : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
+              ? [
+                  {
+                    value: NEW_THREAD_IN_GROUP,
+                    label: gt`Projects`,
+                    // Every project archived and no "No project" home leaves only adding one.
+                    items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
+                  },
+                ]
+              : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) &&
+                  portForwardItem
+                ? portForwardItem.groups
+                : currentView?.groups[0]?.value === "themes"
+                  ? changeThemeItem.groups
+                  : currentView?.groups[0]?.value === "appearance"
+                    ? changeAppearanceItem.groups
+                    : (currentView?.groups ?? rootGroups);
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;

@@ -21,7 +21,7 @@ test("A move can choose between projects on a linked machine", WEB, async ({ t3,
   const origin = app.baseUrl ?? "";
   const server = startSecondServer(origin);
   try {
-    const { host } = await server.ready;
+    const { host, token } = await server.ready;
     const remote = makeState(SECOND_HOME);
     await remote.state.project("First checkout", repository);
     const second = await remote.state.project("Second checkout", repository);
@@ -44,9 +44,24 @@ test("A move can choose between projects on a linked machine", WEB, async ({ t3,
       title: "Ready to move",
       messages: ["Start"],
     });
+    // Fork: a move starts from the composer's machine picker, which lists connected machines.
+    await t3.open("/settings/appearance#composer-context");
+    await screen
+      .getByRole("switch", "Keep composer context visible in active threads")
+      .tap({ timeout: 60_000 });
+    await app.open("/settings/connections");
+    await screen.getByRole("button", "Add environment").tap();
+    const pairing = screen.getByRole("dialog");
+    await pairing.getByPlaceholder("backend.example.com").fill(host);
+    await pairing.getByPlaceholder("PAIRCODE").fill(token);
+    await pairing.getByRole("button", "Add environment").tap();
+    await screen.getByText("Backend added").waitFor({ timeout: 60_000 });
     await t3.open(thread);
-    await screen.getByRole("button", "Thread actions for Ready to move").tap();
-    await screen.getByRole("menuitem", "Continue on another machine…").tap();
+    await screen.getByRole("combobox", "Run on", { exact: true }).tap();
+    await screen
+      .getByRole("option", /Scenario/)
+      .last()
+      .tap();
     await screen.getByText(/Several projects there have this repository/).waitFor();
     await app.screenshot("move-destination-project");
     await expect(screen.getByRole("combobox", "Choose a project")).toBeVisible();
@@ -54,7 +69,7 @@ test("A move can choose between projects on a linked machine", WEB, async ({ t3,
     await expect(screen.getByRole("option", /^First checkout/)).toBeVisible();
     await screen.getByRole("option", /^Second checkout/).tap();
     await screen.getByRole("button", /^Move to /).tap();
-    await screen.getByText(/^This thread continues on /).waitFor();
+    await screen.getByText("Thread moved").waitFor();
     await runPromise(
       Effect.gen(function* () {
         const destination = yield* rpcClient(SECOND_HOME, host);

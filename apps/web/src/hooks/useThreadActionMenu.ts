@@ -72,7 +72,6 @@ import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
-import { isMoveMenuId, useMoveThread } from "../fork/moveThread/useMoveThread";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -121,7 +120,6 @@ export function useThreadActionMenu(input: {
     reportFailure: false,
   });
   const handleNewThread = useNewThreadHandler();
-  const moveThread = useMoveThread(threadRef);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
@@ -198,7 +196,8 @@ export function useThreadActionMenu(input: {
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
       ...(shortcutLabel ? { shortcutLabel } : {}),
-    });
+      // Fork: a move starts from the composer's machine picker or the agent's card, not a menu.
+    }).filter((item) => item.id !== "continue-elsewhere");
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
       if (!api) return;
@@ -466,15 +465,9 @@ export function useThreadActionMenu(input: {
         );
         return;
       }
-      const items = [
-        ...menu.items,
-        // Only wait on the machines' usage when there is a machine to move to.
-        ...(moveThread.choices.length > 0 ? await moveThread.menuItems() : []),
-      ];
-      const clicked = await settlePromise(() => api.contextMenu.show(items, position, source));
+      const clicked = await settlePromise(() => api.contextMenu.show(menu.items, position, source));
       if (clicked._tag === "Failure" || clicked.value === null) return;
-      if (isMoveMenuId(clicked.value)) return void (await moveThread.move(clicked.value));
-      await menu.run(clicked.value as ThreadActionMenuId);
+      await menu.run(clicked.value);
     })();
   };
 

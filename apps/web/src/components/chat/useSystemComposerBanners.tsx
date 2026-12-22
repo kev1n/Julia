@@ -3,7 +3,7 @@ import { T, msg, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
+import { type EnvironmentId } from "@t3tools/contracts";
 import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
@@ -27,7 +27,6 @@ import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ENVIRONMENT_RECONNECT_WARNING_GRACE_MS } from "../ChatView.logic";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import { useMovedThreadBanner } from "../../fork/moveThread/movedThreads";
 import { outageBannerText, outageCause } from "../../fork/outageCause/outageCause";
 
 export type EnvironmentUnavailableState = {
@@ -41,7 +40,6 @@ interface SystemComposerBannersInput {
   readonly activeEnvironmentUnavailable: boolean;
   readonly activeEnvironmentUnavailableState: EnvironmentUnavailableState | null;
   readonly activeThreadEnvironmentId: EnvironmentId | null;
-  readonly movedThreadRef: ScopedThreadRef | null;
 }
 
 /**
@@ -55,7 +53,6 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     activeEnvironmentUnavailable,
     activeEnvironmentUnavailableState,
     activeThreadEnvironmentId,
-    movedThreadRef,
   } = input;
   const gt = useGT();
   const messages = useMessages();
@@ -134,7 +131,6 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const handleDisconnectActiveEnvironmentStable = useStableCallback(
     handleDisconnectActiveEnvironment,
   );
-  const movedThreadBanner = useMovedThreadBanner(movedThreadRef);
   const serverUpdateState = useAtomValue(
     serverEnvironment.updateStateAtom(activeThreadEnvironmentId),
   );
@@ -221,7 +217,6 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         ),
       });
     }
-    if (movedThreadBanner) items.push(movedThreadBanner);
     return items;
   })() as ComposerBannerStackItem[];
 }
