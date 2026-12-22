@@ -288,7 +288,8 @@ which threads work on the same code. Archived threads and subagents are not in i
   caller's modes and thread group), in the first project of the same repository, with the caller's
   model and options, from the remote's current branch; the result names the `machine`, and its
   `environmentId` when it is another one. What needs this machine stays here: `root`,
-  `existing_worktree`, a base that is not on that remote, named `repositories`, `scratch`,
+  `existing_worktree`, a base that is not on that remote or that `startFromOrigin` (omitted, the
+  `newWorktreesStartFromOrigin` setting) takes from the local branch, named `repositories`, `scratch`,
   attachments, delegated and workflow launches, a caller with its own tool switches (they name this
   machine's servers and skills), one started over a link below full access (it may not use this
   machine's links), and `create_threads`, which shares the caller's checkout. An `environmentId`,
@@ -297,6 +298,9 @@ which threads work on the same code. Archived threads and subagents are not in i
   links or an answer from the hub, or when no machine on Auto has the project and provider, it
   starts here. The server remembers where each `clientRequestId` went before it launches, so a retry
   goes to the same machine after the reservation is gone, and that machine replays the first launch.
+  Two calls with one key run one after the other. A machine that lacks the model (its provider CLI is
+  older) creates no thread, so the launch then starts here and its retries do too; the hub still
+  counts its reservation on that machine, so a burst is not sent there over and over.
   That memory ends with the process, as the caller's provider session does, which scopes the key.
   No snapshot lists a launched thread's placement key, so its reservation ends after the staleness
   window, and until then the thread may count twice.

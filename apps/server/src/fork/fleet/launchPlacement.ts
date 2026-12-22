@@ -14,9 +14,11 @@ import {
   repositoryGroupingKeyOf,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 import type { Tool } from "effect/ai";
 
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
@@ -28,6 +30,7 @@ import * as PeerLinks from "../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../peer/RemoteDelegation.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import type { PlaceAnswer, PlaceRequest } from "./placement.ts";
 import { fleetConfig } from "./publisher.ts";
@@ -66,10 +69,11 @@ const HERE: Placement = {};
 
 /**
  * Where each launch with a `clientRequestId` went, so a retry goes there too, however long after
- * the hub's reservation ended. The launch there then replays the first one. Kept in memory: the key
- * includes the caller's provider session, which does not outlive this process either.
+ * the hub's reservation ended. The launch there then replays the first one. Calls with one key run
+ * one at a time, so a second call finds where the first went. Kept in memory: the key includes the
+ * caller's provider session, which does not outlive this process either.
  */
-const placements = new Map<string, Placement>();
+const launches = new Map<string, { readonly lock: Semaphore.Semaphore; placement?: Placement }>();
 
 /**
  * The worktree's base as another machine can fetch it: `<remote>/<branch>` of the primary remote,
@@ -77,14 +81,15 @@ const placements = new Map<string, Placement>();
  */
 const remoteBase = Effect.fn("launchPlacement.remoteBase")(function* (
   cwd: string,
-  { baseRef, startFromOrigin }: WorktreeStrategy,
+  baseRef: WorktreeStrategy["baseRef"],
+  startFromOrigin: boolean,
 ) {
   if (baseRef === undefined) return {};
   const git = yield* GitVcsDriver.GitVcsDriver;
   const base = yield* git.resolveWorktreeBaseRemote({ cwd, refName: baseRef });
   if (base === null || base.remoteName !== (yield* git.resolvePrimaryRemoteName(cwd))) return null;
   const name = `${base.remoteName}/${base.branchName}`;
-  if (baseRef !== name && startFromOrigin !== true) return null;
+  if (baseRef !== name && !startFromOrigin) return null;
   const exists = (revision: string) =>
     git.resolveCommit({ cwd, revision }).pipe(
       Effect.as(true),
@@ -141,7 +146,13 @@ const choose = Effect.fn("launchPlacement.choose")(function* (
     const project = yield* projects.getById(input.projectId ?? caller.projectId);
     if (Option.isNone(project)) return null;
     const cwd = project.value.workspaceRoot;
-    const base = yield* remoteBase(cwd, strategy);
+    const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
+    // An omitted startFromOrigin follows the setting, as the launch itself does.
+    const startFromOrigin =
+      strategy.startFromOrigin ??
+      resolveProjectSettings(settings, project.value.id, project.value).settings
+        .newWorktreesStartFromOrigin;
+    const base = yield* remoteBase(cwd, strategy.baseRef, startFromOrigin);
     const repository = yield* repositories.resolve(cwd);
     const machines = yield* linkedMachines(links, input.runtimeMode ?? caller.runtimeMode);
     return base === null || repository === null || machines.length === 0
@@ -211,18 +222,24 @@ export const placeLaunch = Effect.fn("launchPlacement.placeLaunch")(function* <A
   )
     return yield* run(undefined, input);
   const key = `${scope.requestNamespace}:${input.clientRequestId ?? NodeCrypto.randomUUID()}`;
-  const placement = placements.get(key) ?? (yield* choose(input, strategy, key));
-  // Before the launch, whose answer may be lost.
-  if (input.clientRequestId !== undefined) placements.set(key, placement);
-  const { environmentId, machine, there } = placement;
-  const launched = yield* run(environmentId, { ...input, ...there }).pipe(
-    Effect.mapError((error) =>
-      environmentId === undefined || machine === undefined ? error : failedOn(machine, error),
-    ),
-  );
-  return {
-    ...launched,
-    ...(machine === undefined ? {} : { machine }),
-    ...(environmentId === undefined ? {} : { environmentId }),
-  };
+  const launch = launches.get(key) ?? { lock: Semaphore.makeUnsafe(1) };
+  if (input.clientRequestId !== undefined) launches.set(key, launch);
+  return yield* Effect.gen(function* () {
+    // Kept before the launch, whose answer may be lost.
+    launch.placement ??= yield* choose(input, strategy, key);
+    const { environmentId, machine, there } = launch.placement;
+    if (environmentId === undefined || machine === undefined) {
+      const launched = yield* run(undefined, input);
+      return { ...launched, ...(machine === undefined ? {} : { machine }) };
+    }
+    return yield* run(environmentId, { ...input, ...there }).pipe(
+      Effect.map((launched) => ({ ...launched, machine, environmentId })),
+      Effect.catch((error) => {
+        if (error.code !== "model_unavailable") return Effect.fail(failedOn(machine, error));
+        // Its provider CLI may be older than the one here. The refusal created no thread.
+        launch.placement = HERE;
+        return run(undefined, input);
+      }),
+    );
+  }).pipe(launch.lock.withPermits(1));
 });

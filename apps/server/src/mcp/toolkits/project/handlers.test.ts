@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   EventId,
   GitRefName,
+  OrchestratorMcpFailure,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -84,7 +85,10 @@ const clientLaunchHarness = (input: {
     readonly linked: ReadonlyArray<string>;
     /** Launches that reached a linked machine. */
     readonly there: Array<{ readonly environmentId: string; readonly params: unknown }>;
+    /** What a linked machine answers a launch instead of starting it. */
+    readonly refusal?: OrchestratorMcpFailure | undefined;
   };
+  readonly newWorktreesStartFromOrigin?: boolean | undefined;
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -106,6 +110,9 @@ const clientLaunchHarness = (input: {
     },
     settings: {
       fallbackModelSelection: input.fallbackModel ?? null,
+      ...(input.newWorktreesStartFromOrigin === undefined
+        ? {}
+        : { newWorktreesStartFromOrigin: input.newWorktreesStartFromOrigin }),
       ...(input.defaultAutoPull === undefined ? {} : { defaultAutoPull: input.defaultAutoPull }),
       ...(input.defaultRuntimeMode === undefined
         ? {}
@@ -272,6 +279,7 @@ const clientLaunchHarness = (input: {
             if (tool.name === "t3_project_list")
               return Effect.succeed({ projects: [projectThere], nextCursor: null });
             fleet?.there.push({ environmentId: target, params });
+            if (fleet?.refusal !== undefined) return Effect.fail(fleet.refusal);
             return Effect.succeed({
               threadId: ThreadId.make("thread:there"),
               projectId: ProjectId.make(projectThere.id),
@@ -1169,6 +1177,8 @@ const placedLaunchHarness = Effect.fn("test.placedLaunchHarness")(function* (inp
   readonly hub: (request: PlaceRequest) => PlaceAnswer | null;
   readonly linked?: ReadonlyArray<string>;
   readonly caller?: Partial<OrchestrationV2ThreadShell>;
+  readonly refusal?: OrchestratorMcpFailure;
+  readonly newWorktreesStartFromOrigin?: boolean;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const repo = yield* fileSystem.realPath(
@@ -1181,6 +1191,7 @@ const placedLaunchHarness = Effect.fn("test.placedLaunchHarness")(function* (inp
     runtimeModeCeiling: "full-access",
     launched: here,
     workspaceRoot: repo,
+    newWorktreesStartFromOrigin: input.newWorktreesStartFromOrigin,
     callerThread: {
       ...liveThreadShell(ThreadId.make("thread:caller")),
       projectId: ProjectId.make("project:client-target"),
@@ -1199,6 +1210,7 @@ const placedLaunchHarness = Effect.fn("test.placedLaunchHarness")(function* (inp
       },
       linked: input.linked ?? ["env-pc"],
       there,
+      refusal: input.refusal,
     },
   });
   const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
@@ -1272,6 +1284,8 @@ it.effect("a placed launch keeps the caller's repository, model and pushed base"
     yield* launch({
       workspaceStrategy: { ...pushedMain, baseRef: GitRefName.make("main"), startFromOrigin: true },
     });
+    // Omitted, startFromOrigin follows the setting, which is on by default.
+    yield* launch({ workspaceStrategy: { ...pushedMain, baseRef: GitRefName.make("main") } });
 
     expect(result).toMatchObject({ machine: "pc", environmentId: "env-pc" });
     expect(here).toEqual([]);
@@ -1282,11 +1296,11 @@ it.effect("a placed launch keeps the caller's repository, model and pushed base"
         modelSelection: { model: "claude-opus", options: [{ id: "effort", value: "high" }] },
         workspaceStrategy: { type: "worktree", baseRef: "origin/main", startFromOrigin: true },
       });
-    expect(there).toHaveLength(2);
+    expect(there).toHaveLength(3);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("a launch that needs this machine never asks the fleet", () =>
+it.effect("only a launch that needs this machine stays off the fleet", () =>
   Effect.gen(function* () {
     const { repo, there, asked, launch } = yield* placedLaunchHarness({ hub: onPc });
     const worktree = { type: "worktree" as const, startFromOrigin: true };
@@ -1295,7 +1309,13 @@ it.effect("a launch that needs this machine never asks the fleet", () =>
       "existing worktree": {
         workspaceStrategy: { type: "existing_worktree", worktreePath: repo },
       },
-      "local base": { workspaceStrategy: { type: "worktree", baseRef: GitRefName.make("main") } },
+      "local base": {
+        workspaceStrategy: {
+          type: "worktree",
+          baseRef: GitRefName.make("main"),
+          startFromOrigin: false,
+        },
+      },
       "unpushed base": {
         workspaceStrategy: { ...worktree, baseRef: GitRefName.make("unpushed") },
       },
@@ -1317,25 +1337,35 @@ it.effect("a launch that needs this machine never asks the fleet", () =>
       },
       "this environment by id": { environmentId },
     };
+    // The same launch without what ties it here leaves.
+    yield* launch();
+    expect(there).toHaveLength(1);
     for (const [name, params] of Object.entries(cases)) {
       yield* launch(params);
-      expect(asked, name).toEqual([]);
+      expect(there, name).toHaveLength(1);
+      expect(asked, name).toHaveLength(1);
     }
-    expect(there).toEqual([]);
 
-    for (const caller of [
-      { linkOrigin: { sessionId: "session:desk", label: "Desk", access: "auto" as const } },
-      { toolOverrides: { mcpServers: { github: false } } },
-    ]) {
-      const other = yield* placedLaunchHarness({ hub: onPc, caller });
-      yield* other.launch();
-      expect(other.asked, Object.keys(caller)[0]).toEqual([]);
-      expect(other.here).toHaveLength(1);
+    const main = { workspaceStrategy: { type: "worktree", baseRef: "main" } };
+    for (const [name, harness, params] of [
+      [
+        "caller from a narrower link",
+        { caller: { linkOrigin: { sessionId: "session:desk", label: "Desk", access: "auto" } } },
+        {},
+      ],
+      [
+        "caller with tool switches",
+        { caller: { toolOverrides: { mcpServers: { github: false } } } },
+        {},
+      ],
+      ["no links", { linked: [] }, {}],
+      ["worktrees start locally by setting", { newWorktreesStartFromOrigin: false }, main],
+    ] as const) {
+      const other = yield* placedLaunchHarness({ hub: onPc, ...harness });
+      yield* other.launch(params);
+      expect(other.there, name).toEqual([]);
+      expect(other.here, name).toHaveLength(1);
     }
-    const unlinked = yield* placedLaunchHarness({ hub: onPc, linked: [] });
-    yield* unlinked.launch();
-    expect(unlinked.asked).toEqual([]);
-    expect(unlinked.here).toHaveLength(1);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -1385,5 +1415,56 @@ it.effect("a retried launch goes where the first went, whatever the hub answers 
     ]);
     expect(there).toHaveLength(2);
     expect(asked).toHaveLength(2);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("two simultaneous launches with one clientRequestId go to one machine", () =>
+  Effect.gen(function* () {
+    let answers = 0;
+    const { there, asked, launch } = yield* placedLaunchHarness({
+      hub: () => {
+        const label = ["pc", "mini"][answers++ % 2]!;
+        return { ok: true, environmentId: `env-${label}`, label, reason: "placed" };
+      },
+      linked: ["env-pc", "env-mini"],
+    });
+    yield* Effect.all(
+      [launch({ clientRequestId: "twice" }), launch({ clientRequestId: "twice" })],
+      {
+        concurrency: "unbounded",
+      },
+    );
+    expect(asked).toHaveLength(1);
+    expect(there.map((launched) => launched.environmentId)).toEqual(["env-pc", "env-pc"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a launch starts here, for good, when the chosen machine lacks the model", () =>
+  Effect.gen(function* () {
+    const refusal = (code: "model_unavailable" | "capability_denied") =>
+      new OrchestratorMcpFailure({ code, message: "refused there" });
+    const { here, there, launch } = yield* placedLaunchHarness({
+      hub: onPc,
+      refusal: refusal("model_unavailable"),
+    });
+    const first = yield* launch({ clientRequestId: "old-cli", workspaceStrategy: pushedMain });
+    expect(first).toMatchObject({ projectId: "project:client-target" });
+    expect(first).not.toHaveProperty("environmentId");
+    // As the caller asked for it, not as the other machine would have got it.
+    expect(here[0]?.workspaceStrategy).toMatchObject({ type: "worktree", baseRef: "origin/main" });
+    yield* launch({ clientRequestId: "old-cli", workspaceStrategy: pushedMain });
+    expect(there).toHaveLength(1);
+    expect(here.map((launched) => launched.threadId)).toEqual([
+      here[0]?.threadId,
+      here[0]?.threadId,
+    ]);
+
+    // Any other refusal is the caller's to hear.
+    const denied = yield* placedLaunchHarness({ hub: onPc, refusal: refusal("capability_denied") });
+    expect(yield* denied.launch()).toMatchObject({
+      code: "capability_denied",
+      message: "The fleet placed this thread on pc: refused there",
+    });
+    expect(denied.here).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
