@@ -4600,6 +4600,8 @@ describe("OrchestratorMcpService thread list", () => {
     shell("thread:a-snoozed", "project:a", true),
     {
       ...shell("thread:a-awake", "project:a", false),
+      // A chat tab of the first thread.
+      chatGroupId: ThreadId.make("thread:a-snoozed"),
       title: "Re\u0301sume\u0301 parser fix",
     },
     shell("thread:b-snoozed", "project:b", true, true, true),
@@ -4698,6 +4700,11 @@ describe("OrchestratorMcpService thread list", () => {
       assert.deepStrictEqual(
         listed.threads.map((thread) => thread.pinned),
         [false, true],
+      );
+      // Marked although its other tab is filtered out; a thread with one tab carries nothing.
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => thread.tabGroup),
+        [1, undefined],
       );
       assert.deepStrictEqual(
         listed.threads.map((thread) => [thread.blockedOnThreadWait, thread.pendingBackgroundTasks]),

@@ -1038,6 +1038,7 @@ it.effect("discovers workflow stop targets and requires orchestration capability
             getProjectThreadRecords: () =>
               Effect.succeed(McpToolAccessTestkit.idleThreadProjection(shell)),
             getRunCount: () => Effect.succeed(1),
+            getChatTabs: () => Effect.succeed([]),
             getTimelinePage: () =>
               Effect.succeed({ items: [row], totalItems: 1, hasMore: false, hasEarlier: false }),
             stopWorkflow: (input) =>

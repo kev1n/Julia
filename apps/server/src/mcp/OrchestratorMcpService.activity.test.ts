@@ -197,6 +197,11 @@ it("readThread preserves caller access errors and matches shell status and lates
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getChatTabs: () =>
+            Effect.succeed([
+              { ...liveThreadShell(childThreadId), title: "Second tab", latestUserMessageAt: now },
+              { ...liveThreadShell(parentThreadId), createdAt: now, tabClosedAt: now },
+            ]),
           getTimelinePage: () =>
             Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
           getThreadRecords: (threadId) =>
@@ -273,6 +278,18 @@ it("readThread preserves caller access errors and matches shell status and lates
       threadId: parentThreadId,
       afterPosition: 0,
     });
+    const lastUsedAt = "2026-08-04T12:00:00.000Z";
+    expect(result.thread.tabs).toEqual([
+      { threadId: childThreadId, title: "Second tab", status: "running", lastUsedAt },
+      {
+        threadId: parentThreadId,
+        title: parentThreadId,
+        status: "running",
+        lastUsedAt,
+        closed: true,
+      },
+    ]);
+    expect(laterPage.thread.tabs).toBeUndefined();
     expect(laterPage.thread.pullRequests).toBeUndefined();
     expect(laterPage.thread.pullRequestCount).toBe(8);
     // A read from past the tail is the newest page, which a linked environment asks for.
@@ -437,6 +454,7 @@ it("readThread keeps pages compact without splitting an emoji across pages", asy
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getChatTabs: () => Effect.succeed([]),
           getTimelinePage: (_threadId, options) => {
             const remaining = rows.filter(
               (candidate) =>
@@ -616,6 +634,7 @@ it("readThread returns the newest items that fit the response budget", async () 
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getChatTabs: () => Effect.succeed([]),
           getTimelinePage: (_threadId, options) => {
             pageOptions.push(options);
             return Effect.succeed({
@@ -744,6 +763,7 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getChatTabs: () => Effect.succeed([]),
           getTimelinePage: (_threadId, options) => {
             const after =
               options.itemId === undefined
@@ -915,6 +935,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
                   ? parentShell
                   : null,
             ),
+          getChatTabs: () => Effect.succeed([]),
           getTimelinePage: (threadId) =>
             Effect.succeed({
               items: foreignProjection(threadId).visibleTurnItems,
@@ -1522,6 +1543,7 @@ it("provider-run subagents are read-only to sends; delegate_task children are no
           getThreadRecords: (threadId) => Effect.succeed(projection(threadId)),
           getProjectThreadRecords: (input) => Effect.succeed(projection(input.threadId)),
           getThreadShell: (threadId) => Effect.succeed(shell(threadId)),
+          getChatTabs: () => Effect.succeed([]),
           getTimelinePage: () =>
             Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
           getRunCount: () => Effect.succeed(1),

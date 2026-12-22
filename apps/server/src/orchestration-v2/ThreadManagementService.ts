@@ -31,6 +31,7 @@ import {
   type OrchestrationV2CreationSource,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2Run,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadTranscript,
@@ -46,6 +47,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
+import { multiTabStrips } from "@t3tools/shared/chatStrip";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
@@ -522,6 +524,10 @@ export interface ThreadManagementServiceShape {
     readonly projectId?: ProjectId | undefined;
     readonly includeSubagents: boolean;
   }) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ThreadManagementError>;
+  /** Fork: every chat tab of a thread that has several, closed ones too, last used first. */
+  readonly getChatTabs: (
+    thread: Pick<OrchestrationV2ThreadShell, "id" | "projectId">,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2ThreadShell>, Orchestrator.OrchestratorV2Error>;
   readonly sendToThread: (
     input: ThreadManagementSendInput,
   ) => Effect.Effect<ThreadManagementSendResult, ThreadManagementFailure>;
@@ -606,6 +612,11 @@ export class ThreadManagementService extends Context.Service<
   ThreadManagementService,
   ThreadManagementServiceShape
 >()("t3/orchestration-v2/ThreadManagementService") {}
+
+/** Fork: when a chat tab was last used, as the app orders tabs. */
+export const chatTabLastUsedAt = (
+  tab: Pick<OrchestrationV2ThreadShell, "latestUserMessageAt" | "createdAt">,
+) => tab.latestUserMessageAt ?? tab.createdAt;
 
 export const ACTIVE_RUN_STATUSES = [
   "preparing",
@@ -959,6 +970,24 @@ const make = Effect.gen(function* () {
           ),
       ),
     );
+
+  const getChatTabs: ThreadManagementServiceShape["getChatTabs"] = Effect.fn(
+    "ThreadManagementService.getChatTabs",
+  )(function* (thread) {
+    const strip = multiTabStrips(yield* orchestrator.listActiveThreads(thread.projectId)).find(
+      (tabs) => tabs.some((tab) => tab.id === thread.id),
+    );
+    if (strip === undefined) return [];
+    const { threads } = yield* orchestrator.getShellSnapshot({
+      location: "active",
+      threadIds: strip.map((tab) => tab.id),
+    });
+    return threads.toSorted(
+      (left, right) =>
+        DateTime.toEpochMillis(chatTabLastUsedAt(right)) -
+        DateTime.toEpochMillis(chatTabLastUsedAt(left)),
+    );
+  });
 
   const sendToThread: ThreadManagementServiceShape["sendToThread"] = Effect.fn(
     "ThreadManagementService.sendToThread",
@@ -1602,6 +1631,15 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const shell = input.byOwnAgent ? yield* orchestrator.getThreadShell(input.threadId) : null;
     if (shell != null && shell.activeRunId !== null) {
+      // Fork: settling takes every chat tab, and at the turn's end nobody hears a refusal.
+      const busy = yield* orchestrator.findTabBlockingSettle(shell.id);
+      if (busy !== null) {
+        return yield* new Orchestrator.OrchestratorDispatchError({
+          commandId: input.commandId,
+          commandType: "thread.settle",
+          cause: `Not settled: "${busy.title}", another chat tab of this thread, is not finished, and settling takes every tab. Settle again once it is.`,
+        });
+      }
       yield* dispatch({
         type: "thread.metadata.update",
         commandId: CommandId.make(`server:settle-after-run:${shell.activeRunId}:requested`),
@@ -2309,6 +2347,7 @@ const make = Effect.gen(function* () {
     getThreadTitles: orchestrator.getThreadTitles,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
+    getChatTabs,
     sendToThread,
     submitRunOutput,
     assertProviderInstanceEnabled,
