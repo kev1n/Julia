@@ -1,7 +1,8 @@
 #!/bin/bash
 # pull-deploy.sh finds the newest release, downloads and checks this machine's files, and
 # hands the install to that release's deploy-when-idle.sh. A Mac asks GitHub (gh); a Linux
-# machine, which holds no GitHub login, asks only the artifacts server.
+# machine, which holds no GitHub login, asks only the artifacts server. A release that already
+# waits for an idle moment is left to its job.
 #   fork/scripts/pull-deploy.test.sh
 # Runs the real script against a scratch HOME; gh, curl and uname are stubbed as exported
 # functions, which take precedence over the script's PATH.
@@ -36,7 +37,10 @@ curl() {
   if [ -n "$to" ]; then cp "$file" "$to"; else cat "$file"; fi
 }
 uname() { if [ -n "${STUB_UNAME:-}" ]; then echo "$STUB_UNAME"; else command uname "$@"; fi; }
-export -f gh curl uname
+# The loaded jobs: $STUB_JOBS.
+launchctl() { echo "${STUB_JOBS:-}"; }
+systemctl() { echo "${STUB_JOBS:-}"; }
+export -f gh curl uname launchctl systemctl
 export STUB_TAG="$tag" STUB_TMP="$tmp"
 status=0
 fail() { echo "FAIL: $1"; printf 'log:\n%s\n' "$(cat "$tmp/t3-fork/logs/deploy.log" 2>/dev/null)"; status=1; }
@@ -45,6 +49,16 @@ run() {
   HOME="$tmp" /bin/bash "$here/pull-deploy.sh"
 }
 release="$tmp/t3-fork/releases/$tag"
+
+# An install that waits for an idle moment, even of an older release, moves on to this one itself:
+# nothing to download or schedule. Old downloads still go.
+for platform in Darwin Linux; do
+  mkdir -p "$tmp/t3-fork/releases/"{oldest,older,old}
+  touch -t 202601010000 "$tmp/t3-fork/releases/oldest"
+  STUB_JOBS="dev.julia.fork.deploy-when-idle-old0000.timer" STUB_UNAME=$platform HOME="$tmp" /bin/bash "$here/pull-deploy.sh"
+  [ ! -e "$tmp/scheduled" ] && [ ! -e "$release" ] || fail "$platform took a release over from the job that waits"
+  [ ! -e "$tmp/t3-fork/releases/oldest" ] && [ -e "$tmp/t3-fork/releases/old" ] || fail "$platform did not prune old downloads"
+done
 
 # A Mac: the tag and VERSION, SHA256SUMS and scripts from GitHub, the darwin archive from the
 # artifacts server.

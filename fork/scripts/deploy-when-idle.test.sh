@@ -2,7 +2,7 @@
 # deploy-when-idle.sh waits, without draining, while the server reports live work;
 # only once it is idle does it start the drain, installing if the drain is idle too
 # and cancelling it otherwise (or installs at once with --now). On a server without
-# the drain it falls back to live-work.sh, failing closed.
+# the drain it falls back to live-work.sh, failing closed. A newer release takes over the wait.
 #   fork/scripts/deploy-when-idle.test.sh
 # Runs the real script against a scratch HOME; gh, curl and launchctl are stubbed
 # as exported functions, which take precedence over the script's fixed PATH.
@@ -46,8 +46,7 @@ gh() {
     *) echo "$STUB_TAG" ;;
   esac
 }
-# The drain answers a peek with $STUB_PEEK, a start with $STUB_START (default: the
-# peek's answer), with HTTP $STUB_DRAIN_CODE, and records each request.
+# The drain records each request. Peek and start use the configured reply, while cancel succeeds.
 curl() {
   case "$*" in
     *--output*)
@@ -62,6 +61,10 @@ curl() {
       { cat; printf '%s\n' "$*"; } >> "$STUB_LOG"
       printf '%s\n%s' "${STUB_START:-$STUB_PEEK}" "$STUB_DRAIN_CODE"
       ;;
+    *'"action": "cancel"'*)
+      { cat; printf '%s\n' "$*"; } >> "$STUB_LOG"
+      printf '{}\n200'
+      ;;
     *fork/fleet/drain*)
       { cat; printf '%s\n' "$*"; } >> "$STUB_LOG"
       printf '%s\n%s' "$STUB_PEEK" "$STUB_DRAIN_CODE"
@@ -69,17 +72,38 @@ curl() {
     *) echo '{"serverVersion": "1.0.0+old"}' ;;
   esac
 }
-launchctl() { :; }
+# A job counts as loaded while its plist is there or its timer is active.
+launchctl() { case "$1" in list) ls "$HOME/Library/LaunchAgents" ;; esac; }
 # uname answers $STUB_UNAME when set, so a run can take the Linux path; systemctl records.
 uname() { if [ -n "${STUB_UNAME:-}" ]; then echo "$STUB_UNAME"; else command uname "$@"; fi; }
-systemctl() { printf '%s\n' "$*" >> "$STUB_LOG.systemctl"; }
+systemctl() {
+  printf '%s\n' "$*" >> "$STUB_LOG.systemctl"
+  case "$*" in
+    *list-units*)
+      ls "$HOME/.config/systemd/user/"*.timer.active 2>/dev/null || true
+      if [[ " $* " != *" --state=active "* ]]; then
+        ls "$HOME/.config/systemd/user/"*.timer.failed 2>/dev/null || true
+      fi
+      ;;
+    *enable*)
+      local timer="$HOME/.config/systemd/user/${@: -1}"
+      if [ "${STUB_ENABLE:-0}" != 0 ]; then
+        touch "$timer.failed"
+        return "$STUB_ENABLE"
+      fi
+      rm -f "$timer.failed"
+      touch "$timer.active"
+      ;;
+    *disable*) rm -f "$HOME/.config/systemd/user/${@: -1}.active" ;;
+  esac
+}
 export -f gh curl launchctl uname systemctl
 export STUB_TAG="$tag" STUB_LOG="$tmp/drain-requests" STUB_SERVED="$served"
 status=0
 fail() { echo "FAIL: $1"; printf 'output:\n%s\n' "$out"; status=1; }
 run() {
   rm -f "$tmp/installed" "$STUB_LOG" "$STUB_LOG.gh"
-  out=$(HOME="$tmp" /bin/bash "$here/deploy-when-idle.sh" "$@" 2>&1)
+  out=$(HOME="$tmp" /bin/bash "${script:-$here/deploy-when-idle.sh}" "$@" 2>&1)
 }
 waiting='{"idle": false, "waitingFor": [{"kind": "subagent", "title": "Audit", "what": "review"}], "notWaitingFor": []}'
 drained='{"idle": true, "waitingFor": [], "notWaitingFor": [{"kind": "monitor", "title": "Deploys", "what": "watch install"}]}'
@@ -138,6 +162,14 @@ plist="$tmp/Library/LaunchAgents/org.example.fork.deploy-when-idle-abc1234.plist
   fail "the scheduled job does not pass the requesting session"
 # The scheduled copy reads its hosts and IDs from a fork.env installed beside it.
 [ -f "$tmp/t3-fork/fork.env" ] || fail "--schedule did not install fork.env beside the job's script"
+# A newer release takes over the wait: the older release's job, which runs the installed copy,
+# schedules it for the same requester and ends, installing nothing.
+mv "$plist" "$tmp/first.plist"
+run --schedule fork-0.9.0-old0000
+[ -f "${plist%abc1234.plist}old0000.plist" ] || fail "the older release was not scheduled"
+script="$tmp/t3-fork/deploy-when-idle.sh" run fork-0.9.0-old0000 --requester claude-session-1
+cmp -s "$plist" "$tmp/first.plist" || fail "a waiting job did not schedule the newer release in its place"
+[ ! -e "${plist%abc1234.plist}old0000.plist" ] && [ ! -e "$tmp/installed" ] || fail "the superseded job did not end quietly"
 mkdir -p "$tmp/Applications/ExternalLauncher.app/Contents/MacOS"
 launcher="$tmp/Applications/ExternalLauncher.app/Contents/MacOS/ExternalLauncher"
 install -m 755 /dev/null "$launcher"
@@ -167,6 +199,16 @@ STUB_UNAME=Linux STUB_PEEK="$drained" STUB_DRAIN_CODE=200 run "$tag"
 grep -qx "$dir/t3-1.0.0+new-linux-x64.tar.gz" "$tmp/installed" 2>/dev/null || fail "Linux did not install the linux-x64 archive"
 [ ! -e "$units/$label.timer" ] && grep -qx -- "--user disable --now $label.timer" "$STUB_LOG.systemctl" ||
   fail "the Linux timer was not retired after the install"
+
+# A newer release takes over the wait there too. If it cannot be scheduled, the older job stays.
+older="${label%abc1234}old0000"
+STUB_UNAME=Linux run --schedule fork-0.9.0-old0000
+STUB_UNAME=Linux STUB_ENABLE=1 script="$tmp/t3-fork/deploy-when-idle.sh" run fork-0.9.0-old0000
+[ -f "$units/$older.timer.active" ] && [ -f "$units/$label.timer.failed" ] ||
+  fail "the Linux job gave up although the newer release could not be scheduled"
+STUB_UNAME=Linux script="$tmp/t3-fork/deploy-when-idle.sh" run fork-0.9.0-old0000
+[ -f "$units/$label.timer.active" ] && [ ! -e "$units/$older.timer" ] ||
+  fail "the Linux job did not retry scheduling the newer release"
 
 # Linux asked the artifacts server, not GitHub, for the newest release.
 [ ! -e "$STUB_LOG.gh" ] || fail "Linux called gh: $(cat "$STUB_LOG.gh")"

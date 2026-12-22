@@ -17,7 +17,7 @@
 # can wait for its deploy. A server without the drain (a release before it, or no
 # ~/.t3/userdata/fork-fleet.json) is checked with live-work.sh instead.
 # There is no timeout: work that stays live keeps the old version running, and every
-# check logs what it waits for and since when. A newer release supersedes this one.
+# check logs what it waits for and since when. A newer release takes this one's place in the wait.
 # --now installs without waiting, cutting off whatever runs. --cancel removes the job
 # and ends its drain, so the server takes new work again.
 set -euo pipefail
@@ -48,11 +48,14 @@ units="$HOME/.config/systemd/user"
 log="$state/logs/${label#"$job_label_prefix".}.log"
 if [ "$action" = schedule ]; then
   # The agent scheduling this, if any: Claude and Codex give their shells their own id.
-  requester="${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-}}"
+  requester="${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-$requester}}"
   # A copy outside any checkout, so the job survives a worktree being removed;
   # a new file, so a job of an earlier tag running the old copy is not disturbed.
-  fork_install -m 600 "$(dirname "$0")/fork.env" "$state/fork.env"
-  fork_install -m 700 "$0" "$state/deploy-when-idle.sh"
+  # The copy schedules too (make_way), and is its own source then.
+  if ! [ "$0" -ef "$state/deploy-when-idle.sh" ]; then
+    fork_install -m 600 "$(dirname "$0")/fork.env" "$state/fork.env"
+    fork_install -m 700 "$0" "$state/deploy-when-idle.sh"
+  fi
   if [ "$fork_platform" = linux-x64 ]; then
     # A timer that starts at once (and at boot, like RunAtLoad) and again 30 s after each run.
     mkdir -p "$units"
@@ -140,13 +143,23 @@ if [ "$action" = cancel ]; then
   echo "Cancelled $tag; the server takes new work again."
   exit 0
 fi
-latest=$(fork_latest_release)
-if [ "$latest" != "$tag" ]; then
-  echo "$(date -u): $latest superseded $tag; not overwriting it."
+# Ends this job because release $1 is newer, and lets that one wait instead. Releases come daily
+# and the daily job installs only on a machine it finds idle, so a busy one would never update.
+# --now asked for this release at once, not for a later one at some idle moment.
+make_way() {
+  echo "$(date -u): $1 superseded $tag; not overwriting it."
   cancel_drain
+  if [ "$now" != 1 ] && ! fork_install_waits "${1##*-}"; then
+    /bin/bash "$0" --schedule "$1" ${requester:+--requester "$requester"} || {
+      echo "$(date -u): Could not schedule $1; trying again at the next run."
+      exit 0
+    }
+  fi
   finish
   exit 0
-fi
+}
+latest=$(fork_latest_release)
+[ "$latest" = "$tag" ] || make_way "$latest"
 dir="$state/releases/$tag"
 if [ ! -f "$dir/VERSION" ]; then
   partial="$dir.partial"
@@ -259,12 +272,7 @@ else
 fi
 # Check again just before restarting: another release may have arrived during download.
 latest=$(fork_latest_release)
-if [ "$latest" != "$tag" ]; then
-  echo "$(date -u): $latest superseded $tag during download; not overwriting it."
-  cancel_drain
-  finish
-  exit 0
-fi
+[ "$latest" = "$tag" ] || make_way "$latest"
 if [ "$now" != 1 ]; then
   if [ "$fallback" = 1 ]; then
     idle "Work started during preflight:" || exit 0
