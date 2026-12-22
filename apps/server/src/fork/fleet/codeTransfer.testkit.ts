@@ -34,6 +34,27 @@ export const write = (path: string, text: string) => NodeFS.writeFileSync(path, 
 export const makeDir = (path: string) => NodeFS.mkdirSync(path);
 export const read = (path: string) => NodeFS.readFileSync(path, "utf8");
 
+/** Runs `work` with a git on PATH that logs each call, to count processes, not milliseconds. */
+export async function countGitCalls<A>(root: string, work: () => Promise<A>) {
+  const bin = NodePath.join(root, "bin");
+  const log = NodePath.join(root, "calls.log");
+  const realGit = NodePath.join(git(root, "--exec-path"), "git");
+  NodeFS.mkdirSync(bin);
+  NodeFS.writeFileSync(
+    NodePath.join(bin, "git"),
+    `#!/bin/sh\necho "$1" >> '${log}'\nexec '${realGit}' "$@"\n`,
+    { mode: 0o755 },
+  );
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}${NodePath.delimiter}${path}`;
+  try {
+    const result = await work();
+    return { result, calls: read(log).trim().split("\n").length };
+  } finally {
+    process.env.PATH = path;
+  }
+}
+
 /** A temporary folder for one test, removed when its scope closes. */
 export const tempRoot = Effect.acquireRelease(
   Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fleet-code-"))),
@@ -61,7 +82,6 @@ export const fleetConfigFor = (userdataDir: string): FleetConfig => ({
   secret: "test-secret",
   hub: false,
   userdataDir,
-  pathMeanings: [],
   mirrorProjects: false,
 });
 

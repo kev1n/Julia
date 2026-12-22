@@ -42,7 +42,7 @@ const EMPTY_CONNECTED_IDS_ATOM = Atom.make<ReadonlyArray<EnvironmentId>>([]).pip
 const EMPTY_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 
 /**
- * The machines `environmentId` links to, by name, while it offers links, plus its fleet's.
+ * The machines `environmentId` links to, by name, while it offers links, and none otherwise.
  * Its agents can read threads there, and so can a client allowed to read threads on it.
  * A `wanted` machine this app is not connected to and the names lack makes them reread.
  */
@@ -54,14 +54,7 @@ export function useLinkedEnvironments(
     environmentId === null ? OFFERS_NO_LINKS_ATOM : offersLinkedEnvironmentsAtom(environmentId),
   );
   const queried = offered ? environmentId : null;
-  // Fork: fleet machines are read without a link, whether or not links are offered.
-  const fleet = useEnvironmentQuery(
-    environmentId === null ? null : peerLinkEnvironment.fleetMachines({ environmentId, input: {} }),
-  );
-  const fleetMachines = fleet.data?.machines;
-  const identities = useAtomValue(
-    offered || (fleetMachines?.length ?? 0) > 0 ? environmentIdentitiesAtom : EMPTY_IDENTITIES_ATOM,
-  );
+  const identities = useAtomValue(offered ? environmentIdentitiesAtom : EMPTY_IDENTITIES_ATOM);
   const links = useEnvironmentQuery(
     queried === null ? null : peerLinkEnvironment.names({ environmentId: queried, input: {} }),
   );
@@ -88,16 +81,13 @@ export function useLinkedEnvironments(
     if (refreshKey !== "") refreshLacking();
   }, [refreshKey]);
   const linkRows = links.data?.links;
-  return useMemo(() => {
-    const offeredLinks = offered && linkRows ? linkRows : [];
-    return offeredLinks.length > 0 || (fleetMachines?.length ?? 0) > 0
-      ? linkedEnvironmentNames({
-          links: offeredLinks,
-          environments: identities,
-          fleet: fleetMachines ?? [],
-        })
-      : EMPTY_LINKED_ENVIRONMENTS;
-  }, [identities, linkRows, offered, fleetMachines]);
+  return useMemo(
+    () =>
+      offered && linkRows && linkRows.length > 0
+        ? linkedEnvironmentNames({ links: linkRows, environments: identities })
+        : EMPTY_LINKED_ENVIRONMENTS,
+    [identities, linkRows, offered],
+  );
 }
 
 /**

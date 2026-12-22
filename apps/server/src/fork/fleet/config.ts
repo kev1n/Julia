@@ -1,16 +1,13 @@
 // oxlint-disable effecttsgo/global-fetch, effecttsgo/node-builtin-import -- talks to fork peers with plain fetch; uses Node built-ins outside the Effect runtime
 /**
  * Fork: fleet settings in `~/.t3/userdata/fork-fleet.json` (mode 600), with `hubUrl`,
- * `selfUrl`, the shared `secret`, `"hub": true` only on the hub machine, and optional
- * `pathMeanings` (`pathMeanings.ts`). Without the file the fleet is off: the tools say so and
- * nothing is published.
+ * `selfUrl`, the shared `secret` and `"hub": true` only on the hub machine. Without the file the
+ * fleet is off: the tools say so and nothing is published.
  */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
-
-import { parsePathMeanings, type PathMeaningRule } from "./pathMeanings.ts";
 
 export interface FleetConfig {
   readonly hubUrl: string;
@@ -18,15 +15,13 @@ export interface FleetConfig {
   readonly secret: string;
   readonly hub: boolean;
   readonly userdataDir: string;
-  readonly pathMeanings: ReadonlyArray<PathMeaningRule>;
   /** `"mirrorProjects": false` keeps this machine out of project mirroring (`projectMirror.ts`). */
   readonly mirrorProjects: boolean;
 }
 
 /**
- * Every server republishes its full snapshot and rescans its active checkouts this often (about
- * 40 to 100 ms per checkout, gitScan.ts). Also the fleet HTTP timeout: an answer older than
- * one heartbeat is superseded anyway.
+ * Every server republishes its full snapshot this often. Also the fleet HTTP timeout: an answer
+ * older than one heartbeat is superseded anyway.
  */
 export const HEARTBEAT_MS = 10_000;
 /** Records turn stale after three missed heartbeats (one late beat is not an outage). */
@@ -41,10 +36,7 @@ export function readFleetConfig(userdataDir: string): FleetConfig | null {
   try {
     const raw = JSON.parse(
       NodeFS.readFileSync(NodePath.join(userdataDir, "fork-fleet.json"), "utf8"),
-    ) as Partial<Omit<FleetConfig, "pathMeanings" | "mirrorProjects">> & {
-      readonly pathMeanings?: unknown;
-      readonly mirrorProjects?: unknown;
-    };
+    ) as Partial<Omit<FleetConfig, "mirrorProjects">> & { readonly mirrorProjects?: unknown };
     if (!raw.hubUrl || !raw.selfUrl || !raw.secret) return null;
     return {
       hubUrl: raw.hubUrl.replace(/\/$/, ""),
@@ -52,7 +44,6 @@ export function readFleetConfig(userdataDir: string): FleetConfig | null {
       secret: raw.secret,
       hub: raw.hub === true,
       userdataDir,
-      pathMeanings: parsePathMeanings(raw.pathMeanings),
       mirrorProjects: raw.mirrorProjects !== false,
     };
   } catch {
