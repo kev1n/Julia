@@ -255,13 +255,14 @@ environment and thread id plus the repository's canonical key; paths are reposit
   those are (`fork.fleetMachines`, cached for a minute). Only reads: sending or launching there
   still takes a link or the fleet tools.
 - Project mirroring (`projectMirror.ts`): a project created on one machine is cloned on the
-  others into their Add-project base folder (`~` when unset), and deleting it deletes it there
-  too, with its threads; folders stay on disk. Machines match projects by repository, so one with
-  no remote is first published as a private GitHub repository, and a non-git folder stays local.
-  A delete goes out only when no other project on that machine has the repository. Requests wait
-  in `fork-project-mirror.json` until the other machine answers (up to 7 days), so a sleeping
-  laptop catches up when it wakes. `"mirrorProjects": false` in `fork-fleet.json` opts a machine
-  out both ways.
+  others into their Add-project base folder (`~` when unset). Machines match projects by
+  repository, so one with no remote is first published as a private GitHub repository, and a
+  non-git folder stays local. Requests wait in `fork-project-mirror.json` until the other machine
+  answers (up to 7 days), so a sleeping laptop catches up when it wakes. `"mirrorProjects": false`
+  in `fork-fleet.json` opts a machine out both ways. Removing a project is never passed on, and a
+  machine asked to by an older server refuses (owner decision, 2026-12-21): a removal erases that
+  machine's threads for good, while the app promises that other machines are not touched. Settings
+  > Projects > **Remove this project everywhere** removes it on every connected machine.
 - Remote subagents (`remoteTasks.ts`): `delegate_task` takes an optional `machine` (label or
   environment id); omitted or this machine means T3's own local child. On another machine the
   child is a subagent thread of the parent: its lineage names the parent (`remoteParentThreadId`

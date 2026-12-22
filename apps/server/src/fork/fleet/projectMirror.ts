@@ -1,8 +1,9 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-date-in-effect, effecttsgo/node-builtin-import -- stamps fork records with wall-clock time; uses Node built-ins outside the Effect runtime
 /**
- * Fork: projects created or deleted on one fleet machine follow on the others, matched by repository
- * (a project with no remote is first published as a private GitHub repo). State persists in
- * `fork-project-mirror.json`; this module's own commands carry `fleet-mirror:` ids and never echo.
+ * Fork: a project created on one fleet machine appears on the others, matched by repository (one
+ * with no remote is first published as a private GitHub repo). Removing a project is never passed
+ * on: it would erase the other machines' threads. State persists in `fork-project-mirror.json`;
+ * this module's own commands carry `fleet-mirror:` ids and never echo.
  */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -60,15 +61,13 @@ const fail = (code: OrchestratorMcpFailure["code"], message: string) =>
 // ── Outbox ──────────────────────────────────────────────────────────────
 
 /** What one machine is asked to do for one repository. */
-export type MirrorRequest =
-  | {
-      readonly action: "create";
-      readonly repoKey: string;
-      readonly remoteUrl: string;
-      readonly title: string;
-      readonly createdAt: number;
-    }
-  | { readonly action: "delete"; readonly repoKey: string; readonly createdAt: number };
+export interface MirrorRequest {
+  readonly action: "create";
+  readonly repoKey: string;
+  readonly remoteUrl: string;
+  readonly title: string;
+  readonly createdAt: number;
+}
 
 export type MirrorDelivery = MirrorRequest & { readonly environmentId: string };
 
@@ -77,7 +76,7 @@ export interface MirrorState {
   readonly cursor: number | null;
   /** Projects created here that still need a finished clone or a remote before they go out. */
   readonly sources: Readonly<Record<string, { readonly createdAt: number }>>;
-  /** One request per machine and repository; a later create or delete replaces an earlier one. */
+  /** One request per machine and repository; a later one replaces an earlier one. */
   readonly deliveries: Readonly<Record<string, MirrorDelivery>>;
 }
 
@@ -85,12 +84,18 @@ const EMPTY_STATE: MirrorState = { cursor: null, sources: {}, deliveries: {} };
 
 const statePath = (userdataDir: string) => NodePath.join(userdataDir, "fork-project-mirror.json");
 
+export function parseState(text: string): MirrorState {
+  const stored = JSON.parse(text) as Partial<MirrorState>;
+  // A removal queued before this version would still erase a sleeping machine's threads.
+  const deliveries = Object.entries(stored.deliveries ?? {}).filter(
+    ([, delivery]) => delivery.action === "create",
+  );
+  return { ...EMPTY_STATE, ...stored, deliveries: Object.fromEntries(deliveries) };
+}
+
 function readState(userdataDir: string): MirrorState {
   try {
-    return {
-      ...EMPTY_STATE,
-      ...(JSON.parse(NodeFS.readFileSync(statePath(userdataDir), "utf8")) as Partial<MirrorState>),
-    };
+    return parseState(NodeFS.readFileSync(statePath(userdataDir), "utf8"));
   } catch {
     return EMPTY_STATE;
   }
@@ -153,34 +158,24 @@ function isOccupied(path: string): boolean {
 const remoteUrlOf = (identity: RepositoryIdentity) =>
   identity.origin?.remoteUrl ?? identity.locator.remoteUrl;
 
-type ProjectLifecycleEvent = Extract<
-  ApplicationStoredEvent,
-  { readonly type: "project.created" | "project.deleted" }
->;
+type ProjectCreatedEvent = Extract<ApplicationStoredEvent, { readonly type: "project.created" }>;
 
-const isProjectLifecycleEvent = (event: ApplicationStoredEvent): event is ProjectLifecycleEvent =>
-  "type" in event && (event.type === "project.created" || event.type === "project.deleted");
+const isProjectCreatedEvent = (event: ApplicationStoredEvent): event is ProjectCreatedEvent =>
+  "type" in event && event.type === "project.created";
 
 const repoKeyOf = (shell: OrchestrationProjectShell) =>
   shell.repositoryIdentity ? repositoryGroupingKeyOf(shell.repositoryIdentity) : null;
 
 // ── Wire ────────────────────────────────────────────────────────────────
 
-const PeerMirror = Schema.Union([
-  Schema.Struct({
-    action: Schema.Literal("create"),
-    machine: Schema.String,
-    repoKey: Schema.String,
-    remoteUrl: Schema.String,
-    title: Schema.String,
-  }),
-  Schema.Struct({
-    action: Schema.Literal("delete"),
-    machine: Schema.String,
-    repoKey: Schema.String,
-  }),
-]);
-const decodePeerMirror = Schema.decodeUnknownEffect(PeerMirror);
+const PeerMirror = Schema.Struct({
+  action: Schema.Literal("create"),
+  machine: Schema.String,
+  repoKey: Schema.String,
+  remoteUrl: Schema.String,
+  title: Schema.String,
+});
+export const decodePeerMirror = Schema.decodeUnknownEffect(PeerMirror);
 
 type PeerReply =
   | { readonly ok: true; readonly result: unknown }
@@ -255,19 +250,6 @@ export const makePeerHandlers = Effect.gen(function* () {
       Effect.mapError(() => fail("invalid_request", "Invalid project mirror request.")),
     );
     const existing = yield* projectsOf(s, input.repoKey);
-    if (input.action === "delete") {
-      for (const project of existing) {
-        yield* s.projects
-          .delete({
-            commandId: mirrorCommand("delete", project.id),
-            projectId: project.id,
-            force: true,
-          })
-          .pipe(Effect.mapError((error) => fail("orchestration_error", error.message)));
-        yield* s.clones.discard(project.id);
-      }
-      return { deleted: existing.length };
-    }
     if (existing.length > 0) return { status: "exists" as const };
 
     const settings = yield* s.settings.getSettings.pipe(Effect.orElseSucceed(() => null));
@@ -298,7 +280,7 @@ export const makePeerHandlers = Effect.gen(function* () {
         });
         return { status: "cloning" as const, workspaceRoot: started.cwd };
       }
-      // A folder left by an earlier delete is the same repository: register it again.
+      // A folder left by a removed project is the same repository: register it again.
       const there = yield* s.resolver.resolve(expandHome(destinationPath), { refresh: true });
       if (there !== null && repositoryGroupingKeyOf(there) === input.repoKey) {
         yield* s.projects
@@ -486,44 +468,15 @@ export const runMirror = Effect.gen(function* () {
     ),
   );
 
-  const onEvent = Effect.fn("projectMirror.onEvent")(function* (event: ProjectLifecycleEvent) {
+  const onEvent = Effect.fn("projectMirror.onEvent")(function* (event: ProjectCreatedEvent) {
     if (!isMirrorCommand(event.commandId) && fleetConfig()?.mirrorProjects !== false) {
-      if (event.type === "project.created") {
-        const id = event.payload.projectId;
-        yield* update((state) => ({
-          ...state,
-          sources: { ...state.sources, [id]: { createdAt: Date.now() } },
-        }));
-      } else {
-        yield* queueDelete(event.payload.projectId);
-      }
+      const id = event.payload.projectId;
+      yield* update((state) => ({
+        ...state,
+        sources: { ...state.sources, [id]: { createdAt: Date.now() } },
+      }));
     }
     seen = event.sequence;
-  });
-
-  /** A deleted project goes out only when no other project here still checks out its repository. */
-  const queueDelete = Effect.fn("projectMirror.queueDelete")(function* (projectId: ProjectId) {
-    const project = Option.getOrUndefined(
-      yield* s.projects.getById(projectId, { includeDeleted: true }),
-    );
-    yield* update((state) => {
-      const { [projectId]: _pending, ...sources } = state.sources;
-      return { ...state, sources };
-    });
-    if (project === undefined) return;
-    const identity =
-      project.repositoryIdentity ?? (yield* s.resolver.resolve(project.workspaceRoot));
-    if (identity === null) return;
-    const repoKey = repositoryGroupingKeyOf(identity);
-    if ((yield* projectsOf(s, repoKey)).length > 0) return;
-    const targets = yield* peers;
-    yield* update((state) =>
-      enqueue(
-        state,
-        targets.map((peer) => peer.environmentId),
-        { action: "delete", repoKey, createdAt: Date.now() },
-      ),
-    );
   });
 
   yield* update((state) => ({ ...state, cursor: start }));
@@ -531,10 +484,10 @@ export const runMirror = Effect.gen(function* () {
     .streamProjectedApplicationEvents({
       afterSequence: start,
       project: (event) => event,
-      filter: isProjectLifecycleEvent,
+      filter: isProjectCreatedEvent,
     })
     .pipe(
-      Stream.filter(isProjectLifecycleEvent),
+      Stream.filter(isProjectCreatedEvent),
       Stream.runForEach((event) =>
         onEvent(event).pipe(
           Effect.catchCause((cause) =>
