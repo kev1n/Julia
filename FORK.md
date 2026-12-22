@@ -415,6 +415,9 @@ resumed them for an hour.
   waits for the next day while `live-work.sh` prints anything; when it prints nothing it
   schedules the `deploy-when-idle.sh` job, which drains before installing. There is no timeout:
   every check logs what it waits for and since when (`~/t3-fork/logs/deploy-when-idle-<sha>.log`).
+  A newer release takes a waiting job's place (`make_way`): releases come daily, so a machine busy
+  at every 05:45 check would otherwise lose each wait and never update (four of six on 2026-12-22).
+  While a job waits, `pull-deploy.sh` only prunes old downloads and leaves the release to it.
   A dev server left running holds the deploy until it stops, which is the same rule. Restarts
   started by hand (`rollback.sh`, the in-app Update, `deploy-when-idle.sh --now`) and the
   watchdog's (a hung or runaway server cannot drain) do not wait.
@@ -944,7 +947,7 @@ every Mac 05:45 <prefix>.deploy ~/t3-fork/pull-deploy.sh
 any Mac, on demand  <prefix>.deploy-when-idle-<sha>  ~/t3-fork/deploy-when-idle.sh
              fork/scripts/deploy-when-idle.sh --schedule <release tag> waits until nothing is
              live (checked every 30 s, logged), drains the server for the restart and installs
-             that release, then removes itself; a newer release supersedes it
+             that release, then removes itself; a newer release takes its place in the wait
 every Mac every 60 s <prefix>.watchdog ~/t3-fork/watchdog.sh
              restarts the T3 service after 3 failed localhost health checks (counted once the
              process has answered since it started) or above 12 GB RSS, first saving a 5 s `sample` to ~/t3-fork/logs/watchdog-sample-*.txt

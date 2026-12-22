@@ -26,6 +26,16 @@ fi
 
 tag=$(fork_latest_release) || exit 1
 [ -n "$tag" ] || { echo "no release"; exit 0; }
+# Keeps the downloads of the newest release and the one before it.
+prune_downloads() {
+  ls -1dt "$state/releases"/*/ 2>/dev/null | tail -n +3 | xargs rm -rf
+}
+# A job that waits for an idle moment moves on to each newer release and downloads it itself.
+if fork_install_waits; then
+  echo "an install already waits for an idle moment; $tag is left to it"
+  prune_downloads
+  exit 0
+fi
 dir="$state/releases/$tag"
 if [ ! -f "$dir/VERSION" ]; then
   rm -rf "$dir.partial"
@@ -61,5 +71,4 @@ fi
 if fork_desktop_installed && [ "$(cat "$state/desktop-version" 2>/dev/null)" != "$version" ]; then
   "$scripts/install-desktop.sh" "$(ls "$dir"/T3-Code-*-arm64.zip)" && echo "$version" > "$state/desktop-version"
 fi
-# Keep the downloads of this release and the one before it.
-ls -1dt "$state/releases"/*/ 2>/dev/null | tail -n +3 | xargs rm -rf
+prune_downloads
