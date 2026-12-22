@@ -331,7 +331,6 @@ export const make = Effect.gen(function* () {
       htmlPreviewTheme: true,
       agentFeedback: true,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
-      chatStripCascade: true,
     },
   };
 
