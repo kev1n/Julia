@@ -1,7 +1,8 @@
 #!/bin/bash
 # sync.sh in a scratch upstream and fork, with the checks, builds, agent chat and gh stubbed:
 # it follows numbered releases, survives a broken upload, continues an unfinished auto-fix run
-# the next day, folds many commits, and opens the issue even when its first fetch fails.
+# the next day, ships although a commit is merged meanwhile, folds many commits, and opens the
+# issue even when its first fetch fails.
 #   fork/scripts/sync.test.sh
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -47,7 +48,8 @@ mkdir -p fork/scripts
 install -m 755 "$here"/{sync,autofix,autofix-guards,prune-autofix,fold}.sh fork/scripts/ && cp "$here/fork.env" fork/scripts/
 stub() { printf '#!/bin/bash\n%s\n' "$2" > "fork/scripts/$1" && chmod +x "fork/scripts/$1"; }
 stub checks.sh '[ ! -f broken.txt ]'
-stub build.sh 'mkdir -p "$2" && cd "$2" && echo "$1" > VERSION && touch "t3-$1-darwin-arm64.tar.gz" "t3-$1-linux-x64.tar.gz" "T3-Code-$1-arm64.zip"'
+stub build.sh 'mkdir -p "$2" && cd "$2" && echo "$1" > VERSION && touch "t3-$1-darwin-arm64.tar.gz" "t3-$1-linux-x64.tar.gz" "T3-Code-$1-arm64.zip"
+[ ! -f "$STUB_TMP/during-build" ] || /bin/bash "$STUB_TMP/during-build"'
 stub build-mobile.sh 'exit 0'
 stub boot-check.sh 'exit 0'
 stub latest-release.sh 'exit 0'
@@ -113,6 +115,16 @@ echo 'cd "$1" && git rm -q broken.txt && git commit -q --amend --allow-empty --n
 tomorrow && sync
 published || fail "the fix on the same release was not published"
 case "$out" in *"$run/worktree"*) ;; *) fail "the fix on the same release started over" ;; esac
+
+# A commit merged while the job builds costs neither that release nor the commit.
+git clone -q "$tmp/origin.git" "$tmp/merger"
+echo 'cd "$STUB_TMP/merger" && echo late > late.txt && git add -A && git commit -qm "merged meanwhile" && git push -q origin main' > "$tmp/during-build"
+git fetch -q origin && git checkout -q -B main origin/main && commit extra.txt again 'another fork fix' && git push -q origin main
+git -C "$tmp/merger" pull -q
+sync
+published || fail "a commit merged during the build threw the release away"
+[ "$(git -C "$tmp/origin.git" show main:late.txt)" = late ] || fail "the release dropped a commit merged meanwhile"
+find "$tmp/during-build" -delete
 
 # Past 40 commits the fork's commits become one per area, with the same content.
 git fetch -q origin && git checkout -q -B main origin/main

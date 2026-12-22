@@ -215,10 +215,11 @@ if $dry_run; then
   git reset -q --hard "$before"
   exit 0
 fi
-# A push that arrived although its answer was lost counts: another try would find the branch moved.
+# A branch that already holds this build counts as pushed: the push arrived and only its answer was
+# lost, or somebody merged a commit on top while the build ran, which the next run ships.
 upload() { # <remote> <force option>
-  git push -q "$2" "$1" "HEAD:refs/heads/$fork_branch" ||
-    [ "$(git ls-remote "$1" "refs/heads/$fork_branch" 2>/dev/null | cut -f1)" = "$(git rev-parse HEAD)" ]
+  git push -q "$2" "$1" "HEAD:refs/heads/$fork_branch" && return 0
+  git fetch -q "$1" "refs/heads/$fork_branch" && git merge-base --is-ancestor HEAD FETCH_HEAD
 }
 retry upload origin "--force-with-lease=$fork_branch:$before" || fail "Push of the rebased branch failed."
 # A release can only target a commit its repository has, so a separate fork_repo gets the branch too.
