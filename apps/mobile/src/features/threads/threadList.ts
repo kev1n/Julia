@@ -75,6 +75,7 @@ import {
   orderByThreadTriage,
   stripTriageOf,
   type ThreadTriageGroup,
+  waitingAsks,
 } from "@t3tools/client-runtime/state/thread-triage-order";
 import {
   folderStageHeadings,
@@ -364,6 +365,8 @@ export interface ThreadListItem {
       `groupWorkspaceChatSessions`). One entry for an untabbed thread; `thread`
       is the selected tab, else the most recently sent one. */
   readonly tabs: ReadonlyArray<EnvironmentThreadShell>;
+  /** Fork: what a row under "Waiting on you" asks, on a line under its title. */
+  readonly asks?: ReturnType<typeof waitingAsks>;
 }
 
 export interface ThreadListLayout {
@@ -489,6 +492,7 @@ export function threadListRowsAreEqual(
         previous.item.snoozed === item.item.snoozed &&
         previous.item.pinned === item.item.pinned &&
         sameTabs(previous.item.tabs, item.item.tabs) &&
+        previous.item.asks === item.item.asks &&
         previous.item.wokeAt === item.item.wokeAt &&
         previous.snoozeWakeLabelText === item.snoozeWakeLabelText &&
         previous.timeLabel === item.timeLabel &&
@@ -1006,6 +1010,7 @@ export function buildThreadListItems(input: {
         wokeAt: shape.variant !== "slim" ? resolveThreadListWokeAt(thread, { now }) : null,
         isLast: false,
         tabs: tabsOf(thread),
+        asks: section === "active" ? waitingAsks(rowTriageOf(thread)) : undefined, // Fork
       });
     }
   };

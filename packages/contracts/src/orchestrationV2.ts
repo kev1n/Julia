@@ -3813,9 +3813,13 @@ export const OrchestrationV2Command = Schema.Union([
     tabClosedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
     /** Its agent's catalog of the thread (fork). Neither field counts as activity. */
     triage: Schema.optional(ThreadTriage),
-    /** Move a cataloged thread's stage to `to` only while it is one of `from`, keeping its levels (fork). */
+    /** Move a cataloged thread's stage to `to` only while it is one of `from`, keeping its levels, and its `needs` unless given (fork). */
     triageStageMove: Schema.optional(
-      Schema.Struct({ from: Schema.Array(ThreadTriageStage), to: ThreadTriageStage }),
+      Schema.Struct({
+        from: Schema.Array(ThreadTriageStage),
+        to: ThreadTriageStage,
+        needs: ThreadTriage.fields.needs,
+      }),
     ),
     triageNudgedAt: Schema.optional(IsoDateTime),
     /** Link (object) or unlink (null) a pull request; absent leaves it unchanged. */

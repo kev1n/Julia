@@ -82,6 +82,34 @@ describe("phone thread list stages", () => {
     ]);
   });
 
+  it("shows what a thread asks in Waiting on you only, from the tab that put its row there", () => {
+    const asking = {
+      ...triage("waiting_on_user"),
+      needs: [{ kind: "money", text: "Approve it?" }],
+    };
+    const chat = [
+      thread("tab-1", "p", { triage: triage("done") }),
+      thread("tab-2", "p", { chatGroupId: ThreadId.make("tab-1"), triage: asking }),
+    ];
+    const asks = (selectedThreadKey: string) =>
+      buildThreadListItems({
+        threads: [
+          ...chat,
+          thread("pin", "p", { pinnedAt: NOW, triage: asking }),
+          thread("woken", "p", { triage: { ...asking, stage: "doing" } }),
+        ],
+        environmentId,
+        searchQuery: "",
+        now: NOW,
+        selectedThreadKey,
+      }).items.map((item) => [item.thread.id, item.asks]);
+    expect(asks(`${environmentId}:tab-1`)).toEqual([
+      ["pin", undefined],
+      ["tab-1", asking.needs],
+      ["woken", undefined],
+    ]);
+  });
+
   it("lists Waiting below Uncataloged", () => {
     const withLater = [...threads, thread("later-p", "p", { triage: triage("waiting", "high") })];
     const later = buildThreadListItems({

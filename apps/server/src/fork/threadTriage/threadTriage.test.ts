@@ -3,13 +3,16 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   ScheduledTaskId,
   ThreadId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -24,6 +27,7 @@ import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -32,6 +36,7 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { askToSplit, splitRequest } from "./threadLength.ts";
 import * as TriageTool from "./triageTool.ts";
 import { needsTriageNudge, nudge, TRIAGE_NUDGE_TEXT } from "./triageNudge.ts";
 
@@ -244,10 +249,120 @@ it.layer(layerTest)("thread triage", (it) => {
     }),
   );
 
+  /** The user's prompts, one run each, a second apart; `extra` makes them something else. */
+  const prompts = (
+    threadId: ThreadId,
+    ids: ReadonlyArray<number>,
+    extra: Partial<OrchestrationV2ConversationMessage> = {},
+  ) =>
+    Effect.gen(function* () {
+      const events = ids.map((id): OrchestrationV2DomainEvent => {
+        const at = DateTime.makeUnsafe(id * 1_000);
+        const messageId = MessageId.make(`${threadId}:prompt:${id}`);
+        return {
+          id: EventId.make(messageId),
+          type: "message.updated",
+          threadId,
+          occurredAt: at,
+          payload: {
+            id: messageId,
+            threadId,
+            runId: RunId.make(`${threadId}:run:${id}`),
+            nodeId: null,
+            role: "user",
+            text: `prompt ${id}`,
+            attachments: [],
+            streaming: false,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: at,
+            updatedAt: at,
+            ...extra,
+          },
+        };
+      });
+      yield* (yield* EventSink.EventSinkV2).write({ events });
+    });
+  const upTo = (last: number, first = 1) =>
+    Array.from({ length: last - first + 1 }, (_, index) => first + index);
+  /** The run that answered prompt `id` completes; returns every request to split so far. */
+  const splitsAfter = (threadId: ThreadId, id: number) =>
+    Effect.gen(function* () {
+      yield* askToSplit({
+        type: "run.updated",
+        payload: { id: RunId.make(`${threadId}:run:${id}`), threadId, status: "completed" },
+      } as Extract<OrchestrationV2DomainEvent, { readonly type: "run.updated" }>);
+      const { messages } = yield* readThread(threadId);
+      return messages.flatMap((message) =>
+        message.creationSource === "server" ? [message.text] : [],
+      );
+    });
+
+  it.effect("asks to split a thread once at every 25th prompt the user typed", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("triage-length");
+      yield* createThread(threadId);
+      yield* prompts(threadId, upTo(24));
+      yield* prompts(threadId, [101], {
+        creationSource: "mobile",
+        text: " /compact keep the plan",
+      });
+      yield* prompts(threadId, [102], { scheduledTaskId: ScheduledTaskId.make("task") });
+      yield* prompts(threadId, [103], { createdBy: "agent" });
+      // Resume sends an empty message in the user's name.
+      yield* prompts(threadId, [104], {
+        text: "",
+        notification: { source: { kind: "system" }, outcome: "updated", summary: "Resumed thread" },
+      });
+      assert.deepEqual(yield* splitsAfter(threadId, 24), []);
+
+      yield* prompts(threadId, [25], { creationSource: "mobile" });
+      // Only the end of a run that answered such a prompt asks.
+      assert.deepEqual(yield* splitsAfter(threadId, 102), []);
+      assert.deepEqual(yield* splitsAfter(threadId, 25), [splitRequest(25)]);
+      yield* prompts(threadId, [26]);
+      yield* splitsAfter(threadId, 25);
+      assert.deepEqual(yield* splitsAfter(threadId, 26), [splitRequest(25)]);
+
+      // Past several multiples at once: one message, for the highest.
+      yield* prompts(threadId, upTo(80, 27));
+      assert.deepEqual(yield* splitsAfter(threadId, 80), [splitRequest(25), splitRequest(80)]);
+      assert.lengthOf(yield* splitsAfter(threadId, 80), 2);
+    }),
+  );
+
+  it.effect("never asks to split a thread a scheduled task started or one the user parked", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const scheduled = ThreadId.make("triage-length-scheduled");
+      yield* createThread(scheduled);
+      yield* prompts(scheduled, [0], { scheduledTaskId: ScheduledTaskId.make("task") });
+      yield* prompts(scheduled, upTo(25));
+      assert.deepEqual(yield* splitsAfter(scheduled, 25), []);
+
+      const settled = ThreadId.make("triage-length-settled");
+      yield* createThread(settled);
+      yield* prompts(settled, upTo(25));
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("settle-long-thread"),
+        threadId: settled,
+      });
+      assert.deepEqual(yield* splitsAfter(settled, 25), []);
+    }),
+  );
+
   it.effect("t3_thread_triage records the catalog on the thread", () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("triage-tool");
       yield* createThread(threadId);
+      // What an earlier run asked goes with the catalog it replaces.
+      yield* (yield* Orchestrator.OrchestratorV2).dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("triage-tool-asked"),
+        threadId,
+        triage: { ...triage, needs: [{ kind: "money", text: "Approve it?" }] },
+      });
       const server = yield* McpServer.McpServer;
       const scope: McpInvocationContext.McpInvocationScope = {
         environmentId: EnvironmentId.make("triage-environment"),

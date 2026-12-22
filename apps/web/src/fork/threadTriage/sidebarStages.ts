@@ -123,12 +123,14 @@ type KeyedItem =
       readonly key: string;
       readonly section: string;
       readonly triageRank?: number | undefined;
+      readonly hasAsk?: boolean;
     };
 
 /**
  * One list item's part of the key the sidebar keeps its list by. A row's rank
  * and a heading's stage are in it, so a changed catalog replaces the list the
- * drag checks read even when the order stays the same.
+ * drag checks read even when the order stays the same. So is a row's ask line,
+ * whose height the list's motion has to measure again.
  */
 export const sidebarListItemKey = (item: KeyedItem): string =>
   item.kind === "marker"
@@ -137,4 +139,4 @@ export const sidebarListItemKey = (item: KeyedItem): string =>
       : `${item.marker}:${item.projectKey ?? ""}:${item.stage}`
     : `${item.section}:${item.key}${
         item.kind === "thread" && item.triageRank !== undefined ? `:${item.triageRank}` : ""
-      }`;
+      }${item.kind === "thread" && item.hasAsk ? ":ask" : ""}`;

@@ -44,11 +44,14 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { useEnvironmentScope } from "../../state/session";
 import { useSidebarSortableRow } from "./SidebarThreadRow";
 import { TriageMarker } from "../../fork/threadTriage/TriageMarker";
+import { ASK_ROW_CLASS_NAME, AskLine } from "../../fork/threadTriage/AskLine";
 
 type SidebarTabSessionRowProps = {
   session: WorkspaceChatSession;
   // Fork: the session's most pressing tab's catalog, as the sort uses it (fork/threadTriage).
   triage?: ThreadTriage | null;
+  // Fork: what that tab asks, as on SidebarThreadRow (fork/threadTriage).
+  asks?: ThreadTriage["needs"];
   sortable?: SidebarSortableBag | undefined;
   dragPreview?: boolean;
   dimmed?: boolean;
@@ -223,6 +226,7 @@ export function SidebarTabSessionRow(props: SidebarTabSessionRowProps) {
       <div
         className={cn(
           "group/session relative flex h-9 items-center gap-1 rounded-md",
+          props.asks && ASK_ROW_CLASS_NAME,
           isSelected
             ? "bg-sidebar-row-active ring-1 ring-inset ring-ring/40"
             : props.isActive || childSelected
@@ -268,6 +272,7 @@ export function SidebarTabSessionRow(props: SidebarTabSessionRowProps) {
                       ? gt`${{ title: session.title }}, ${{ count: session.chats.length }} chat tabs, ${{ status }}`
                       : gt`${{ title: session.title }}, ${{ count: session.chats.length }} chat tabs`
                   }
+                  aria-description={props.asks?.[0]?.text}
                   onClick={(event) => {
                     if (props.wokeAt && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
                       props.onAcknowledgeWoke?.(threadRef, props.wokeAt);
@@ -325,6 +330,7 @@ export function SidebarTabSessionRow(props: SidebarTabSessionRowProps) {
               >
                 {trailingLabel}
               </span>
+              <AskLine asks={props.asks} />
             </TooltipTrigger>
             <TooltipPopup>
               <T>

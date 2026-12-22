@@ -7,6 +7,7 @@ import {
   toSortableTimestamp,
 } from "./threadSort.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
+import { waitingAsks } from "./threadTriageOrder.ts";
 
 type WorkingThreadInput = Pick<
   EnvironmentThreadShell,
@@ -18,11 +19,14 @@ type WorkingThreadInput = Pick<
   | "latestRun"
   | "runtime"
   | "remoteWorking"
+  | "triage"
 >;
 
 export function isThreadWorking(thread: WorkingThreadInput): boolean {
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return false;
   if (thread.pendingSubagentRequest != null) return false;
+  // Fork: what it asks needs the user, whatever work goes on (threadTriageOrder.ts).
+  if (waitingAsks(thread.triage)) return false;
   if (thread.remoteWorking) return true;
   if (!threadRuntimeIsActive(thread.runtime) && thread.runtime?.status !== "idle") return false;
   const run = thread.latestRun;

@@ -195,6 +195,9 @@ it("renews the kept sidebar list when a row's catalog changes but its order does
   expect(
     keyOf([{ kind: "marker", marker: "stage-header", projectKey: "a", stage: "doing" }]),
   ).not.toBe(keyOf([{ kind: "marker", marker: "stage-header", projectKey: "a", stage: "done" }]));
+  // An ask makes the row a line taller, which moves the rows below it.
+  const asking = { kind: "thread", key: "one", section: "active", triageRank: 0 } as const;
+  expect(keyOf([{ ...asking, hasAsk: true }])).not.toBe(keyOf([asking]));
 });
 
 describe("collapsing a stage group in a project folder", () => {
