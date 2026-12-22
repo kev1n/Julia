@@ -63,6 +63,7 @@ const decodePlace = Schema.decodeUnknownEffect(
       repoKey: Schema.String,
       providerInstanceId: Schema.optional(Schema.String),
       driver: Schema.optional(Schema.String),
+      among: Schema.optional(Schema.Array(Schema.String)),
     }),
     Schema.Struct({ release: Schema.String }),
   ]),

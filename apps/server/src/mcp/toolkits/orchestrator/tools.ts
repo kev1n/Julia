@@ -102,7 +102,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start one child agent with only `task`. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`. Leave `runtimeMode` unset: delegated tasks never run in approval-required or auto-accept-edits. `machine:'auto'` for builds, tests, gates, dev servers and screenshots: the fleet runs it on a machine with headroom from this checkout's exact code, uncommitted edits included, and its result names the ref holding its work; if every machine is under pressure, wait or run the work one task at a time. `machine` with a label from `t3_fleet_list` only when the user names one or the task needs that machine; that child starts in a fresh worktree of the base branch without this checkout's uncommitted or unpushed work, so make its task self-contained. Either nests under this thread and wakes it the same way; its taskId starts with fleet:.",
+    "Start one child agent with only `task`. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`. Leave `runtimeMode` unset: delegated tasks never run in approval-required or auto-accept-edits. `machine:'auto'` for builds, tests, gates, dev servers and screenshots: the fleet runs it on a machine with headroom from this checkout's exact code, uncommitted edits included, and its result names the ref holding its work; if every machine is under pressure, wait or run the work one task at a time. `machine` with a label from `t3_fleet_list` only when the user names one or the task needs that machine; that child starts from the base branch without this checkout's uncommitted or unpushed work, so its task must stand alone. Either nests under this thread and wakes it the same way.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
@@ -239,7 +239,7 @@ const RequestSecretTool = Tool.make("request_secret", {
 
 const CreateThreadsTool = Tool.make("create_threads", {
   description:
-    "Create new top-level threads in this checkout. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit. Only when the user asks for separate threads, or for independent work whose outcome nobody needs: the caller gets no notice when they finish, so use `delegate_task` (with `machine` for another Mac) when the result matters.",
+    "Create new top-level threads in this checkout. Not delegation. One thread, many, or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit. Only when the user asks for separate threads, or for independent work whose outcome nobody needs (no notice when they finish); else `delegate_task`.",
   parameters: OrchestratorMcpCreateThreadsInput,
   success: OrchestratorMcpCreateThreadsResult,
   failure: OrchestratorMcpFailure,

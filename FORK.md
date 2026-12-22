@@ -15,12 +15,13 @@ Without them the features that need them are off, never broken.
 
 **Auto placement** (`apps/web/src/fork/autoPlacement/`, `packages/shared/src/machineChoice.ts`). New threads default to Auto. Auto picks the machine
 (eligible: connected, has the project, the draft's provider instance usable there, Auto preference
-not "Manual only"; laptops stay out until their preference is set) by most available memory, then
-fewest running threads, then most free disk. Each machine keeps its own preference in its server
+not "Manual only"; laptops stay out until their preference is set) with the fewest running threads
+for its size (threads there, plus this one, divided by total memory, so a 40 GB machine takes a bit
+over twice a 17 GB one's share), then by most available memory, then most free disk. Each machine keeps its own preference in its server
 settings (`autoWeight`; Settings > Connections writes it on that machine), so the fleet hub reads
-the same value when it places agents' delegated tasks (Remote subagents, below); preferences saved
+the same value when it places agents' tasks and threads (Remote subagents, below); preferences saved
 per client before this are not carried over. The composer's existing machine chip names the machine
-(`studio-b`), and its tooltip says why (`Auto chose studio-b: most free memory`). With no eligible
+(`studio-b`), and its tooltip says why (`Auto chose studio-b: fewest agents for its size`). With no eligible
 machine the chip says so and sending asks you to pick one.
 
 **Codex default** (`apps/server/src/fork/codexDefaults.ts`). Codex's catalog marks GPT-6.2-Sol as
@@ -246,12 +247,13 @@ which threads work on the same code. Archived threads and subagents are not in i
   instances usable in the project a child would start in, as the composer judges them with that
   project's settings, and `snapshot-v1`). The hub admits a machine whose heartbeat is fresh, whose
   weight is above 0, whose project of the repository has the provider, that speaks
-  `snapshot-v1`, and whose memory and CPU grades are both `none`; with none admitted the call
+  `snapshot-v1`, whose memory and CPU grades are both `none`, and whose IO grade is not `severe`
+  (CI alone makes it `elevated`); with none admitted the call
   fails ("every machine is under pressure") and the agent waits or runs the work one task at a
-  time. Admitted machines rank by
-  available memory shared among the children reserved there and not yet reported (memory divided
-  by reservations plus one), then fewest busy CI jobs, then fewest running agents plus those
-  reservations, then most free disk. A reservation is made at once, so a burst spreads instead of
+  time. Admitted machines rank by a fair share: fewest agents for their size (running agents, plus
+  the children reserved there and not yet reported, plus one, divided by total memory in whole
+  GiB), then available memory divided by those reservations plus one, then fewest busy CI jobs,
+  then most free disk. A reservation is made at once, so a burst spreads instead of
   sharing one winner between heartbeats; it stops counting when that machine's snapshot lists the
   child (launched, so its own load counts it), and ends when the parent releases it after a
   failed start, when a fresh snapshot of that machine no longer lists the child (as starting or
@@ -278,6 +280,26 @@ which threads work on the same code. Archived threads and subagents are not in i
   fetch. A child whose working tree cannot be snapshotted (a merge conflict) still sends its
   committed tip; with nothing to hold, its result stays undelivered and reading it shows why.
   Cancelling an Auto task lets go of the code held for it.
+
+- Auto for launched threads (`launchPlacement.ts`): a thread's `t3_thread_launch` without
+  `environmentId`, for a new worktree of a branch on the primary remote, is placed by the same
+  `hub/place`, among this machine and those it has a link to that allows the thread's mode. On
+  another machine it goes over that link like a launch with its `environmentId` (so with the
+  caller's modes and thread group), in the first project of the same repository, with the caller's
+  model and options, from the remote's current branch; the result names the `machine`, and its
+  `environmentId` when it is another one. What needs this machine stays here: `root`,
+  `existing_worktree`, a base that is not on that remote, named `repositories`, `scratch`,
+  attachments, delegated and workflow launches, a caller with its own tool switches (they name this
+  machine's servers and skills), one started over a link below full access (it may not use this
+  machine's links), and `create_threads`, which shares the caller's checkout. An `environmentId`,
+  this machine's own included, is always obeyed. With every machine that could take it under
+  pressure the launch fails and says to start it later or to pass `environmentId`; without a fleet,
+  links or an answer from the hub, or when no machine on Auto has the project and provider, it
+  starts here. The server remembers where each `clientRequestId` went before it launches, so a retry
+  goes to the same machine after the reservation is gone, and that machine replays the first launch.
+  That memory ends with the process, as the caller's provider session does, which scopes the key.
+  No snapshot lists a launched thread's placement key, so its reservation ends after the staleness
+  window, and until then the thread may count twice.
 
 - Permissions: fleet servers authenticate each other with a shared secret in
   `~/.t3/userdata/fork-fleet.json` (mode 600, never in git; see Configuration). The
@@ -718,6 +740,12 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `task_status` and `task_cancel` hand remote tasks to `fork/fleet/remoteTasks.ts` (`machine:
   "auto"` to its `delegateAuto`); the tool descriptions mention `machine` and `"auto"`;
   `orchestrator_capabilities` takes a `machine` too.
+- `apps/server/src/mcp/McpToolAccess.ts`: `afterForwarding` takes `placed`, which picks where a call
+  without `environmentId` runs; `apps/server/src/mcp/toolkits/project/handlers.ts` passes
+  `fork/fleet/launchPlacement.ts` for `t3_thread_launch`, whose result gains `machine` and
+  `environmentId` (`tools.ts`, with the description); tests in `handlers.test.ts`.
+- `apps/server/src/peer/RemoteDelegation.ts`: `inheritedLaunch`, the project and model such a launch
+  starts with there, from the project lookup and option rule that `delegate` uses.
 - `apps/server/src/mcp/OrchestratorMcpService.ts`: exports `taskStatusForRun`.
 - `packages/contracts/src/orchestrationV2.ts`, `apps/server/src/orchestration-v2/ThreadLaunchService.ts`,
   `Orchestrator.ts`: optional `remoteParentThreadId` on `thread.create` and the launch input makes
@@ -730,7 +758,7 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
 - `packages/provider-core/src/server/orchestrationInstructions.ts`: the advice for work on another
   machine: heavy work (builds, tests, gates, dev servers, screenshots) through `delegate_task` with
   `machine:"auto"`, light work in native subagents, and a named machine only when the user names
-  one or the task needs it.
+  one or the task needs it; many threads through `t3_thread_launch`, whose message must stand alone.
 - `apps/mobile/app.config.ts`: `withForkConfig(config)` (identity and update URL, only with `T3CODE_MOBILE_FORK=1`).
 - `apps/mobile/src/features/home/HomeRouteScreen.tsx`: the notice of a new app version above the thread list.
 - `apps/mobile/src/components/EnvironmentMachineSymbol.tsx`: looks up a machine picture before T3's glyph.
@@ -1098,8 +1126,8 @@ Each feature is independent of the packaging and the scripts.
 - **Free disk in host resources**: small, self-contained; propose as "report free disk with host
   resources" with a use in the load-balancing view.
 - **Auto placement rule**: propose as an alternative load-balancing policy rather than a
-  replacement: a setting "Balance by: free resources (current) / most free memory, then running
-  threads, then free disk". The rule functions are pure and tested; `useAutoPlacement`
+  replacement: a setting "Balance by: free resources (current) / fewest threads for the machine's
+  size, then free memory, then free disk". The rule functions are pure and tested; `useAutoPlacement`
   mirrors `useLoadBalancedEnvironment`.
 - **Machine pictures**: upstream would want vector art, not Apple product photos (licensing).
   Propose the lookup hook (`machinePicture(kind)`) with optional user-supplied images per

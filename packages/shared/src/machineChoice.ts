@@ -1,7 +1,8 @@
 /**
  * Fork: the one ranking Auto uses for a machine, shared by the composer and the fleet hub's
- * placement of `delegate_task` children: most available memory, then fewest busy CI jobs, then
- * fewest running agents, then most free disk. Ties keep the caller's order.
+ * placement of agents' tasks and threads: a fair share by size (fewest running agents for its total
+ * memory, counting the one to place), then most available memory, then fewest busy CI jobs, then
+ * most free disk. Ties keep the caller's order.
  */
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
 
@@ -18,6 +19,7 @@ export function autoWeight(saved: number | null | undefined, kind: EnvironmentMa
 export interface MachineFacts {
   readonly environmentId: string;
   readonly label: string;
+  readonly totalMemoryBytes: number;
   readonly availableMemoryBytes: number;
   /** Null where nobody counted them (the composer). */
   readonly busyCiJobs: number | null;
@@ -42,11 +44,18 @@ function compareDisk(left: number | null, right: number | null): number {
   return right - left;
 }
 
+/**
+ * How full the machine is with one more agent. Whole GiB, because Linux reports slightly different
+ * totals on equal machines, which would decide before their available memory could.
+ */
+const agentsForSize = (facts: MachineFacts) =>
+  (facts.runningThreadCount + 1) / Math.round(facts.totalMemoryBytes / 1024 ** 3);
+
 function compareMachines(left: MachineFacts, right: MachineFacts): number {
   return (
+    agentsForSize(left) - agentsForSize(right) ||
     right.availableMemoryBytes - left.availableMemoryBytes ||
     compareFewer(left.busyCiJobs, right.busyCiJobs) ||
-    left.runningThreadCount - right.runningThreadCount ||
     compareDisk(left.freeDiskBytes, right.freeDiskBytes)
   );
 }
@@ -62,9 +71,9 @@ export function rankMachines<T extends MachineFacts>(candidates: ReadonlyArray<T
 /** Why the winner beat the runner-up, naming the first rule that separated them. */
 function reasonOver(winner: MachineFacts, runnerUp: MachineFacts | undefined): string {
   if (!runnerUp) return "only eligible machine";
+  if (agentsForSize(winner) !== agentsForSize(runnerUp)) return "fewest agents for its size";
   if (winner.availableMemoryBytes !== runnerUp.availableMemoryBytes) return "most free memory";
   if (compareFewer(winner.busyCiJobs, runnerUp.busyCiJobs) !== 0) return "fewest busy CI jobs";
-  if (winner.runningThreadCount !== runnerUp.runningThreadCount) return "fewest running threads";
   if (compareDisk(winner.freeDiskBytes, runnerUp.freeDiskBytes) !== 0) return "most free disk";
   return `tied with ${runnerUp.label}`;
 }
