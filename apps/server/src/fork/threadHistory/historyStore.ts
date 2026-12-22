@@ -1,13 +1,19 @@
 /**
- * Fork: the local half of offloading. Everything moves except `thread.*`, `message.updated`,
- * `run.*`/runless root-turn node events (lists need status) and `provider-session.*` events.
- * Restore replays under new sequence numbers and rebuilds projections with current code, so a
- * schema change while away strands nothing; the thread row itself is never removed.
+ * Fork: the local half of offloading. Every row of a thread moves except its thread row, messages,
+ * runs, runless root-turn nodes (lists need status) and provider sessions. Rows, not events: the
+ * original prunes its event log to about a day (`ProjectionMaintenance`). Restore replays each row
+ * as a new event through current code, so a schema change while away strands nothing.
  */
-import { ThreadId } from "@t3tools/contracts";
+import {
+  OrchestrationV2DomainEventJson,
+  ProviderDriverKind,
+  ProviderThreadId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeZlib from "node:zlib";
@@ -15,22 +21,23 @@ import * as NodeZlib from "node:zlib";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { threadHasQueuedTurnStart } from "../../orchestration-v2/ThreadSettlementService.ts";
+import { KEPT_MESSAGES_NOTICE, keptMessageEvents, type TimelinePlace } from "./keptMessages.ts";
 
 /** Event types that move, with the projection table and key each one writes. */
-const MOVED_EVENTS: Record<string, { table: string; key: string; id: string } | null> = {
-  "run-attempt.created": { table: "run_attempts", key: "attempt_id", id: "$.id" },
-  "run-attempt.updated": { table: "run_attempts", key: "attempt_id", id: "$.id" },
-  "node.updated": { table: "nodes", key: "node_id", id: "$.id" },
-  "subagent.updated": { table: "subagents", key: "subagent_id", id: "$.id" },
-  "provider-thread.updated": { table: "provider_threads", key: "provider_thread_id", id: "$.id" },
-  "provider-turn.updated": { table: "provider_turns", key: "provider_turn_id", id: "$.id" },
-  "runtime-request.updated": { table: "runtime_requests", key: "runtime_request_id", id: "$.id" },
-  "turn-item.updated": { table: "turn_items", key: "turn_item_id", id: "$.id" },
-  "plan.updated": { table: "plans", key: "plan_id", id: "$.id" },
-  "checkpoint-scope.created": { table: "checkpoint_scopes", key: "scope_id", id: "$.id" },
-  "checkpoint.captured": { table: "checkpoints", key: "checkpoint_id", id: "$.id" },
+const MOVED_EVENTS: Record<string, { table: string; key: string } | null> = {
+  "run-attempt.created": { table: "run_attempts", key: "attempt_id" },
+  "run-attempt.updated": { table: "run_attempts", key: "attempt_id" },
+  "node.updated": { table: "nodes", key: "node_id" },
+  "subagent.updated": { table: "subagents", key: "subagent_id" },
+  "provider-thread.updated": { table: "provider_threads", key: "provider_thread_id" },
+  "provider-turn.updated": { table: "provider_turns", key: "provider_turn_id" },
+  "runtime-request.updated": { table: "runtime_requests", key: "runtime_request_id" },
+  "turn-item.updated": { table: "turn_items", key: "turn_item_id" },
+  "plan.updated": { table: "plans", key: "plan_id" },
+  "checkpoint-scope.created": { table: "checkpoint_scopes", key: "scope_id" },
+  "checkpoint.captured": { table: "checkpoints", key: "checkpoint_id" },
   "checkpoint.rollback-requested": null,
-  "context-handoff.updated": { table: "context_handoffs", key: "context_handoff_id", id: "$.id" },
+  "context-handoff.updated": { table: "context_handoffs", key: "context_handoff_id" },
 };
 /** Context transfers belong to the thread they were sent to. */
 const TRANSFER_EVENTS = ["context-transfer.created", "context-transfer.updated"];
@@ -41,10 +48,10 @@ const isListedNode = (row: Pick<EventRow, "event_type" | "payload_json">) => {
   const node = JSON.parse(row.payload_json) as { kind?: string; runId?: string | null };
   return node.kind === "root_turn" && node.runId == null;
 };
-const listedNodeEvent = (events: string) => `(
-  ${events}.event_type = 'node.updated'
-  AND json_extract(${events}.payload_json, '$.kind') = 'root_turn'
-  AND json_extract(${events}.payload_json, '$.runId') IS NULL
+const LISTED_NODE_EVENT = `(
+  event_type = 'node.updated'
+  AND json_extract(payload_json, '$.kind') = 'root_turn'
+  AND json_extract(payload_json, '$.runId') IS NULL
 )`;
 const KEPT_EVENTS = [
   "message.updated",
@@ -57,8 +64,25 @@ export const MOVED_EVENT_TYPES = [...Object.keys(MOVED_EVENTS), ...TRANSFER_EVEN
 const MOVED_TABLES = [
   ...new Set(Object.values(MOVED_EVENTS).flatMap((target) => (target ? [target.table] : []))),
 ];
+/** Each moved table, with an event type whose payload is a whole row. */
+const MOVED_ROWS = [
+  ...MOVED_TABLES.map((table) => {
+    const [eventType, target] = Object.entries(MOVED_EVENTS).findLast(
+      ([, target]) => target?.table === table,
+    )!;
+    return { table, key: target!.key, owner: "thread_id", eventType };
+  }),
+  {
+    table: "context_transfers",
+    key: "context_transfer_id",
+    owner: "target_thread_id",
+    eventType: "context-transfer.updated",
+  },
+];
 
 const ACTIVE_RUN = ["preparing", "queued", "starting", "running", "waiting"];
+/** The id of the row an event writes. */
+const rowIdOf = (payloadJson: string) => (JSON.parse(payloadJson) as { readonly id: string }).id;
 /** Points a put-back event's stored-prompt reference at its anchor's new sequence. */
 const withMovedPrompt = (payloadJson: string, sequences: ReadonlyMap<number, number>) => {
   const payload = JSON.parse(payloadJson) as { promptSequence?: unknown };
@@ -86,11 +110,31 @@ interface EventRow {
   readonly application_event_version: number;
 }
 
+/** An event this fork writes: `cleanup` restores a record without moving the activity time. */
+const newEventRow = (
+  row: Pick<EventRow, "event_id" | "stream_id" | "event_type" | "occurred_at" | "payload_json">,
+): EventRow => ({
+  ...row,
+  sequence: 0,
+  aggregate_kind: "thread",
+  stream_version: 0,
+  command_id: null,
+  causation_event_id: null,
+  correlation_id: null,
+  actor_kind: "server",
+  metadata_json: JSON.stringify({ cleanup: true }),
+  application_event_version: 2,
+});
+const encodeEvent = Schema.encodeEffect(OrchestrationV2DomainEventJson);
+const decodeEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEventJson);
+const parsePayload = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+
 export interface HistoryBundle {
-  readonly format: 1;
+  /** 1 (until 2026-12-21): the logged events, so rows older than the log are missing. 2: every row. */
+  readonly format: 1 | 2;
   readonly threadId: string;
   readonly events: ReadonlyArray<EventRow>;
-  readonly positions: ReadonlyArray<{ readonly turn_item_id: string; readonly ordinal: number }>;
+  readonly positions: ReadonlyArray<TimelinePlace>;
 }
 
 export interface OffloadedRecord {
@@ -169,7 +213,7 @@ export const make = Effect.gen(function* () {
     AND aggregate_kind = 'thread'
     AND application_event_version = 2
     AND event_type IN ${sql.in(MOVED_EVENT_TYPES)}
-    AND NOT ${sql.literal(listedNodeEvent("orchestration_events"))}
+    AND NOT ${sql.literal(LISTED_NODE_EVENT)}
   `;
 
   /** Settled or archived threads, quiet for the grace period, with history still on this disk. */
@@ -190,11 +234,8 @@ export const make = Effect.gen(function* () {
           AND (history.restored_at IS NULL OR history.settled_mark = ${settledMark})
       )
       AND EXISTS (
-        SELECT 1 FROM orchestration_events AS events
-        WHERE events.stream_id = threads.thread_id
-          AND events.aggregate_kind = 'thread'
-          AND events.event_type IN ${sql.in(MOVED_EVENT_TYPES)}
-          AND NOT ${sql.literal(listedNodeEvent("events"))}
+        SELECT 1 FROM orchestration_v2_projection_turn_items AS items
+        WHERE items.thread_id = threads.thread_id
       )
     ORDER BY threads.updated_at ASC
   `.pipe(Effect.map((rows) => rows.map((row) => ThreadId.make(row.thread_id))));
@@ -260,91 +301,112 @@ export const make = Effect.gen(function* () {
       LIMIT 1
     `;
     if (liveFork !== undefined) return "a thread forked from it is still open";
-    // Ids are not always unique per thread (an external task bridge reuses message ids), and a
-    // restore must never overwrite another thread's row.
-    for (const [eventType, target] of Object.entries(MOVED_EVENTS)) {
-      if (target === null) continue;
-      const [shared] = yield* sql<{ readonly id: string }>`
-        SELECT DISTINCT json_extract(events.payload_json, ${target.id}) AS id
-        FROM orchestration_events AS events
-        WHERE events.stream_id = ${threadId} AND events.aggregate_kind = 'thread'
-          AND events.event_type = ${eventType}
-          AND EXISTS (
-            SELECT 1 FROM ${sql(`orchestration_v2_projection_${target.table}`)} AS rows
-            WHERE rows.${sql(target.key)} = json_extract(events.payload_json, ${target.id})
-              AND rows.thread_id IS NOT ${threadId}
-          )
-        LIMIT 1
-      `;
-      if (shared !== undefined)
-        return `its ${target.table} id ${shared.id} belongs to another thread`;
-    }
     return null;
   });
 
-  /** The moved part of a thread, as it is now. */
+  /** The rows of one table that move: what is bundled is exactly what is deleted. */
+  const movedRowsOf = ({ table, owner }: (typeof MOVED_ROWS)[number], threadId: ThreadId) => sql`
+    FROM ${sql(`orchestration_v2_projection_${table}`)} WHERE ${sql(owner)} = ${threadId}
+    ${table === "nodes" ? sql`AND NOT (kind = 'root_turn' AND run_id IS NULL)` : sql``}
+  `;
+
+  /** The moved part of a thread, as it is now: one event per row, and the timeline places. */
   const collect = Effect.fn("ThreadHistoryStore.collect")(function* (threadId: ThreadId) {
-    const events = yield* sql<EventRow>`
-      SELECT * FROM orchestration_events WHERE ${movedEventsWhere(threadId)} ORDER BY sequence
-    `;
-    const positions = yield* sql<{ readonly turn_item_id: string; readonly ordinal: number }>`
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const events: Array<EventRow> = [];
+    for (const moved of MOVED_ROWS) {
+      const rows = yield* sql<{ readonly id: string; readonly payload_json: string }>`
+        SELECT ${sql(moved.key)} AS id, payload_json ${movedRowsOf(moved, threadId)} ORDER BY rowid
+      `;
+      for (const row of rows) {
+        events.push(
+          newEventRow({
+            event_id: `event:history:${threadId}:${moved.table}:${row.id}`,
+            stream_id: threadId,
+            event_type: moved.eventType,
+            occurred_at: now,
+            payload_json: row.payload_json,
+          }),
+        );
+      }
+    }
+    const positions = yield* sql<TimelinePlace>`
       SELECT turn_item_id, ordinal FROM orchestration_v2_turn_item_positions
       WHERE thread_id = ${threadId} ORDER BY ordinal
     `;
-    const localBytes = events.reduce(
-      (sum, row) => sum + row.payload_json.length + row.metadata_json.length,
-      0,
+    return { format: 2, threadId, events, positions } satisfies HistoryBundle;
+  });
+
+  /** Fails unless a restore can read every row back as the event it replays. */
+  const checkReplay = Effect.fn("ThreadHistoryStore.checkReplay")(function* (
+    bundle: HistoryBundle,
+  ) {
+    for (const row of bundle.events) {
+      yield* decodeEvent({
+        id: row.event_id,
+        threadId: row.stream_id,
+        type: row.event_type,
+        occurredAt: row.occurred_at,
+        payload: yield* parsePayload(row.payload_json),
+      });
+    }
+  });
+
+  /** Whether the stored copy holds exactly the rows that are here now. */
+  const holdsAll = Effect.fn("historyStore.holdsAll")(function* (
+    threadId: ThreadId,
+    stored: HistoryBundle,
+  ) {
+    const here = yield* collect(threadId);
+    const rows = new Map(stored.events.map((row) => [row.event_id, row.payload_json]));
+    const places = new Map(stored.positions.map((place) => [place.turn_item_id, place.ordinal]));
+    return (
+      here.events.length === rows.size &&
+      here.events.every((row) => rows.get(row.event_id) === row.payload_json) &&
+      here.positions.length === places.size &&
+      here.positions.every((place) => places.get(place.turn_item_id) === place.ordinal)
     );
-    const bundle: HistoryBundle = { format: 1, threadId, events, positions };
-    return { bundle, localBytes, lastSequence: events.at(-1)?.sequence ?? 0 };
   });
 
   const deleteMovedRows = Effect.fn("historyStore.deleteMovedRows")(function* (threadId: ThreadId) {
-    for (const table of MOVED_TABLES) {
-      yield* sql`
-          DELETE FROM ${sql(`orchestration_v2_projection_${table}`)} WHERE thread_id = ${threadId}
-          ${table === "nodes" ? sql`AND NOT (kind = 'root_turn' AND run_id IS NULL)` : sql``}
-        `;
-    }
-    yield* sql`DELETE FROM orchestration_v2_projection_context_transfers WHERE target_thread_id = ${threadId}`;
+    for (const moved of MOVED_ROWS) yield* sql`DELETE ${movedRowsOf(moved, threadId)}`;
     yield* sql`DELETE FROM orchestration_v2_turn_item_positions WHERE thread_id = ${threadId}`;
   });
 
   /**
-   * Drops the moved part locally, once the uploaded copy is verified. Returns
-   * false (and changes nothing) when the thread changed since `collect`.
+   * Drops the moved part locally. Returns false (and changes nothing) unless `stored`, the copy read
+   * back from the store, holds every row that is here now.
    */
   const removeLocal = Effect.fn("ThreadHistoryStore.removeLocal")(function* (input: {
     readonly threadId: ThreadId;
+    readonly stored: HistoryBundle;
     readonly blobName: string;
     readonly sha256: string;
-    readonly eventCount: number;
-    readonly lastSequence: number;
     readonly localBytes: number;
     readonly blobBytes: number;
   }) {
     return yield* sql.withTransaction(
       Effect.gen(function* () {
         if ((yield* refusal(input.threadId)) !== null) return false;
-        const [now] = yield* sql<{ readonly count: number; readonly last: number | null }>`
-          SELECT count(*) AS count, max(sequence) AS last
-          FROM orchestration_events WHERE ${movedEventsWhere(input.threadId)}
-        `;
-        if (now?.count !== input.eventCount || (now.last ?? 0) !== input.lastSequence) return false;
-        yield* sql`DELETE FROM orchestration_events WHERE ${movedEventsWhere(input.threadId)}`;
-        yield* deleteMovedRows(input.threadId);
+        if (!(yield* holdsAll(input.threadId, input.stored))) return false;
         yield* sql`
           INSERT OR REPLACE INTO fork_thread_history (
             thread_id, blob_name, sha256, event_count, last_sequence, local_bytes, blob_bytes,
             offloaded_at, expired_at, settled_mark, restored_at, runs_local
           )
           SELECT
-            ${input.threadId}, ${input.blobName}, ${input.sha256}, ${input.eventCount},
-            ${input.lastSequence}, ${input.localBytes}, ${input.blobBytes},
+            ${input.threadId}, ${input.blobName}, ${input.sha256}, ${input.stored.events.length},
+            (
+              SELECT COALESCE(max(sequence), 0) FROM orchestration_events
+              WHERE ${movedEventsWhere(input.threadId)}
+            ),
+            ${input.localBytes}, ${input.blobBytes},
             ${DateTime.formatIso(yield* DateTime.now)}, NULL, ${settledMark}, NULL, 1
           FROM orchestration_v2_projection_threads AS threads
           WHERE threads.thread_id = ${input.threadId}
         `;
+        yield* sql`DELETE FROM orchestration_events WHERE ${movedEventsWhere(input.threadId)}`;
+        yield* deleteMovedRows(input.threadId);
         return true;
       }),
     );
@@ -365,11 +427,22 @@ export const make = Effect.gen(function* () {
     const [before] = yield* sql<{ readonly last: number | null }>`
         SELECT max(sequence) AS last FROM orchestration_events
       `;
-    // appendAgentEvents stores a subagent prompt once and points later events
-    // at it by sequence; put back, every event gets a new sequence.
+    // Format 1 holds logged events. appendAgentEvents stores a subagent prompt once there and
+    // points later events at it by sequence; put back, every event gets a new sequence.
     const sequences = new Map<number, number>();
     for (const row of events) {
       const payloadJson = withMovedPrompt(row.payload_json, sequences);
+      // Ids are not always unique per thread (an external task bridge reuses message ids, and a
+      // subagent's tool call can have a place in its parent). None of this thread's rows are here
+      // now, so a row that is belongs to another thread, and stays there.
+      const target = MOVED_EVENTS[row.event_type];
+      if (target) {
+        const [taken] = yield* sql`
+          SELECT 1 FROM ${sql(`orchestration_v2_projection_${target.table}`)}
+          WHERE ${sql(target.key)} = ${rowIdOf(payloadJson)}
+        `;
+        if (taken !== undefined) continue;
+      }
       yield* sql`
           INSERT INTO orchestration_events (
             event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
@@ -415,16 +488,96 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  /** Puts a verified bundle back and rebuilds its projection rows. */
-  const restoreLocal = Effect.fn("ThreadHistoryStore.restoreLocal")(function* (
-    bundle: HistoryBundle,
+  /** Shows the kept messages that have no timeline row, and says what else is missing. */
+  const showKeptMessages = Effect.fn("historyStore.showKeptMessages")(function* (
+    threadId: ThreadId,
+    blobGone: boolean,
   ) {
-    const threadId = ThreadId.make(bundle.threadId);
+    const places = yield* sql<TimelinePlace & { readonly shown: number }>`
+      SELECT turn_item_id, ordinal, EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_turn_items AS items
+        WHERE items.turn_item_id = places.turn_item_id
+      ) AS shown
+      FROM orchestration_v2_turn_item_positions AS places
+      WHERE thread_id = ${threadId} ORDER BY ordinal
+    `;
+    if (!blobGone && places.every((place) => place.shown === 1)) return;
+    const { thread, runs, messages } = yield* projections.getThreadRecords(threadId, [
+      "runs",
+      "messages",
+    ]);
+    // A row another thread owns by now stays that thread's.
+    const gone = yield* sql<{ readonly id: string; readonly driver: string | null }>`
+      SELECT DISTINCT provider_thread_id AS id, (
+        SELECT driver FROM orchestration_v2_projection_provider_sessions AS sessions
+        WHERE sessions.provider_instance_id = runs.provider_instance_id AND driver IS NOT NULL
+        LIMIT 1
+      ) AS driver
+      FROM orchestration_v2_projection_runs AS runs
+      WHERE thread_id = ${threadId} AND provider_thread_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_threads
+        WHERE provider_threads.provider_thread_id = runs.provider_thread_id
+      )
+    `;
+    const kept = keptMessageEvents({
+      thread,
+      runs,
+      messages,
+      places: places.map((place) => ({ ...place, shown: place.shown === 1 })),
+      drivers: new Map(
+        gone.flatMap(({ id, driver }) =>
+          driver === null ? [] : [[ProviderThreadId.make(id), ProviderDriverKind.make(driver)]],
+        ),
+      ),
+    });
+    const events = yield* Effect.forEach(kept.events, (event) =>
+      Effect.map(encodeEvent(event), (encoded) =>
+        newEventRow({
+          event_id: encoded.id,
+          stream_id: encoded.threadId,
+          event_type: encoded.type,
+          occurred_at: encoded.occurredAt,
+          payload_json: JSON.stringify(encoded.payload),
+        }),
+      ),
+    );
+    yield* putBack(threadId, events, kept.places);
+  });
+
+  /** Threads here again since before 2026-12-21, from a blob that lacked rows, without the notice. */
+  const cutThreads = sql<{ readonly thread_id: string }>`
+    SELECT thread_id FROM fork_thread_history AS history
+    WHERE restored_at IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM orchestration_v2_turn_item_positions AS places
+        WHERE places.thread_id = history.thread_id AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_turn_items AS items
+          WHERE items.turn_item_id = places.turn_item_id
+        )
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_turn_items AS items
+        WHERE items.turn_item_id = ${KEPT_MESSAGES_NOTICE} || history.thread_id
+      )
+  `.pipe(Effect.map((rows) => rows.map((row) => ThreadId.make(row.thread_id))));
+
+  const repairCut = (threadId: ThreadId) =>
+    sql.withTransaction(showKeptMessages(threadId, false)).pipe(Effect.asVoid);
+
+  /**
+   * Puts a verified bundle back and rebuilds its projection rows. Null: the store answered that the
+   * blob does not exist, so the thread comes back with its messages alone.
+   */
+  const restoreLocal = Effect.fn("ThreadHistoryStore.restoreLocal")(function* (
+    threadId: ThreadId,
+    bundle: HistoryBundle | null,
+  ) {
     yield* sql.withTransaction(
       Effect.gen(function* () {
         // A partial restore could have left rows; the replay recreates them all.
         yield* deleteMovedRows(threadId);
-        yield* putBack(threadId, bundle.events, bundle.positions);
+        if (bundle !== null) yield* putBack(threadId, bundle.events, bundle.positions);
+        if (bundle?.format !== 2) yield* showKeptMessages(threadId, bundle === null);
         const now = DateTime.formatIso(yield* DateTime.now);
         yield* sql`UPDATE fork_thread_history SET restored_at = ${now} WHERE thread_id = ${threadId}`;
       }),
@@ -496,8 +649,11 @@ export const make = Effect.gen(function* () {
     candidates,
     refusal,
     collect,
+    checkReplay,
     removeLocal,
     restoreLocal,
+    cutThreads,
+    repairCut,
     runsAway,
     repairRuns,
     markExpired,

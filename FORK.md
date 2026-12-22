@@ -331,9 +331,10 @@ which threads work on the same code. Archived threads and subagents are not in i
 without `~/.t3/userdata/fork-thread-history.json` (see Configuration). A thread that is settled
 (`settledOverride = "settled"`) or archived, and not deleted, moves its history off the machine
 once it has been settled or archived for an hour (so a thread just settled opens instantly; the
-sweep rechecks at least every 10 minutes): every event except its `thread.*` events, its
-`message.updated` events, its `run.*` events and its `provider-session.*` events, plus the
-projection rows those events wrote (nodes, turn items, tool output, checkpoints...). Runs stay
+sweep rechecks at least every 10 minutes): every projection row (nodes, turn items, tool output,
+checkpoints...) except its thread row, its messages, its runs and its provider sessions, and the
+logged events behind them. The rows move, not the events: upstream prunes its event log to about a
+day (`ProjectionMaintenance`), so for a longer-lived thread only the rows are complete. Runs stay
 because a thread's status in every list comes from its latest run; without them a finished thread
 showed the working spinner. On one busy machine that moved 473 MB of the settled threads' 499 MB
 of event JSON; the kept message text was about 18 MB, so lists, titles and content search
@@ -345,30 +346,40 @@ the store would have to download every blob per query. Attachments stay on disk.
   principal whose credential is JSON in an Azure Key Vault secret, read with the machine's own
   `az` login when first needed and kept only in memory. `T3CODE_THREAD_HISTORY_SECRET` picks
   another secret, `off` turns the feature off. A Mac without an `az` login offloads nothing.
-- Offload uploads a gzip bundle to `<environment id>/<SHA-256 of thread id>/<time>.json.gz` (thread
-  ids can pass Azure's 1,024-character name limit), downloads it and
-  checks its SHA-256, then deletes locally in one transaction that checks the thread again. It
-  never moves a thread with a running or queued turn, a waiting request or secret request, pending
+- Offload uploads a gzip bundle, one event per row, to
+  `<environment id>/<SHA-256 of thread id>/<time>.json.gz` (thread ids can pass Azure's
+  1,024-character name limit), downloads it and checks its SHA-256, then deletes locally in one
+  transaction that checks the thread again and compares every row with the downloaded copy. If one
+  row is missing or differs, or a restore could not read it, the thread stays as it is. It never
+  moves a thread with a running or queued turn, a waiting request or secret request, pending
   effects or background work, a message waiting to start, a scheduled usage-limit resume, an open
   fork of it (forks read their source's rows), an event type it does not know, or a row id another
   thread owns (external bridges may reuse message ids). `fork_thread_history` keeps the pointer.
 - Restore runs before every thread read and every command except metadata-only ones (visit, pin,
   rename, pull request sync, snooze, settle, archive, delete), from `ensureLegacyTranscript` in
   `ThreadManagementService`: opening, unsettling, unarchiving, sending, MCP `t3_thread_read` and the
-  fleet's peer read all go through it. Events come back under new sequence numbers (so a client that
-  cached the stub receives them) and their rows are rebuilt with the current projection code. A
+  fleet's peer read all go through it. The rows come back as events under new sequence numbers (so a
+  client that cached the stub receives them), rebuilt with the current projection code. A
   thread opened to read stays local until it is settled or archived again; each offload is a new
-  blob, so re-settling restarts its retention.
-  Restoring re-inserts events with new sequences, so a subagent prompt that upstream's event store
-  keeps once (later events point at it with `promptSequence`) is re-pointed as it is put back.
-- `fork.threadHistory` (stream RPC, read scope) reports `restoring`, `expired` or `unavailable`,
-  shown in the composer's activity slot on web and desktop and above the composer on the phone.
-  Expired (the blob is gone) leaves the stub readable; unavailable fails the read, so the client
-  keeps retrying, and the notice has Retry.
-- Retention is the storage account's lifecycle rule only (the clients say 60 days): create a rule
-  that deletes blobs under the container's prefix that many days after creation. If the account's
-  lifecycle policy holds other rules, change it by reading the policy, merging and writing it
-  back, never by replacing it.
+  blob.
+- Blobs from before 2026-12-21 (`format` 1) hold logged events, so they lack what was older than the
+  event log then. In them, later events of a subagent point at the one that keeps its prompt
+  (`promptSequence`); a restore re-points them, since every event gets a new sequence.
+- What a blob lacks, or the whole thread when the store no longer has its blob, comes back from the
+  messages and runs kept on the machine (`keptMessages.ts`): each message gets its timeline item
+  back in its own run and place, and a notice closes the last run that lost something ("This
+  thread's commands and output are gone. Its messages are still here."). It is a timeline item, so
+  every client shows it; `t3_thread_read` leaves notices out of its messages view, so there the last
+  message carries the sentence as its title. Only the store's own answer that it has no such blob
+  (`BlobNotFound`) leads there: after any other failure the next open asks again. A thread that came
+  back from such a blob before 2026-12-21 is filled the same way on the server's first sweep. Such a
+  thread can be continued, forked, settled and offloaded like any other. If its provider session is
+  unknown, its next run gets the messages as context (`keptContext.ts`).
+- `fork.threadHistory` (stream RPC, read scope) reports `restoring` or `unavailable`, shown in the
+  composer's activity slot on web and desktop and above the composer on the phone. Unavailable
+  fails the read, so the client keeps retrying, and the notice has Retry.
+- Nothing deletes blobs. Keep the storage account free of a lifecycle rule that covers the
+  container: a thread whose blob is deleted keeps only its messages.
 - Credentials: give the service principal only Storage Blob Data Contributor on the container.
   The Key Vault secret's value is JSON:
   `{"tenantId", "clientId", "clientSecret", "account", "container"}` (`blobStore.ts`).
@@ -784,6 +795,8 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
 - `apps/web/src/components/settings/AddProviderInstanceDialog.environment.test.tsx`: mocks the fan-out.
 - `apps/server/src/orchestration-v2/ThreadManagementService.ts`: `ensureLegacyTranscript` also restores a
   settled thread's history (`fork/threadHistory`), given the command type when dispatching.
+- `apps/server/src/orchestration-v2/Orchestrator.ts`: the next run of a thread rebuilt from its kept
+  messages gets them as a handoff (`fork/threadHistory/keptContext.ts`).
 - `apps/server/src/orchestration-v2/runtimeLayer.ts`: provides `ThreadHistory` and registers its sweep.
 - `packages/contracts/src/rpc.ts`, `index.ts`: the `fork.threadHistory` stream RPC
   (`forkThreadHistory.ts`); `apps/server/src/ws.ts`, `auth/RpcAuthorization.ts`,
