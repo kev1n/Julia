@@ -879,7 +879,8 @@ build Mac 05:00  <prefix>.sync    fork/scripts/sync.sh
                 by the nightly tag upstream cut it from
              -> fork/scripts/checks.sh (check-literals.sh: no personal host or ID in the fork's
                 changes; typecheck of contracts/web/server/desktop/scripts/mobile,
-                lint of every file the fork touches, fork tests + tests beside touched files)
+                lint of every file the fork touches, fork tests + tests beside touched files;
+                a test file that fails runs once more on its own)
              -> fork/scripts/build.sh (server runtime archives darwin-arm64 and linux-x64
                 + Julia.app)
              -> fork/scripts/build-mobile.sh build (phone update; an APK only on a new fingerprint)
