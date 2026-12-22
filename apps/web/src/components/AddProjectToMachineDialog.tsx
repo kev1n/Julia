@@ -109,7 +109,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const handleNewThread = useNewThreadHandler();
   const { draftId: routeDraftId } = useParams({ strict: false });
   const { environments } = useEnvironments();
-  const logicalEnvironments = useLogicalProjectEnvironments(project, false);
+  const logicalEnvironments = useLogicalProjectEnvironments(project, false, false);
   const availableTargets = useAddProjectTargets(project, logicalEnvironments);
   const targets = request.onReady
     ? availableTargets.filter((target) => target.environmentId === request.targetEnvironmentId)

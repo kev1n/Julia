@@ -25,10 +25,12 @@ const testState = vi.hoisted(() => {
     readonly environmentId: string;
     readonly promotedTo: null;
     readonly threadId: string;
+    readonly chatGroupId?: string | undefined;
   } | null = null;
   let openDraftRoute: { readonly kind: "draft"; readonly draftId: string } | null = null;
   let openDraftGroup: { readonly id: string; readonly name: string } | undefined;
   let draftHasExplicitModelPick = false;
+  let openDraftChatGroupId: string | undefined = "thread-open";
   const router = {
     state: {
       location: { href: "/" },
@@ -51,6 +53,7 @@ const testState = vi.hoisted(() => {
             logicalProjectKey: "remote-project",
             promotedTo: null,
             threadId: "thread-open",
+            chatGroupId: openDraftChatGroupId,
             createdAt: "2026-01-01T00:00:00.000Z",
             runtimeMode: "full-access",
             interactionMode: "default",
@@ -98,9 +101,11 @@ const testState = vi.hoisted(() => {
     get openDraftRoute() {
       return openDraftRoute;
     },
-    openEmptyDraft(draftId: string, group?: typeof openDraftGroup) {
+    // Fork tests pass the open draft's tab strip; upstream's pass its thread group.
+    openEmptyDraft(draftId: string, scope?: string | typeof openDraftGroup) {
       openDraftRoute = { kind: "draft", draftId };
-      openDraftGroup = group;
+      openDraftGroup = typeof scope === "string" ? undefined : scope;
+      openDraftChatGroupId = typeof scope === "string" ? scope : "thread-open";
     },
     get targetSettings() {
       return targetSettings;
@@ -116,6 +121,7 @@ const testState = vi.hoisted(() => {
       openDraftRoute = null;
       openDraftGroup = undefined;
       draftHasExplicitModelPick = false;
+      openDraftChatGroupId = "thread-open";
       draftSession = {
         environmentId: "environment-ssh",
         projectId: "project-remote",
@@ -293,6 +299,35 @@ describe.each([
     },
   ],
 ])("useNewThreadHandler with a %s draft", (_, draft) => {
+  it("starts a new thread in its own tab strip unless a tab strip is passed", async () => {
+    const projectRef = {
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never;
+    testState.reset(draft);
+    const pendingThread = useNewThreadHandler()(projectRef);
+    testState.completeProjectFileRead(null);
+    const thread = await pendingThread;
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenLastCalledWith(
+      "remote-project",
+      projectRef,
+      thread!.draftId,
+      expect.objectContaining({ chatGroupId: thread!.threadId }),
+    );
+
+    testState.reset(draft);
+    const tab = await useNewThreadHandler()(projectRef, {
+      envMode: "local",
+      chatGroupId: undefined,
+    });
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenLastCalledWith(
+      "remote-project",
+      projectRef,
+      tab!.draftId,
+      expect.objectContaining({ chatGroupId: undefined }),
+    );
+  });
+
   it("opens the draft before the project file is read, then applies its workspace default", async () => {
     testState.reset(draft, { envMode: null, startFromOrigin: false });
     const opened = await useNewThreadHandler()({
@@ -339,6 +374,40 @@ describe("useNewThreadHandler", () => {
       "draft-open",
       "Read the playbook. ",
     );
+  });
+
+  it("does not send a new thread into the tab strip of the empty tab draft it was opened from", async () => {
+    const projectRef = { environmentId: "environment-ssh", projectId: "project-remote" } as never;
+    testState.reset({
+      draftId: "draft-tab",
+      environmentId: "environment-ssh",
+      promotedTo: null,
+      threadId: "thread-tab",
+      chatGroupId: "thread-strip",
+    });
+    testState.openEmptyDraft("draft-tab", "thread-strip");
+
+    const opened = await useNewThreadHandler()(projectRef);
+
+    expect(opened).toEqual({ draftId: "draft-tab", threadId: "thread-tab" });
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenLastCalledWith(
+      "remote-project",
+      projectRef,
+      "draft-tab",
+      expect.objectContaining({ chatGroupId: "thread-tab", worktreePath: null }),
+    );
+  });
+
+  it("opens a fresh draft instead of reusing an open empty tab draft", async () => {
+    testState.reset(null);
+    testState.openEmptyDraft("draft-open", "thread-strip");
+
+    const opened = await useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+
+    expect(opened).toEqual({ draftId: "draft-delayed", threadId: "thread-delayed" });
   });
 });
 

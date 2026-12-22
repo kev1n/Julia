@@ -5,7 +5,7 @@ vi.mock("./branding", () => branding);
 import { manualServerUpdateCommand, resolveVersionMismatch } from "./versionSkew";
 
 const MISMATCH_HINT =
-  "Version mismatch. Try syncing the client and server to the same T3 Code version.";
+  "Version mismatch. Try syncing the client and server to the same Julia version.";
 
 describe("versionSkew", () => {
   it("updates only the proven install and safely quotes its paths", () => {
@@ -59,4 +59,25 @@ describe("versionSkew", () => {
       });
     },
   );
+  // regression: #7579 versions were compared as strings, not semver
+  it("does not offer an update based on fork hash ordering", () => {
+    branding.APP_VERSION = "0.0.46-nightly.20261007.2787+fork.dd65a77";
+    expect(resolveVersionMismatch("0.0.46-nightly.20261007.2787+fork.9f0409f")).toBeNull();
+    expect(resolveVersionMismatch("0.0.46-nightly.20261007.2787+fork.a45def3")).toBeNull();
+  });
+
+  it("orders fork updates by their prerelease revision, not their hash", () => {
+    branding.APP_VERSION = "0.0.46-nightly.20261007.2787.fork.1791429000+fork.a45def3";
+    expect(resolveVersionMismatch("0.0.46-nightly.20261007.2787+fork.dd65a77")).not.toBeNull();
+    expect(
+      resolveVersionMismatch("0.0.46-nightly.20261007.2787.fork.1791428999+fork.dd65a77"),
+    ).not.toBeNull();
+    expect(
+      resolveVersionMismatch("0.0.46-nightly.20261007.2787.fork.1791429001+fork.9f0409f"),
+    ).toBeNull();
+  });
+
+  it("treats a nightly server built past the client as ahead, not skew", () => {
+    expect(resolveVersionMismatch("0.0.35-nightly.20260818.1124")).toBeNull();
+  });
 });

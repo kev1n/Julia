@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
@@ -29,6 +30,7 @@ import { type M, getMessages, useMessages, msg, part, plural } from "gt-react";
 import { useRouter } from "@tanstack/react-router";
 
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
+import { workspaceChatTabs } from "@t3tools/client-runtime/state/workspace-chat-sessions";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -158,6 +160,69 @@ function topOfPinnedRunOrderKey(): string | undefined {
     if (firstKey === null || shell.pinOrderKey < firstKey) firstKey = shell.pinOrderKey;
   }
   return pinOrderKeyBetween(null, firstKey) ?? undefined;
+}
+
+/** `target` plus the other tabs in its strip that `include` accepts. */
+function readTabRefs(
+  target: ScopedThreadRef,
+  include: (chat: EnvironmentThreadShell) => boolean,
+): ScopedThreadRef[] {
+  const thread = readThreadShell(target);
+  if (!thread) return [target];
+  return [
+    target,
+    ...workspaceChatTabs(readThreadShells(), thread)
+      .filter((chat) => chat.id !== thread.id && include(chat))
+      .map((chat) => scopeThreadRef(chat.environmentId, chat.id)),
+  ];
+}
+
+/** Tabs in `target`'s strip that `include` accepts (target first), falling back to `[target]`. */
+function readMatchingTabRefs(
+  target: ScopedThreadRef,
+  include: (chat: EnvironmentThreadShell) => boolean,
+): ScopedThreadRef[] {
+  const thread = readThreadShell(target);
+  if (!thread) return [target];
+  const others = workspaceChatTabs(readThreadShells(), thread)
+    .filter((chat) => chat.id !== thread.id && include(chat))
+    .map((chat) => scopeThreadRef(chat.environmentId, chat.id));
+  return include(thread) || others.length === 0 ? [target, ...others] : others;
+}
+
+/** Adjacent surviving tab in `target`'s strip when archiving/deleting one tab. */
+function adjacentStripTab(
+  target: ScopedThreadRef,
+  excludedIds?: ReadonlySet<ThreadId>,
+): EnvironmentThreadShell | null {
+  const thread = readThreadShell(target);
+  if (!thread) return null;
+  const tabs = workspaceChatTabs(readThreadShells(), thread).filter(
+    (chat) => chat.id === thread.id || !excludedIds?.has(chat.id),
+  );
+  const index = tabs.findIndex((chat) => chat.id === thread.id);
+  if (index === -1 || tabs.length <= 1) return null;
+  const openTabs = tabs.filter((chat) => chat.id === thread.id || chat.tabClosedAt == null);
+  const openIndex = openTabs.findIndex((chat) => chat.id === thread.id);
+  if (openIndex !== -1 && openTabs.length > 1) {
+    return openTabs[openIndex + 1] ?? openTabs[openIndex - 1] ?? null;
+  }
+  return tabs[index + 1] ?? tabs[index - 1] ?? null;
+}
+
+/** One Undo for every tab in a strip; acting on any tab expires it. */
+function claimTabs(kind: string, refs: readonly ScopedThreadRef[]) {
+  const claims = refs.map((ref) => ThreadUndo.begin(kind, scopedThreadKey(ref)));
+  return {
+    isCurrent: () => claims.every((claim) => claim.isCurrent()),
+    finish: () => {
+      for (const claim of claims) claim.finish();
+    },
+  };
+}
+
+function firstFailure<R extends { readonly _tag: string }>(results: readonly R[]): R {
+  return results.find((result) => result._tag !== "Success") ?? results[0]!;
 }
 
 export class ThreadAutoSettleOptOutUnsupportedError extends Schema.TaggedError<ThreadAutoSettleOptOutUnsupportedError>()(
@@ -474,68 +539,106 @@ export function useThreadActions() {
     return result;
   };
 
-  const archiveThread = async (target: ScopedThreadRef, opts: { onArchived?: () => void } = {}) => {
+  const archiveThread = async (
+    target: ScopedThreadRef,
+    opts: { onArchived?: () => void; scope?: "tab" | "strip" } = {},
+  ) => {
     const resolved = resolveThreadTarget(target);
     if (!resolved) return AsyncResult.success(undefined);
     const { thread, threadRef } = resolved;
-    if (!threadRuntimeCanArchive(thread.runtime)) {
-      return AsyncResult.failure(
-        Cause.fail(
-          new ThreadArchiveBlockedError({
-            environmentId: threadRef.environmentId,
-            threadId: threadRef.threadId,
-          }),
-        ),
-      );
+    const refs = opts.scope === "strip" ? readTabRefs(threadRef, () => true) : [threadRef];
+    for (const ref of refs) {
+      const candidate = readThreadShell(ref);
+      if (candidate && !threadRuntimeCanArchive(candidate.runtime)) {
+        return AsyncResult.failure(
+          Cause.fail(
+            new ThreadArchiveBlockedError({
+              environmentId: ref.environmentId,
+              threadId: ref.threadId,
+            }),
+          ),
+        );
+      }
     }
 
     const currentRouteThreadRef = getCurrentRouteThreadRef();
-    const shouldNavigateToDraft =
-      currentRouteThreadRef?.threadId === threadRef.threadId &&
-      currentRouteThreadRef.environmentId === threadRef.environmentId;
+    const routeInArchivedSet =
+      currentRouteThreadRef !== null &&
+      refs.some(
+        (ref) =>
+          ref.threadId === currentRouteThreadRef.threadId &&
+          ref.environmentId === currentRouteThreadRef.environmentId,
+      );
+    const nextTabInStrip = opts.scope === "strip" ? null : adjacentStripTab(threadRef);
     let navigatedDuringArchive = false;
     // The missing-thread redirect can replace this entry before the reply arrives; any other
     // history action while the archive is pending is the user's own choice, which must win.
     const stopWatchingHistory = router.history.subscribe(({ action }) => {
       if (action.type !== "REPLACE") navigatedDuringArchive = true;
     });
-    const action = ThreadUndo.begin("archive", scopedThreadKey(threadRef));
-    const archiveResult = await archiveThreadMutation({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
-    }).finally(stopWatchingHistory);
-    if (archiveResult._tag === "Failure") {
+    const action = claimTabs("archive", refs);
+    const results = await Promise.all(
+      refs.map((ref) =>
+        archiveThreadMutation({
+          environmentId: ref.environmentId,
+          input: { threadId: ref.threadId },
+        }),
+      ),
+    ).finally(stopWatchingHistory);
+    const archivedRefs = refs.filter((_, index) => results[index]!._tag === "Success");
+    if (archivedRefs.length === 0) {
       action.finish();
-      return archiveResult;
+      return firstFailure(results);
     }
-    expireThreadUndos(threadRef, LIST_PLACEMENT_UNDO_KINDS);
-    const wokeAt = threadWokeAt(thread, { now: new Date().toISOString() });
-    if (wokeAt !== null) {
-      markThreadVisited(scopedThreadKey(threadRef), wokeAt);
+    const now = new Date().toISOString();
+    for (const ref of archivedRefs) {
+      expireThreadUndos(ref, LIST_PLACEMENT_UNDO_KINDS);
+      const archivedShell = readThreadShell(ref);
+      const wokeAt = archivedShell ? threadWokeAt(archivedShell, { now }) : null;
+      if (wokeAt !== null) {
+        markThreadVisited(scopedThreadKey(ref), wokeAt);
+      }
     }
     refreshArchivedThreadsForEnvironment(threadRef.environmentId);
     opts.onArchived?.();
     showThreadUndoNotice({
       action: "Archived",
       claim: action,
-      undo: () => unarchiveThread(threadRef, { navigate: shouldNavigateToDraft }),
+      undo: async () =>
+        firstFailure(
+          await Promise.all(
+            archivedRefs.map((ref, index) =>
+              unarchiveThread(ref, { navigate: routeInArchivedSet && index === 0 }),
+            ),
+          ),
+        ),
       failureTitle: msg("Failed to undo archive"),
     });
 
-    if (shouldNavigateToDraft && !navigatedDuringArchive) {
-      const navigationResult = await settlePromise(() =>
-        handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId)),
-      );
+    if (routeInArchivedSet && !navigatedDuringArchive) {
+      const navigationResult = nextTabInStrip
+        ? await settlePromise(() =>
+            router.navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(
+                scopeThreadRef(nextTabInStrip.environmentId, nextTabInStrip.id),
+              ),
+              replace: true,
+            }),
+          )
+        : await settlePromise(() =>
+            handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId)),
+          );
       if (navigationResult._tag === "Failure") {
         return navigationResult;
       }
-      return archiveResult;
+      return firstFailure(results);
     }
 
-    return archiveResult;
+    return firstFailure(results);
   };
 
-  const deleteThread = async (
+  const deleteSingleThread = async (
     target: ScopedThreadRef,
     opts: { deletedThreadKeys?: ReadonlySet<string> } = {},
   ) => {
@@ -760,14 +863,17 @@ export function useThreadActions() {
     const shouldNavigateToFallback =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
       currentRouteThreadRef.environmentId === threadRef.environmentId;
-    const fallbackThreadId = getFallbackThreadIdAfterDelete({
-      threads,
-      deletedThreadId: threadRef.threadId,
-      deletedThreadIds,
-      sortOrder: sidebarThreadSortOrder,
-      now: new Date().toISOString(),
-      delegatedUnderParent: readDelegatedUnderParent(),
-    });
+    const nextTabInStrip = adjacentStripTab(threadRef, deletedThreadIds);
+    const fallbackThreadId =
+      nextTabInStrip?.id ??
+      getFallbackThreadIdAfterDelete({
+        threads,
+        deletedThreadId: threadRef.threadId,
+        deletedThreadIds,
+        sortOrder: sidebarThreadSortOrder,
+        now: new Date().toISOString(),
+        delegatedUnderParent: readDelegatedUnderParent(),
+      });
     let navigatedDuringDelete = false;
     // The missing-thread redirect and the index draft replace this entry; any other history
     // action while the delete is pending is the user's own choice, which must win.
@@ -903,6 +1009,42 @@ export function useThreadActions() {
     return deleteResult;
   };
 
+  const deleteThread = async (
+    target: ScopedThreadRef,
+    opts: { deletedThreadKeys?: ReadonlySet<string>; scope?: "tab" | "strip" } = {},
+  ) => {
+    if (opts.scope === "strip") {
+      const refs = readTabRefs(target, () => true);
+      if (refs.length > 1) {
+        // Each tab counts the ones still there, so only the last asks about the shared worktree.
+        const deletedKeys = new Set(opts.deletedThreadKeys);
+        for (const ref of refs.slice(1)) {
+          deletedKeys.add(scopedThreadKey(ref));
+          const result = await deleteSingleThread(ref, { deletedThreadKeys: deletedKeys });
+          if (result._tag === "Failure") return result;
+        }
+        deletedKeys.add(scopedThreadKey(refs[0]!));
+        return deleteSingleThread(refs[0]!, { deletedThreadKeys: deletedKeys });
+      }
+    }
+    return deleteSingleThread(target, opts);
+  };
+
+  const unsettleChat = (target: ScopedThreadRef, restoreUnsettledAt?: string | null) => {
+    for (const ref of readTabRefs(target, () => true)) {
+      ThreadUndo.invalidate("settle", scopedThreadKey(ref));
+    }
+    // reason "user" pins active until real activity, suppressing auto-settle.
+    return unsettleThreadMutation({
+      environmentId: target.environmentId,
+      input: {
+        threadId: target.threadId,
+        reason: "user",
+        ...(restoreUnsettledAt === undefined ? {} : { restoreUnsettledAt }),
+      },
+    });
+  };
+
   const unsettleThread = async (target: ScopedThreadRef, restoreUnsettledAt?: string | null) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
@@ -914,16 +1056,7 @@ export function useThreadActions() {
         ),
       );
     }
-    ThreadUndo.invalidate("settle", scopedThreadKey(target));
-    // reason "user" pins active until real activity, suppressing auto-settle.
-    return unsettleThreadMutation({
-      environmentId: target.environmentId,
-      input: {
-        threadId: target.threadId,
-        reason: "user",
-        ...(restoreUnsettledAt === undefined ? {} : { restoreUnsettledAt }),
-      },
-    });
+    return unsettleChat(target, restoreUnsettledAt);
   };
 
   const setThreadAutoSettle = async (target: ScopedThreadRef, enabled: boolean) => {
@@ -943,6 +1076,33 @@ export function useThreadActions() {
     });
   };
 
+  const reorderPinnedChat = (target: ScopedThreadRef, orderKey: string) => {
+    for (const ref of readTabRefs(target, () => true)) {
+      ThreadUndo.invalidate("pin", scopedThreadKey(ref));
+    }
+    return reorderPinnedThreadMutation({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, orderKey },
+    });
+  };
+
+  const pinChat = (target: ScopedThreadRef, orderKey: string | undefined) => {
+    for (const ref of readTabRefs(target, () => true)) {
+      const key = scopedThreadKey(ref);
+      ThreadUndo.invalidate("pin", key);
+      // Pinning clears snooze, so older Settled or Snoozed undos would fight this pin.
+      ThreadUndo.invalidate("settle", key);
+      ThreadUndo.invalidate("snooze", key);
+    }
+    return pinThreadMutation({
+      environmentId: target.environmentId,
+      input: {
+        threadId: target.threadId,
+        ...(orderKey !== undefined ? { orderKey } : {}),
+      },
+    });
+  };
+
   const sendPin = async (target: ScopedThreadRef, opts: { orderKey?: string | null } = {}) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
@@ -954,19 +1114,17 @@ export function useThreadActions() {
         ),
       );
     }
+    const tabs = readTabRefs(target, () => true).map((ref) => ({
+      ref,
+      thread: readThreadShell(ref),
+    }));
+    // Without an explicit slot the strip keeps the one a pinned tab already holds.
     const orderKey =
-      opts.orderKey === undefined ? topOfPinnedRunOrderKey() : (opts.orderKey ?? undefined);
-    ThreadUndo.invalidate("pin", scopedThreadKey(target));
-    // Pinning clears snooze, so older Settled or Snoozed undos would fight this pin.
-    ThreadUndo.invalidate("settle", scopedThreadKey(target));
-    ThreadUndo.invalidate("snooze", scopedThreadKey(target));
-    return pinThreadMutation({
-      environmentId: target.environmentId,
-      input: {
-        threadId: target.threadId,
-        ...(orderKey !== undefined ? { orderKey } : {}),
-      },
-    });
+      opts.orderKey === undefined
+        ? (tabs.find(({ thread }) => thread?.pinnedAt != null && thread.pinOrderKey != null)?.thread
+            ?.pinOrderKey ?? topOfPinnedRunOrderKey())
+        : (opts.orderKey ?? undefined);
+    return pinChat(target, orderKey);
   };
 
   const pinThread = async (target: ScopedThreadRef, opts: { orderKey?: string } = {}) => {
@@ -986,9 +1144,12 @@ export function useThreadActions() {
         ),
       );
     }
-    const thread = readThreadShell(target);
-    const undoPlan = ThreadUndo.planThreadUndo("unpin", thread);
-    const action = ThreadUndo.begin("pin", scopedThreadKey(target));
+    const stripRefs = readTabRefs(target, () => true);
+    const pinnedShell =
+      stripRefs.map((ref) => readThreadShell(ref)).find((shell) => shell?.pinnedAt != null) ??
+      readThreadShell(target);
+    const undoPlan = ThreadUndo.planThreadUndo("unpin", pinnedShell);
+    const action = claimTabs("pin", stripRefs);
     const result = await unpinThreadMutation({
       environmentId: target.environmentId,
       input: { threadId: target.threadId },
@@ -997,7 +1158,7 @@ export function useThreadActions() {
       showThreadUndoNotice({
         action: "Unpinned",
         claim: action,
-        undo: () => runUndoPlan(target, undoPlan),
+        undo: () => runChatUndoPlan(target, undoPlan),
         failureTitle: msg("Failed to undo unpin"),
       });
     } else {
@@ -1017,15 +1178,28 @@ export function useThreadActions() {
         ),
       );
     }
-    const resolved = resolveThreadTarget(target);
-    const nowIso = new Date().toISOString();
-    const wokeAt = resolved ? threadWokeAt(resolved.thread, { now: nowIso }) : null;
-    const undoPlan = ThreadUndo.planThreadUndo("settle", resolved?.thread);
+    const now = new Date().toISOString();
+    const stripRefs = readTabRefs(target, () => true);
+    const stripShells = stripRefs.map((ref) => ({
+      ref,
+      thread: readThreadShell(ref),
+    }));
+    const undoAnchor =
+      stripShells.find(({ thread }) => thread?.pinnedAt != null)?.thread ??
+      stripShells.find(({ thread }) => thread?.snoozedUntil != null)?.thread ??
+      readThreadShell(target);
+    const undoPlan = ThreadUndo.planThreadUndo("settle", undoAnchor);
+    const wokeEntries = stripShells.flatMap(({ ref, thread }) => {
+      const wokeAt = thread ? threadWokeAt(thread, { now }) : null;
+      return wokeAt !== null ? [{ ref, wokeAt }] : [];
+    });
     // An older unpin/snooze Undo would re-pin or re-snooze, and the server
     // treats either as a promotion that un-settles; settling supersedes them.
-    ThreadUndo.invalidate("pin", scopedThreadKey(target));
-    ThreadUndo.invalidate("snooze", scopedThreadKey(target));
-    const action = ThreadUndo.begin("settle", scopedThreadKey(target));
+    for (const ref of stripRefs) {
+      ThreadUndo.invalidate("pin", scopedThreadKey(ref));
+      ThreadUndo.invalidate("snooze", scopedThreadKey(ref));
+    }
+    const action = claimTabs("settle", stripRefs);
     const result = await settleThreadMutation({
       environmentId: target.environmentId,
       input: { threadId: target.threadId },
@@ -1034,13 +1208,13 @@ export function useThreadActions() {
       action.finish();
       return result;
     }
-    if (wokeAt !== null) {
-      markThreadVisited(scopedThreadKey(target), wokeAt);
+    for (const { ref, wokeAt } of wokeEntries) {
+      markThreadVisited(scopedThreadKey(ref), wokeAt);
     }
     showThreadUndoNotice({
       action: "Settled",
       claim: action,
-      undo: () => runUndoPlan(target, undoPlan),
+      undo: () => runChatUndoPlan(target, undoPlan),
       failureTitle: msg("Failed to undo settle"),
     });
     return result;
@@ -1113,11 +1287,7 @@ export function useThreadActions() {
         ),
       );
     }
-    ThreadUndo.invalidate("pin", scopedThreadKey(target));
-    return reorderPinnedThreadMutation({
-      environmentId: target.environmentId,
-      input: { threadId: target.threadId, orderKey },
-    });
+    return reorderPinnedChat(target, orderKey);
   };
 
   const reorderActiveThread = async (target: ScopedThreadRef, orderKey: string) => {
@@ -1137,6 +1307,16 @@ export function useThreadActions() {
     });
   };
 
+  const unsnoozeChat = (target: ScopedThreadRef) => {
+    for (const ref of readTabRefs(target, () => true)) {
+      ThreadUndo.invalidate("snooze", scopedThreadKey(ref));
+    }
+    return unsnoozeThreadMutation({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, reason: "user" },
+    });
+  };
+
   const unsnoozeThread = async (target: ScopedThreadRef) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
@@ -1148,11 +1328,7 @@ export function useThreadActions() {
         ),
       );
     }
-    ThreadUndo.invalidate("snooze", scopedThreadKey(target));
-    return unsnoozeThreadMutation({
-      environmentId: target.environmentId,
-      input: { threadId: target.threadId, reason: "user" },
-    });
+    return unsnoozeChat(target);
   };
 
   const snoozeThread = async (target: ScopedThreadRef, snoozedUntil: string) => {
@@ -1166,21 +1342,27 @@ export function useThreadActions() {
         ),
       );
     }
-    const resolved = resolveThreadTarget(target);
-    if (resolved && !canSnooze(resolved.thread, { now: new Date().toISOString() })) {
+    const now = new Date().toISOString();
+    const stripRefs = readMatchingTabRefs(target, (chat) => chat.settledOverride !== "settled");
+    const blocked = stripRefs.find((ref) => {
+      const thread = readThreadShell(ref);
+      return thread !== null && !canSnooze(thread, { now });
+    });
+    if (blocked) {
       return AsyncResult.failure(
         Cause.fail(
           new ThreadSnoozeBlockedError({
-            environmentId: resolved.threadRef.environmentId,
-            threadId: resolved.threadRef.threadId,
+            environmentId: blocked.environmentId,
+            threadId: blocked.threadId,
           }),
         ),
       );
     }
-    const action = ThreadUndo.begin("snooze", scopedThreadKey(target));
+    const snoozeTarget = stripRefs[0] ?? target;
+    const action = claimTabs("snooze", stripRefs);
     const result = await snoozeThreadMutation({
-      environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil },
+      environmentId: snoozeTarget.environmentId,
+      input: { threadId: snoozeTarget.threadId, snoozedUntil },
     });
     if (result._tag !== "Success") {
       action.finish();
@@ -1189,13 +1371,13 @@ export function useThreadActions() {
     showThreadUndoNotice({
       action: "Snoozed",
       claim: action,
-      undo: () => runUndoPlan(target, ThreadUndo.planThreadUndo("snooze")),
+      undo: () => unsnoozeChat(snoozeTarget),
       failureTitle: msg("Failed to wake thread"),
     });
     return result;
   };
 
-  const runUndoPlan = (target: ScopedThreadRef, plan: ThreadUndo.ThreadUndoPlan) => {
+  const runChatUndoPlan = (target: ScopedThreadRef, plan: ThreadUndo.ThreadUndoPlan) => {
     let cancelledOnDevice = false;
     return ThreadUndo.executeThreadUndo(
       plan,
@@ -1208,17 +1390,23 @@ export function useThreadActions() {
         }
         switch (step.action) {
           case "unsettle": {
-            const result = await unsettleThread(target, step.restoreUnsettledAt);
+            const result = await unsettleChat(target, step.restoreUnsettledAt);
             cancelledOnDevice =
               result._tag === "Success" && ThreadUndo.cancelledOnDevice(result.value);
             return result;
           }
           case "unsnooze":
-            return unsnoozeThread(target);
+            return unsnoozeChat(target);
           case "pin":
-            return sendPin(target, step.orderKey === undefined ? {} : { orderKey: step.orderKey });
+            return pinChat(
+              target,
+              step.orderKey === undefined ? topOfPinnedRunOrderKey() : (step.orderKey ?? undefined),
+            );
           case "reorderActive":
-            return reorderActiveThread(target, step.orderKey);
+            return reorderActiveThreadMutation({
+              environmentId: target.environmentId,
+              input: { threadId: target.threadId, orderKey: step.orderKey },
+            });
           case "snooze":
             return snoozeThreadMutation({
               environmentId: target.environmentId,
@@ -1230,11 +1418,16 @@ export function useThreadActions() {
     );
   };
 
-  const confirmAndDeleteThread = async (target: ScopedThreadRef, knownTitle?: string) => {
+  const confirmAndDeleteThread = async (
+    target: ScopedThreadRef,
+    knownTitle?: string,
+    opts: { scope?: "tab" | "strip" } = {},
+  ) => {
     const permissionFailure = threadOperationFailure(target, m);
     if (permissionFailure) return permissionFailure;
     const localApi = readLocalApi();
     const resolved = resolveThreadTarget(target);
+    const stripTabCount = opts.scope === "strip" ? readTabRefs(target, () => true).length : 1;
 
     if (confirmThreadDelete && localApi) {
       const title =
@@ -1242,9 +1435,15 @@ export function useThreadActions() {
       const confirmationResult = await settlePromise(() =>
         localApi.dialogs.confirm(
           [
-            title === null
-              ? m(msg('Delete thread "this thread"?'))
-              : m(msg`Delete thread "${{ title }}"?`),
+            stripTabCount > 1
+              ? title === null
+                ? m(msg`Delete this thread and its ${{ count: stripTabCount }} chat tabs?`)
+                : m(
+                    msg`Delete thread "${{ title }}" and its ${{ count: stripTabCount }} chat tabs?`,
+                  )
+              : title === null
+                ? m(msg('Delete thread "this thread"?'))
+                : m(msg`Delete thread "${{ title }}"?`),
             m(msg("This permanently clears conversation history for this thread.")),
           ].join("\n"),
           { variant: "destructive" },
@@ -1258,7 +1457,7 @@ export function useThreadActions() {
       }
     }
 
-    return deleteThread(target);
+    return deleteThread(target, opts);
   };
 
   return {

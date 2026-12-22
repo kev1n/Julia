@@ -185,6 +185,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    the variables and Settings -> Appearance can override them at runtime. The
    default stacks are mirrored in `appearanceFonts.ts`. */
 @theme {
+  --color-julia-dot: #9dcebc;
   --font-sans:
     -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
   --font-mono:
@@ -304,6 +305,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--contrast-sidebar-foreground);
   --color-sidebar-muted-foreground: var(--contrast-sidebar-muted-foreground);
+  --color-sidebar-branch-active: var(--color-purple-500);
   --color-sidebar-control-surface: var(--sidebar-control-surface);
   --color-sidebar-row-hover: var(--contrast-sidebar-row-hover);
   --color-sidebar-row-active: var(--contrast-sidebar-row-active);
@@ -2709,6 +2711,10 @@ code {
   animation: preview-loading-progress 5.3s cubic-bezier(0.1, 0.5, 0.2, 1) forwards;
 }
 
+@utility sidebar-drop-slot {
+  transition: transform 180ms cubic-bezier(0.2, 0, 0, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .preview-loading-progress,
   .preview-loading-progress[data-loading="true"] {
@@ -2733,6 +2739,17 @@ code {
   }
   to {
     visibility: visible;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-thread-list > li {
+    /* Sortable transforms have inline transitions; placement remains instant. */
+    transition: none !important;
+  }
+
+  .sidebar-drag-boundary-label {
+    animation: none;
   }
 }
 

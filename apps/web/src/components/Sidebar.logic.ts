@@ -20,7 +20,14 @@ import {
   isAtomCommandInterrupted,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { defaultAnimateLayoutChanges, type AnimateLayoutChanges } from "@dnd-kit/sortable";
+import {
+  defaultAnimateLayoutChanges,
+  type AnimateLayoutChanges,
+  type useSortable,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import type { ThreadTriageGroup } from "@t3tools/client-runtime/state/thread-triage-order";
+import { crossesTriageRank } from "../fork/threadTriage/sidebarStages";
 import {
   type ContextMenuItem,
   type EnvironmentId,
@@ -202,6 +209,25 @@ export function useRetainedValue<T>(key: string | null, value: T | null): T | nu
 }
 
 // Sortable owns drag transforms; replaying committed order would animate drops twice.
+export type SidebarSortableBag = Pick<
+  ReturnType<typeof useSortable>,
+  "listeners" | "setNodeRef" | "transform" | "transition" | "isDragging"
+>;
+
+export function sidebarSortableStyle(sortable: SidebarSortableBag) {
+  return {
+    transform: CSS.Translate.toString(sortable.transform),
+    transition: sortable.transition,
+    // The destination outline replaces the floating card. Keep the
+    // measured node mounted, but never obscure its neighbours.
+    opacity: sortable.isDragging ? 0 : undefined,
+    // A zero-height boundary also makes dnd-kit scale the source to
+    // zero. Only projected peers use scaleY as a visibility sentinel.
+    visibility:
+      !sortable.isDragging && sortable.transform?.scaleY === 0 ? ("hidden" as const) : undefined,
+  };
+}
+
 export const animateSidebarLayoutChanges: AnimateLayoutChanges = (args) =>
   args.isSorting ? defaultAnimateLayoutChanges(args) : false;
 
@@ -213,15 +239,24 @@ const SIDEBAR_MARKER_PREFIX = "sidebar-marker-";
 
 export type SidebarListMarker =
   | "pinned-header"
+  | "pinned-placeholder"
   | "active-placeholder"
   | "settled-placeholder"
   | "pinned-divider"
+  | "draft-block"
   | "working-header"
   | "snoozed-header"
-  | "settled-header";
+  | "settled-header"
+  // Fork: a stage's heading inside a project folder of Active (fork/threadTriage).
+  | "stage-header";
 
-export function sidebarMarkerId(marker: SidebarListMarker): string {
-  return `${SIDEBAR_MARKER_PREFIX}${marker}`;
+export function sidebarMarkerId(
+  marker: SidebarListMarker,
+  projectKey?: string,
+  // Fork: a project has one stage heading per stage (fork/threadTriage).
+  stage?: string,
+): string {
+  return `${SIDEBAR_MARKER_PREFIX}${marker}${projectKey === undefined ? "" : `:${projectKey}`}${stage === undefined ? "" : `:${stage}`}`;
 }
 
 export type SidebarListItem =
@@ -233,6 +268,11 @@ export type SidebarListItem =
       readonly group?: string;
       /** A member of a collapsed group. It keeps its place in the order and draws no row. */
       readonly hidden?: true;
+      /** Fork: the project group the row lists under. */
+      readonly projectKey?: string | undefined;
+      /** Fork: its catalog's rank and stage (fork/threadTriage). */
+      readonly triageRank?: number | undefined;
+      readonly triageStage?: ThreadTriageGroup | undefined;
     }
   | {
       /** A thread group's heading. Its members follow it. */
@@ -241,11 +281,38 @@ export type SidebarListItem =
       readonly section: SidebarSection;
       readonly group: string;
       readonly collapsed?: true;
+      readonly projectKey?: undefined;
     }
-  | { readonly kind: "marker"; readonly marker: SidebarListMarker };
+  | {
+      /** Fork: a project heading inside a lifecycle section. Not a drag source. */
+      readonly kind: "project";
+      readonly unified?: boolean;
+      readonly key: string;
+      readonly projectKey: string;
+      readonly section: SidebarSection;
+      readonly expanded: boolean;
+      readonly threadCount: number;
+      readonly visible: boolean;
+      readonly group?: undefined;
+    }
+  | {
+      readonly kind: "marker";
+      readonly marker: SidebarListMarker;
+      readonly projectKey?: string | undefined;
+      /** A single cross-project pin shelf, with no repeated project headers. */
+      readonly sharedPins?: boolean;
+      /** Fork: the stage a `stage-header` heads (fork/threadTriage). */
+      readonly stage?: ThreadTriageGroup | undefined;
+    };
+
+export function sidebarProjectHeaderId(section: SidebarSection, projectKey: string): string {
+  return `sidebar-project-${section}-${projectKey}`;
+}
 
 export function sidebarListItemId(item: SidebarListItem): string {
-  return item.kind === "marker" ? sidebarMarkerId(item.marker) : item.key;
+  return item.kind === "marker"
+    ? sidebarMarkerId(item.marker, item.projectKey, item.stage)
+    : item.key;
 }
 
 function sectionAtSidebarSlot(items: readonly SidebarListItem[], index: number): SidebarSection {
@@ -301,9 +368,88 @@ export function resolveSidebarDropTarget(
 ): SidebarDropTarget | null {
   const activeIndex = items.findIndex((item) => sidebarListItemId(item) === activeKey);
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
+  if (activeIndex === -1 || overIndex === -1) return null;
+  if (items.some((item) => item.kind === "marker" && item.sharedPins)) {
+    const active = items[activeIndex]!;
+    const over = items[overIndex]!;
+    if (active.kind !== "thread") return null;
+    const section =
+      over.kind === "thread" || over.kind === "group" || over.kind === "project"
+        ? over.section
+        : over.marker === "pinned-header" || over.marker === "pinned-placeholder"
+          ? "pinned"
+          : over.marker === "pinned-divider" ||
+              over.marker === "active-placeholder" ||
+              over.marker === "draft-block"
+            ? "active"
+            : over.marker === "settled-header" || over.marker === "settled-placeholder"
+              ? "settled"
+              : null;
+    if (section === null || section === "working" || section === "snoozed") return null;
+    const overProjectKey = over.kind === "group" ? undefined : over.projectKey;
+    if (
+      section !== "pinned" &&
+      overProjectKey !== undefined &&
+      overProjectKey !== active.projectKey
+    )
+      return null;
+    if (section === "active" && crossesTriageRank(active, over)) return null;
+    const moved = items.filter((_, index) => index !== activeIndex);
+    moved.splice(overIndex, 0, { ...active, section });
+    return {
+      section,
+      rows: [],
+      group: null,
+      pinnedOrder: moved.flatMap((item) =>
+        item.kind === "thread" && item.section === "pinned" ? [item.key] : [],
+      ),
+      activeOrder: moved.flatMap((item) =>
+        item.kind === "thread" && item.section === "active" ? [item.key] : [],
+      ),
+    };
+  }
+  // Main project groups own both pins and active rows. Their row metadata,
+  // not a global divider, defines the destination. Shelves still own lifecycle.
+  if (items.some((item) => item.kind === "project" && item.unified)) {
+    const active = items[activeIndex]!;
+    const over = items[overIndex]!;
+    if (active.kind !== "thread") return null;
+    const overProjectKey = over.kind === "group" ? undefined : over.projectKey;
+    if (overProjectKey !== undefined && overProjectKey !== active.projectKey) return null;
+    const section =
+      over.kind === "thread" || over.kind === "group"
+        ? over.section
+        : over.kind === "project"
+          ? over.unified
+            ? "pinned"
+            : over.section
+          : over.marker === "pinned-header"
+            ? "pinned"
+            : over.marker === "pinned-divider" ||
+                over.marker === "active-placeholder" ||
+                over.marker === "draft-block"
+              ? "active"
+              : over.marker === "settled-header" || over.marker === "settled-placeholder"
+                ? "settled"
+                : null;
+    if (section === null || section === "working" || section === "snoozed") return null;
+    const moved = items.filter((_, index) => index !== activeIndex);
+    moved.splice(overIndex, 0, { ...active, section });
+    return {
+      section,
+      rows: [],
+      group: null,
+      pinnedOrder: moved.flatMap((item) =>
+        item.kind === "thread" && item.section === "pinned" ? [item.key] : [],
+      ),
+      activeOrder: moved.flatMap((item) =>
+        item.kind === "thread" && item.section === "active" ? [item.key] : [],
+      ),
+    };
+  }
   const active = items[activeIndex];
   const over = items[overIndex];
-  if (!active || !over || active.kind === "marker") return null;
+  if (!active || !over || active.kind === "marker" || active.kind === "project") return null;
   let end = activeIndex + 1;
   if (active.kind === "group") while (inGroup(items[end], active.group)) end += 1;
   const block = items.slice(activeIndex, end);
@@ -348,6 +494,7 @@ export function resolveSidebarDropTarget(
         break;
       continue;
     }
+    if (item.kind === "project") continue;
     (currentSection === "pinned" ? pinnedRows : activeRows).push(item.key);
     if (item.kind === "thread")
       (currentSection === "pinned" ? pinnedOrder : activeOrder).push(item.key);
@@ -373,7 +520,7 @@ export function resolveSidebarDropTarget(
     .find((item, index, rest) =>
       item.kind === "marker"
         ? !item.marker.endsWith("-placeholder")
-        : item.kind === "thread" || inGroup(rest[index + 1], item.group),
+        : item.kind !== "group" || inGroup(rest[index + 1], item.group),
     );
   // Active lists groups before ungrouped threads, so a row cannot land on the other side of that line.
   const crosses =
@@ -584,6 +731,8 @@ export function planSidebarThreadDrop(input: {
   readonly reorderableKeys: ReadonlySet<string>;
   readonly activeOrder: readonly string[];
   readonly activeKeysById: ReadonlyMap<string, string | null | undefined>;
+  /** Only renumber neighbours inside the source project. Other keys stay reserved. */
+  readonly projectThreadKeys?: ReadonlySet<string>;
 }): SidebarThreadDropPlan {
   const {
     activeKey,
@@ -608,6 +757,8 @@ export function planSidebarThreadDrop(input: {
     order: readonly string[],
     keysById: ReadonlyMap<string, string | null | undefined>,
   ) => {
+    if (target.section === "active" && input.projectThreadKeys)
+      order = order.filter((key) => input.projectThreadKeys!.has(key));
     if (!writable.has(activeKey)) return null;
     if (target.bounds) {
       // A group sits at its first member. The next member takes that key, so the group stays put.
@@ -1311,17 +1462,18 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
+  const working = {
+    label: msg("Working"),
+    colorClass: "text-sky-600 dark:text-sky-300/80",
+    dotClass: "bg-sky-500 dark:bg-sky-300/80",
+    pulse: true,
+  };
   if (
     thread.remoteWorking ||
     (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true) ||
     thread.runtime?.status === "waiting"
   ) {
-    return {
-      label: msg("Working"),
-      colorClass: "text-sky-600 dark:text-sky-300/80",
-      dotClass: "bg-sky-500 dark:bg-sky-300/80",
-      pulse: true,
-    };
+    return working;
   }
 
   if (
@@ -1337,13 +1489,14 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  const waiting = {
-    label: msg("Waiting"),
-    colorClass: "text-sidebar-muted-foreground",
-    dotClass: "bg-sidebar-muted-foreground",
-    pulse: false,
-  };
-  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) return waiting;
+  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
+    return {
+      label: msg("Waiting"),
+      colorClass: "text-sidebar-muted-foreground",
+      dotClass: "bg-sidebar-muted-foreground",
+      pulse: false,
+    };
+  }
 
   // A failed run goes to the inbox even while background work holds the thread.
   if (hasUnseenRunFailure(thread)) {
@@ -1355,7 +1508,8 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return waiting;
+  // Fork (Owner): background work that holds completion reads as working.
+  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return working;
 
   const hasPlanReadyPrompt =
     !thread.hasPendingUserInput &&

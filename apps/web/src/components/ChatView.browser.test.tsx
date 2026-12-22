@@ -1160,6 +1160,39 @@ it("opening the right panel keeps the chat on screen", async () => {
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
 });
 
+it("the + button opens a new tab beside the thread, named by what is typed in it", async () => {
+  const thread = threadWithHistory("thread-tabs", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "New chat in this workspace" }));
+
+  // The tab bar once rendered forever here, and the app's error screen replaced it.
+  const tabs = page.getByRole("tablist", { name: "Workspace chats" }).getByRole("tab");
+  await expect.element(tabs.nth(1)).toHaveTextContent("New chat");
+  await expect.element(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await insertText("Try the other fix");
+  await expect.element(tabs.nth(1)).toHaveTextContent("Try the other fix");
+
+  await userEvent.click(tabs.nth(0));
+  await expect.element(tabs.nth(0)).toHaveAttribute("aria-selected", "true");
+  await expect.element(tabs.nth(1)).toHaveTextContent("Try the other fix");
+});
+
 it("leaves a deleted thread's link when the environment has no other threads", async () => {
   const deleted = { ...threadWithHistory("thread-deleted", 1), deleted: true as const };
   using _environment = installFakeEnvironment([deleted]);

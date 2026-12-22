@@ -1,4 +1,5 @@
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
+import { ServerUpdateNotice } from "../components/ServerUpdateNotice";
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -218,6 +219,7 @@ function RootRouteBranch() {
       <GuestShareDialogHost />
       <ThreadHandoffDialogHost />
       <ThreadWorkspaceDialogHost />
+      <ServerUpdateNotice />
       <ProjectCloneToastCoordinator />
       <ConnectDeviceApprovalCoordinator />
       <AddProjectToMachineDialogHost />
@@ -414,7 +416,11 @@ function EventRouter({
         scopedProjectKey(
           scopeProjectRef(payload.environment.environmentId, payload.bootstrapProjectId),
         );
-      useUiStateStore.getState().setProjectExpanded(bootstrapProjectKey, true);
+      const uiState = useUiStateStore.getState();
+      // A welcome/reconnect must not undo an explicitly collapsed project.
+      if (uiState.projectExpandedById[bootstrapProjectKey] === undefined) {
+        uiState.setProjectExpanded(bootstrapProjectKey, true);
+      }
 
       if (readPathname() !== "/") {
         return;

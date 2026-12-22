@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { handoffRequestTarget } from "@t3tools/client-runtime/handoff-request";
 import { defaultHandoffTarget } from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
@@ -10,7 +11,7 @@ import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { useEnvironmentMachines } from "~/state/environments";
+import { useEnvironment, useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { threadHandoffDialog, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -37,16 +38,22 @@ export function ThreadHandoffDialogHost() {
   const close = () => threadHandoffDialog.close(request);
   return (
     <DialogWindow key={request.id} onWindowClosed={close}>
-      <ThreadHandoffDialog threadRef={request.threadRef} onClose={close} />
+      <ThreadHandoffDialog
+        threadRef={request.threadRef}
+        machine={request.machine}
+        onClose={close}
+      />
     </DialogWindow>
   );
 }
 
 function ThreadHandoffDialog({
   threadRef,
+  machine,
   onClose,
 }: {
   readonly threadRef: ScopedThreadRef;
+  readonly machine: EnvironmentId | null;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -59,9 +66,13 @@ function ThreadHandoffDialog({
     }),
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
-  const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  const [picked, setPicked] = useState(machine);
   const options = targets.data?.options ?? [];
-  const chosen = defaultHandoffTarget(options, picked);
+  // Fork: a picked machine that cannot take the thread is never swapped for the one that can.
+  const chosen =
+    picked === null ? defaultHandoffTarget(options, picked) : handoffRequestTarget(options, picked);
+  const pickedLabel = useEnvironment(picked)?.label;
+  const unlinked = picked !== null && !options.some((option) => option.environmentId === picked);
   const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
     threadRef,
@@ -124,9 +135,11 @@ function ThreadHandoffDialog({
             <p role="alert" className="text-destructive text-sm">
               {targets.error}
             </p>
-          ) : options.length === 0 ? (
+          ) : options.length === 0 || unlinked ? (
             <p className="text-muted-foreground text-sm">
-              {gt`This machine has no linked machines.`}{" "}
+              {pickedLabel === undefined
+                ? gt`This machine has no linked machines.`
+                : gt`This machine is not linked to ${{ machine: pickedLabel }} yet.`}{" "}
               <Link
                 to="/settings/connections"
                 className="underline"

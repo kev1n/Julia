@@ -247,6 +247,8 @@ export function BranchToolbarBranchSelector({
           branch,
           worktreePath,
           ...(automatic ? { expectedEmpty: true } : {}),
+          // A stale view of the thread must not move it out of its workspace.
+          expectedWorktreePath: activeWorktreePath,
         },
       }).then((result) => {
         if (result._tag !== "Success") onMetadataFailure?.();
@@ -736,7 +738,7 @@ export function BranchToolbarBranchSelector({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes a default base branch to the server thread or draft once branches load for a new worktree thread
   useEffect(() => {
     if (
-      threadStarted ||
+      hasServerThread ||
       effectiveEnvMode !== "worktree" ||
       activeWorktreePath ||
       activeThreadBranch ||
@@ -749,8 +751,8 @@ export function BranchToolbarBranchSelector({
     activeThreadBranch,
     activeWorktreePath,
     effectiveEnvMode,
+    hasServerThread,
     setThreadBranch,
-    threadStarted,
     worktreeBaseBranchCandidate,
   ]);
 

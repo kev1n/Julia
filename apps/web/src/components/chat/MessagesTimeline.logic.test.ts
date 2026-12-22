@@ -1272,9 +1272,122 @@ describe("deriveMessagesTimelineRows", () => {
     expect(failedRows.filter((row) => row.id === "live-activity-row")).toHaveLength(1);
     expect(declinedRows.filter((row) => row.id === "live-activity-row")).toHaveLength(1);
   });
+
+  it("keeps assistant messages visible when there is no work to fold", () => {
+    const timelineEntries = [
+      {
+        id: "assistant-first-entry",
+        kind: "message" as const,
+        createdAt: "2026-01-01T00:00:01Z",
+        message: {
+          id: "assistant-first" as never,
+          role: "assistant" as const,
+          text: "The main result is ready.",
+          runId: "turn-1" as never,
+          createdAt: "2026-01-01T00:00:01Z",
+          updatedAt: "2026-01-01T00:00:02Z",
+          streaming: false,
+        },
+      },
+      {
+        id: "assistant-middle-entry",
+        kind: "message" as const,
+        createdAt: "2026-01-01T00:00:03Z",
+        message: {
+          id: "assistant-middle" as never,
+          role: "assistant" as const,
+          text: "I am checking one more detail.",
+          runId: "turn-1" as never,
+          createdAt: "2026-01-01T00:00:03Z",
+          updatedAt: "2026-01-01T00:00:04Z",
+          streaming: false,
+        },
+      },
+      {
+        id: "assistant-final-entry",
+        kind: "message" as const,
+        createdAt: "2026-01-01T00:00:05Z",
+        message: {
+          id: "assistant-final" as never,
+          role: "assistant" as const,
+          text: "Verification finished.",
+          runId: "turn-1" as never,
+          createdAt: "2026-01-01T00:00:05Z",
+          updatedAt: "2026-01-01T00:00:06Z",
+          streaming: false,
+        },
+      },
+    ];
+
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+
+    expect(rows.map((row) => row.id)).toEqual([
+      "assistant-first-entry",
+      "assistant-middle-entry",
+      "assistant-final-entry",
+    ]);
+  });
 });
 
 describe("v2 run and attempt history", () => {
+  it.each([false, true])("keeps every inherited final chunk visible with work: %s", (withWork) => {
+    const timelineEntries = ["## Full answer", "| Result | Status |", "Final paragraph"].map(
+      (text, index) => ({
+        id: `answer-${index}`,
+        kind: "message" as const,
+        createdAt: `2026-01-01T00:00:0${index}Z`,
+        projectedItem: {
+          visibility: "inherited",
+          item: { type: "assistant_message" },
+        } as never,
+        message: {
+          id: `answer-${index}` as never,
+          role: "assistant" as const,
+          text,
+          runId: "turn-1" as never,
+          createdAt: `2026-01-01T00:00:0${index}Z`,
+          updatedAt: `2026-01-01T00:00:0${index}Z`,
+          streaming: false,
+        },
+      }),
+    );
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: withWork
+        ? [
+            {
+              id: "work-entry",
+              kind: "work",
+              createdAt: "2026-01-01T00:00:00Z",
+              entry: {
+                id: "work",
+                runId: "turn-1" as never,
+                createdAt: "2026-01-01T00:00:00Z",
+                label: "Tool input",
+                tone: "tool",
+              },
+            },
+            ...timelineEntries,
+          ]
+        : timelineEntries,
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+
+    expect(rows.filter((row) => row.kind === "message").map((row) => row.id)).toEqual([
+      "answer-0",
+      "answer-1",
+      "answer-2",
+    ]);
+    expect(rows.some((row) => row.kind === "turn-fold")).toBe(withWork);
+  });
+
   it("folds settled-turn commentary and work behind a Worked-for row", () => {
     const timelineEntries = [
       {

@@ -536,6 +536,25 @@ describe("thread action permissions", () => {
     expect(readThreadDetailsExpanded(sideChatRef, "issues")).toBe(false);
   });
 
+  it("asks once about the worktree that a deleted thread's chat tabs share", async () => {
+    const second = ThreadId.make("second-tab");
+    seedWorktreeThread([{ id: second, relationship: "fork" }]);
+    for (const thread of state.threads) {
+      Object.assign(thread, { chatGroupId: target.threadId, archivedAt: null, createdAt: "2026" });
+    }
+    state.afterRequest = (action) => {
+      const deleted = state.requests.at(-1)?.input.threadId;
+      if (action === "delete") state.threads = state.threads.filter(({ id }) => id !== deleted);
+    };
+
+    await useThreadActions().deleteThread(target, { scope: "strip" });
+
+    const deleted = state.requests.filter(({ action }) => action === "delete");
+    expect(deleted.map(({ input }) => input.threadId)).toEqual([second, target.threadId]);
+    expect(state.confirm).toHaveBeenCalledOnce();
+    expect(state.requests.filter(({ action }) => action === "removeWorktree")).toHaveLength(1);
+  });
+
   it("offers to delete the worktree when idle subagents are omitted from the shell, and keeps it if family lookup fails", async () => {
     state.serverConfig.shellThreadFamilies = true;
     seedWorktreeThread();

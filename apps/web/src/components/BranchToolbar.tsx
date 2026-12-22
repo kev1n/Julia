@@ -65,6 +65,9 @@ import {
 import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
 import { openAddProjectToMachine } from "./AddProjectToMachineDialog";
 import { type AddProjectTarget, useAddProjectTargets } from "../hooks/useAddProjectTargets";
+import { MachineUsageLine } from "../fork/machines/MachineUsageLine";
+import { useMoveMachines } from "../fork/machines/useMoveMachines";
+import { openThreadHandoffDialog } from "../state/threadHandoff";
 import { BranchToolbarEnvModeSelector } from "./BranchToolbarEnvModeSelector";
 import { PreviousWorktreeItemContent } from "./PreviousWorktreeItemContent";
 import { WorktreeRepositoriesControl } from "./WorktreeRepositoriesControl";
@@ -160,6 +163,8 @@ interface BranchToolbarProps {
   startFromOrigin: boolean;
   onStartFromOriginChange: (startFromOrigin: boolean) => void;
   autoEnvironmentLabel?: string | undefined;
+  /** Fork: why Auto chose this machine; the chip's tooltip. */
+  autoEnvironmentDetail?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   envLocked: boolean;
   machineLocked?: boolean;
@@ -214,6 +219,7 @@ interface RunContextSelectorProps {
   /** False when the folder has no repository a worktree could come from. */
   offersWorkspaceModes: boolean;
   autoEnvironmentLabel?: string | undefined;
+  autoEnvironmentDetail?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   envLocked: boolean;
   envModeLocked: boolean;
@@ -239,6 +245,7 @@ const RunContextSelector = memo(function RunContextSelector({
   forceNewWorktree: requestedForceNewWorktree,
   offersWorkspaceModes,
   autoEnvironmentLabel,
+  autoEnvironmentDetail,
   onAutoEnvironment,
   envLocked,
   envModeLocked,
@@ -290,8 +297,12 @@ const RunContextSelector = memo(function RunContextSelector({
   const showMachineMenu = mode !== "workspace" && (showEnvironmentPicker || addTargets.length > 0);
   const showWorkspaceMenu =
     mode !== "machine" && offersWorkspaceModes && (mode === "toolbar" || !forceNewWorktree);
+  // Fork: a started thread's workspace is fixed, but its machine can still be picked.
   const isLocked =
-    envLocked || (mode === "machine" ? !showMachineMenu : envModeLocked || !showWorkspaceMenu);
+    envLocked ||
+    (mode === "machine"
+      ? !showMachineMenu
+      : (envModeLocked && !showEnvironmentPicker) || !showWorkspaceMenu);
   const showEnvironmentIndicator = mode === "machine" || (mode === "toolbar" && showToolbarMachine);
   const machineLabel = autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`;
   const context = showEnvironmentIndicator ? machineLabel : workspaceLabel;
@@ -322,7 +333,10 @@ const RunContextSelector = memo(function RunContextSelector({
   const environmentIcon = (
     <SharedTooltipTrigger
       render={<span className="relative inline-flex shrink-0" />}
-      label={badgeWorkspaceMode ? `${machineLabel} · ${workspaceLabel}` : machineLabel}
+      label={
+        autoEnvironmentDetail ??
+        (badgeWorkspaceMode ? `${machineLabel} · ${workspaceLabel}` : machineLabel)
+      }
     >
       {autoEnvironmentLabel ? (
         <ScaleIcon
@@ -467,22 +481,37 @@ const RunContextSelector = memo(function RunContextSelector({
                       <MenuRadioItem
                         data-pin-item-id={env.environmentId}
                         disabled={
-                          envLocked || (!onEnvironmentChange && env.environmentId !== environmentId)
+                          env.disabled === true ||
+                          envLocked ||
+                          (!onEnvironmentChange && env.environmentId !== environmentId)
                         }
                         value={env.environmentId}
                         closeOnClick
                       >
-                        <span className="flex w-full min-w-0 items-center gap-1.5">
-                          <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                          <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
-                            {env.label}
+                        <span className="flex w-full min-w-0 flex-col">
+                          <span className="flex w-full min-w-0 items-center gap-1.5">
+                            <EnvironmentMachineIcon
+                              kind={env.machine}
+                              className="size-3 shrink-0"
+                            />
+                            <span
+                              className="min-w-0 flex-1 truncate"
+                              dir={textDirection(env.label)}
+                            >
+                              {env.label}
+                            </span>
+                            <ProjectPinButton
+                              name={env.label}
+                              pinned={env.pinned === true}
+                              shortcutLabel={pinShortcutLabel}
+                              onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
+                            />
                           </span>
-                          <ProjectPinButton
-                            name={env.label}
-                            pinned={env.pinned === true}
-                            shortcutLabel={pinShortcutLabel}
-                            onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
-                          />
+                          {env.detail ? (
+                            <span className="text-xs text-muted-foreground">{env.detail}</span>
+                          ) : null}
+                          {/* Fork: live CPU, memory and disk while the menu is open. */}
+                          <MachineUsageLine environmentId={env.environmentId} />
                         </span>
                       </MenuRadioItem>
                     </Fragment>
@@ -751,14 +780,15 @@ export const BranchToolbar = memo(function BranchToolbar({
   startFromOrigin,
   onStartFromOriginChange,
   autoEnvironmentLabel,
+  autoEnvironmentDetail,
   onAutoEnvironment,
   envLocked,
-  machineLocked = envLocked,
+  machineLocked: draftMachineLocked = envLocked,
   onCheckoutPullRequestRequest,
   onComposerFocusRequest,
   composerTarget,
-  availableEnvironments,
-  onEnvironmentChange,
+  availableEnvironments: offeredEnvironments,
+  onEnvironmentChange: onDraftEnvironmentChange,
   trailing,
 }: BranchToolbarProps) {
   const m = useMessages();
@@ -812,6 +842,17 @@ export const BranchToolbar = memo(function BranchToolbar({
     ],
   );
 
+  // Fork: a started thread still picks a machine, under the message box and in the thread details,
+  // where the box's strip is hidden by default. Picking one opens the move dialog.
+  const moveMachines = useMoveMachines(threadRef, activeProject);
+  const picksMove = isServerThread && envLocked && moveMachines !== null;
+  const machineLocked = draftMachineLocked && !picksMove;
+  const availableEnvironments = picksMove ? moveMachines : offeredEnvironments;
+  const onEnvironmentChange = picksMove
+    ? (machine: EnvironmentId) => {
+        if (machine !== environmentId) openThreadHandoffDialog(threadRef, machine);
+      }
+    : onDraftEnvironmentChange;
   const cloneTargets = useAddProjectTargets(activeProject, availableEnvironments);
   const addTargets = machineLocked ? [] : cloneTargets;
   const onAddToMachine = (targetEnvironmentId: EnvironmentId | null) =>
@@ -846,8 +887,9 @@ export const BranchToolbar = memo(function BranchToolbar({
     offersWorkspaceModes: showGitControls,
     workspaceRoot: activeProject.workspaceRoot,
     autoEnvironmentLabel,
+    autoEnvironmentDetail,
     onAutoEnvironment,
-    envLocked,
+    envLocked: envLocked && !picksMove,
     envModeLocked,
     environmentId,
     availableEnvironments,
@@ -886,7 +928,9 @@ export const BranchToolbar = memo(function BranchToolbar({
             badgeWorkspaceMode={badgeWorkspaceMode && showGitControls}
           />
         ) : null}
-        {showWorkspaceRow ? <RunContextSelector {...runContextProps} mode="workspace" /> : null}
+        {showWorkspaceRow ? (
+          <RunContextSelector {...runContextProps} envLocked={envLocked} mode="workspace" />
+        ) : null}
         {showBranchRow ? (
           <BranchToolbarBranchSelector
             displayMode="panel"
@@ -933,6 +977,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             <>
               <BranchToolbarEnvironmentSelector
                 autoEnvironmentLabel={autoEnvironmentLabel}
+                autoEnvironmentDetail={autoEnvironmentDetail}
                 onAutoEnvironment={onAutoEnvironment}
                 envLocked={machineLocked}
                 environmentId={environmentId}
