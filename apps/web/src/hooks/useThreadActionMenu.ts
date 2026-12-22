@@ -392,12 +392,19 @@ export function useThreadActionMenu(input: {
         case "archive": {
           if (confirmThreadArchive) {
             const confirmed = await settlePromise(() =>
-              api.dialogs.confirm(m(msg`Archive thread "${{ title: thread.title }}"?`)),
+              api.dialogs.confirm(
+                stripTabs.length > 1
+                  ? m(
+                      msg`Archive thread "${{ title: stripTabs[0]!.title }}" and its ${{ count: stripTabs.length }} chat tabs?`,
+                    )
+                  : m(msg`Archive thread "${{ title: thread.title }}"?`),
+              ),
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
           }
           let didArchive = false;
           const result = await archiveThread(threadRef, {
+            scope: "strip",
             onArchived: () => {
               didArchive = true;
             },
@@ -417,7 +424,11 @@ export function useThreadActionMenu(input: {
             const confirmed = await settlePromise(() =>
               api.dialogs.confirm(
                 [
-                  m(msg`Delete thread "${{ title: thread.title }}"?`),
+                  stripTabs.length > 1
+                    ? m(
+                        msg`Delete thread "${{ title: stripTabs[0]!.title }}" and its ${{ count: stripTabs.length }} chat tabs?`,
+                      )
+                    : m(msg`Delete thread "${{ title: thread.title }}"?`),
                   m(msg("This permanently clears conversation history for this thread.")),
                 ].join("\n"),
                 { variant: "destructive" },
@@ -425,7 +436,7 @@ export function useThreadActionMenu(input: {
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
           }
-          const deleted = await deleteThread(threadRef);
+          const deleted = await deleteThread(threadRef, { scope: "strip" });
           if (
             deleted._tag === "Failure" &&
             !isAtomCommandInterrupted(deleted) &&

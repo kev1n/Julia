@@ -3459,7 +3459,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const stripState = isStripRow
           ? workspaceChatStripState(session.chats, { now: nowIso, configLoaded })
           : null;
-        const isRegeneratingTitle = thread.titleRegeneration != null;
+        const isRegeneratingTitle = (session?.primary ?? thread).titleRegeneration != null;
         const isSettled = stripState
           ? stripState.isSettled
           : configLoaded && thread.settledOverride === "settled";
@@ -3640,10 +3640,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "regenerate-title": {
             if (isRegeneratingTitle) return;
+            // The row shows its first tab's title, so that is the one to write anew.
             const toast = titleRegenerationToast([
               await regenerateThreadTitle({
                 environmentId: threadRef.environmentId,
-                input: { threadId: threadRef.threadId },
+                input: { threadId: session?.primary.id ?? threadRef.threadId },
               }),
             ]);
             if (toast) toastManager.add(toast);
