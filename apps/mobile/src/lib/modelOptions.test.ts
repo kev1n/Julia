@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -95,79 +95,6 @@ describe("mobile model options", () => {
     expect(groupByProvider(options)).toEqual([
       { providerKey: "opencode_work", providerLabel: "OpenCode Work", models: options },
     ]);
-  });
-
-  it("defaults speed to Normal for missing options and preserves an explicit Fast choice", () => {
-    const config = {
-      providers: [
-        {
-          instanceId: "codex",
-          driver: "codex",
-          displayName: "Codex",
-          enabled: true,
-          installed: true,
-          auth: { status: "authenticated" },
-          models: [
-            {
-              slug: "gpt-test",
-              name: "GPT Test",
-              isCustom: false,
-              capabilities: {
-                optionDescriptors: [
-                  {
-                    id: "serviceTier",
-                    label: "Service Tier",
-                    type: "select",
-                    options: [
-                      { id: "default", label: "Standard", isDefault: true },
-                      { id: "priority", label: "Fast" },
-                    ],
-                    currentValue: "default",
-                  },
-                ],
-              },
-            },
-          ],
-        },
-      ],
-    } as unknown as ServerConfig;
-
-    const [option] = buildModelOptions(
-      config,
-      {
-        instanceId: ProviderInstanceId.make("codex"),
-        model: "gpt-test",
-      },
-      undefined,
-      null,
-    );
-
-    expect(option?.capabilities?.optionDescriptors?.[0]?.id).toBe("serviceTier");
-    expect(option?.selection.options).toEqual([{ id: "serviceTier", value: "default" }]);
-
-    const [emptyOption] = buildModelOptions(
-      config,
-      {
-        instanceId: ProviderInstanceId.make("codex"),
-        model: "gpt-test",
-        options: [],
-      },
-      undefined,
-      null,
-    );
-    expect(emptyOption?.selection).toEqual(option?.selection);
-
-    const [explicitOption] = buildModelOptions(
-      config,
-      {
-        instanceId: ProviderInstanceId.make("codex"),
-        model: "gpt-test",
-        options: [{ id: "serviceTier", value: "priority" }],
-      },
-      undefined,
-      null,
-    );
-    expect(explicitOption?.selection.options).toEqual([{ id: "serviceTier", value: "priority" }]);
   });
 
   it("limits existing threads to their provider while new tasks keep every provider", () => {
@@ -440,28 +367,6 @@ describe("synchronized mobile model visibility", () => {
       models,
     })),
   } as unknown as ServerConfig;
-
-  it("builds model options with a partially used session on Hermes", () => {
-    using _hermes = vi.spyOn(Array.prototype, "toSorted").mockImplementation(() => {
-      throw new TypeError("Hermes does not implement Array.prototype.toSorted");
-    });
-    const [option] = buildModelOptions(
-      {
-        ...config,
-        providers: config.providers.map((instance) => ({
-          ...instance,
-          usageLimits: {
-            checkedAt: "2026-10-06T12:00:00Z",
-            windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 12 }],
-          },
-        })),
-      },
-      null,
-      undefined,
-      null,
-    );
-    expect(option?.providerDetail).toBe("88% session");
-  });
 
   it("applies server visibility and ordering independently to each provider instance", () => {
     const options = buildModelOptions(config, null, undefined, null);

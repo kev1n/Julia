@@ -588,9 +588,6 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(!sameSnoozePresets(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
       ? [gt`Snooze options`]
       : []),
-    ...(settings.keepUsageWindowsOpen !== DEFAULT_UNIFIED_SETTINGS.keepUsageWindowsOpen
-      ? [gt`Keep session windows running`]
-      : []),
     ...(!modelOrderIsDefault("syncAutofixModelSelections", settings.syncAutofixModelSelections)
       ? [gt`Fork sync auto-fix models`]
       : []),
@@ -784,7 +781,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
-      keepUsageWindowsOpen: DEFAULT_UNIFIED_SETTINGS.keepUsageWindowsOpen,
       syncAutofixModelSelections: DEFAULT_UNIFIED_SETTINGS.syncAutofixModelSelections,
       continueLimitedThreadsElsewhere: DEFAULT_UNIFIED_SETTINGS.continueLimitedThreadsElsewhere,
       limitFailoverModelSelections: DEFAULT_UNIFIED_SETTINGS.limitFailoverModelSelections,
@@ -2169,22 +2165,6 @@ export function ThreadsSettingsPanel() {
                 updateSettings({ snoozeLimitedThreads: Boolean(checked) })
               }
               aria-label={gt`Snooze until limits reset`}
-            />
-          }
-        />
-        <SettingsRow
-          serverScoped
-          {...setting("keep-usage-windows-open")}
-          description={gt`When a Claude or Codex account's 5-hour session window ends, send it one tiny prompt so the next window starts right away. Turn it on in one environment only.`}
-          settingKeys={["keepUsageWindowsOpen"]}
-          control={
-            <ScopedSwitch
-              settingKeys={["keepUsageWindowsOpen"]}
-              checked={settings.keepUsageWindowsOpen}
-              onCheckedChange={(checked) =>
-                updateSettings({ keepUsageWindowsOpen: Boolean(checked) })
-              }
-              aria-label={gt`Keep session windows running`}
             />
           }
         />

@@ -18,7 +18,7 @@ describe("Claude plan tier", () => {
     assert.strictEqual(claudeTierMultiplier(null), null);
   });
 
-  it("turns a Max plan plus a tier into the slug the provider labels Max 20x", () => {
+  it("turns a Max plan plus a tier into the slug the provider labels Max or Ultra", () => {
     assert.strictEqual(withClaudeTier("max", "20"), "max20");
     // What the Claude Agent SDK reports in its init message.
     assert.strictEqual(withClaudeTier("Claude Max", "5"), "max5");

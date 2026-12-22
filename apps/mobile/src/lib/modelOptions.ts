@@ -12,22 +12,16 @@ import type {
   ProjectId,
   RuntimeMode,
   ServerConfig as T3ServerConfig,
-  ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
-import {
-  normalizeSelectionOptions as normalizeSharedSelectionOptions,
-  withNormalSpeedDefault,
-} from "@t3tools/shared/model";
+import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
-
-import { accountLimitSummary } from "../../../web/src/fork/usageByAccount/accountSummary";
 
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
 function disallowedProviderText(organization: string | undefined, label: string): string {
@@ -35,7 +29,6 @@ function disallowedProviderText(organization: string | undefined, label: string)
     ? m(msg`Your organization policy does not allow the ${{ label }} provider.`)
     : m(msg`${{ organization }}'s policy does not allow the ${{ label }} provider.`);
 }
-
 export type ModelOption = {
   readonly key: string;
   /** The catalog slug. `selection.model` can be a saved alias of it; hide and favorite by slug. */
@@ -45,10 +38,7 @@ export type ModelOption = {
   readonly subtitle: string;
   readonly providerKey: string;
   readonly providerLabel: string;
-  /** Fork: the instance's subscription and what it has left. */
-  readonly providerDetail?: string | undefined;
   readonly providerDriver: string;
-  readonly usageLimits?: ServerProviderUsageLimits | undefined;
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly providerIconUrl?: string | undefined;
   readonly providerBadge?: {
@@ -75,7 +65,6 @@ type ProviderUpdateRequired = Pick<
 export type ProviderGroup = {
   readonly providerKey: string;
   readonly providerLabel: string;
-  readonly providerDetail?: string | undefined;
   readonly models: ReadonlyArray<ModelOption>;
   readonly updateRequired?: ProviderUpdateRequired;
   readonly subProviders?: ModelOption["providerSubProviders"];
@@ -155,22 +144,6 @@ function isDriverDisallowed(config: T3ServerConfig | null | undefined, driver: s
     driver !== undefined &&
     isProviderDriverKind(driver) &&
     !isManagedDriverAllowed(policy, driver)
-  );
-}
-
-/** Fork (Owner): normal speed is the implicit choice; an explicit saved speed still wins. */
-function normalizeSelectionOptions(
-  selection: ModelSelection,
-  driver: string | undefined,
-  capabilities: ModelCapabilities | null | undefined,
-): ModelSelection {
-  const options = capabilities
-    ? withNormalSpeedDefault(capabilities, selection.options)
-    : selection.options;
-  return normalizeSharedSelectionOptions(
-    options ? { ...selection, options } : selection,
-    driver,
-    capabilities,
   );
 }
 
@@ -471,7 +444,6 @@ function computeModelOptions(
       ),
     };
   };
-  const now = Date.now();
 
   for (const provider of config?.providers ?? []) {
     if (
@@ -494,7 +466,6 @@ function computeModelOptions(
           ...(provider.versionAdvisory ? { versionAdvisory: provider.versionAdvisory } : {}),
         }
       : undefined;
-    const providerDetail = accountLimitSummary(provider, now) ?? undefined;
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hiddenModels = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
@@ -514,10 +485,8 @@ function computeModelOptions(
         subtitle: model.subProvider ?? "",
         providerKey: provider.instanceId,
         providerLabel,
-        ...(providerDetail ? { providerDetail } : {}),
         providerDriver: provider.driver,
         providerBadge,
-        usageLimits: provider.usageLimits,
         ...(provider.supportedRuntimeModes === undefined
           ? {}
           : { supportedRuntimeModes: provider.supportedRuntimeModes }),
@@ -603,7 +572,6 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
     string,
     {
       providerLabel: string;
-      providerDetail: string | undefined;
       models: ModelOption[];
       updateRequired: ProviderUpdateRequired | undefined;
       subProviders: ModelOption["providerSubProviders"];
@@ -618,7 +586,6 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
     } else {
       groups.set(option.providerKey, {
         providerLabel: option.providerLabel,
-        providerDetail: option.providerDetail,
         models: [option],
         updateRequired: option.providerUpdateRequired,
         subProviders: option.providerSubProviders,
@@ -629,7 +596,6 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
   return [...groups.entries()].map(([providerKey, group]) => ({
     providerKey,
     providerLabel: group.providerLabel,
-    providerDetail: group.providerDetail,
     models: group.models,
     ...(group.updateRequired ? { updateRequired: group.updateRequired } : {}),
     ...(group.subProviders ? { subProviders: group.subProviders } : {}),

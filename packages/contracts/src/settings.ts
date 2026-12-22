@@ -1595,8 +1595,6 @@ export const ServerSettings = Schema.Struct({
   disabledAgentMcpServers: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
-  /** Fork: start each Claude/Codex account's next 5-hour session window as soon as one ends. */
-  keepUsageWindowsOpen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /**
    * Fork: this machine's Auto placement weight (0 is Manual only), read by the composer and the
    * fleet hub. Null means the machine kind's default (`@t3tools/shared/machineChoice`).
@@ -1604,8 +1602,8 @@ export const ServerSettings = Schema.Struct({
   autoWeight: Schema.NullOr(Schema.Number).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   /**
    * Fork: the models the daily sync's auto-fix chat tries, in order. It runs
-   * the first one whose provider has an account with usage left, on the
-   * account Auto would pick; with none left, the first one.
+   * the first one whose provider has an account with usage left, on the one
+   * with the most left; with none left, the first one.
    */
   syncAutofixModelSelections: Schema.Array(ModelSelection).pipe(
     Schema.withDecodingDefault(
@@ -2332,7 +2330,6 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({ name: Schema.String, off: Schema.Boolean }),
   ),
   threadAlertsEnabled: Schema.optionalKey(Schema.Boolean),
-  keepUsageWindowsOpen: Schema.optionalKey(Schema.Boolean),
   autoWeight: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   syncAutofixModelSelections: Schema.optionalKey(Schema.Array(ModelSelection)),
   continueLimitedThreadsElsewhere: Schema.optionalKey(Schema.Boolean),

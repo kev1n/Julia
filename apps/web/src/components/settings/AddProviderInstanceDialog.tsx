@@ -29,7 +29,7 @@ import {
   usePersistEnvironmentProviderInstanceMutation,
 } from "../../hooks/useSettings";
 
-import { cn, randomUUID } from "../../lib/utils";
+import { cn } from "../../lib/utils";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -48,12 +48,10 @@ import { ProviderSettingsForm, deriveProviderSettingsFields } from "./ProviderSe
 import { WizardPanel, WizardPopup, WizardHeader, WizardFooter } from "../ui/wizard";
 import {
   ADD_PROVIDER_WIZARD_STEPS,
-  CLAUDE_WIZARD_STEPS,
   ACP_REGISTRY_WIZARD_STEPS,
   LOCAL_ACP_WIZARD_STEPS,
   resolveAcpRegistryWizardNavigation,
   resolveWizardNavigation,
-  resolveClaudeAccountConfig,
   updateProviderIdentityDraft,
   type ProviderIdentityDraft,
   type WizardNavigation,
@@ -64,7 +62,6 @@ import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthentication
 import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
-import { AddEverywhereRow, useAddProviderEverywhere } from "./addProviderEverywhere";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 
@@ -174,7 +171,6 @@ export function AddProviderInstanceDialog({
   const secretSources = useSecretSources(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
-  const everywhere = useAddProviderEverywhere(environmentId);
 
   const [wizardStep, setWizardStep] = useState(0);
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
@@ -205,8 +201,6 @@ export function AddProviderInstanceDialog({
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [createdInstanceId, setCreatedInstanceId] = useState<ProviderInstanceId | null>(null);
-  const [claudeAccountMode, setClaudeAccountMode] = useState<"new" | "existing">("new");
-  const [claudeSlotId] = useState(randomUUID);
 
   // Reserve Codex/Claude default ids because they run before configuration; other unconfigured slots are
   // available.
@@ -226,7 +220,6 @@ export function AddProviderInstanceDialog({
   // Searches while Show more is closed, so the fold opens on results.
   const registry = useAcpRegistrySearch(environmentId, showRegistrySearch);
   const isPreparingRegistryAgent = registry.preparingId !== null;
-  const isClaude = driver === "claudeAgent";
   const defaultIdentity: ProviderIdentityDraft = {
     label: driverOption.label,
     accentColor: "",
@@ -250,10 +243,7 @@ export function AddProviderInstanceDialog({
   const identityStep = 1;
   const previewLabel = label.trim() || gt`${{ provider: driverOption.label }} Workspace`;
 
-  const rawConfigDraft = configByDriver[driver] ?? EMPTY_CONFIG_DRAFT;
-  const configDraft = isClaude
-    ? resolveClaudeAccountConfig(rawConfigDraft, claudeAccountMode, instanceId, claudeSlotId)
-    : rawConfigDraft;
+  const configDraft = configByDriver[driver] ?? EMPTY_CONFIG_DRAFT;
   const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
   const localCommandPath =
     typeof configDraft.commandPath === "string" ? configDraft.commandPath.trim() : "";
@@ -304,10 +294,6 @@ export function AddProviderInstanceDialog({
       void handleSave();
       return;
     }
-    if (isClaude && navigation.kind === "navigate" && navigation.step === 3) {
-      void handleSave();
-      return;
-    }
     setWizardStep(navigation.step);
   };
 
@@ -323,14 +309,9 @@ export function AddProviderInstanceDialog({
               instanceIdError,
               selectionError: acpSelectionError,
             })
-        : resolveWizardNavigation(
-            wizardStep,
-            requestedStep,
-            isClaude ? CLAUDE_WIZARD_STEPS.length : ADD_PROVIDER_WIZARD_STEPS.length,
-            {
-              instanceIdError,
-            },
-          ),
+        : resolveWizardNavigation(wizardStep, requestedStep, ADD_PROVIDER_WIZARD_STEPS.length, {
+            instanceIdError,
+          }),
     );
   };
 
@@ -410,7 +391,9 @@ export function AddProviderInstanceDialog({
     if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
 
     const config =
-      driver === "codex" ? { ...configByDriver[driver], setupMode: "existing" } : configDraft;
+      driver === "codex"
+        ? { ...configByDriver[driver], setupMode: "existing" }
+        : (configByDriver[driver] ?? {});
     const hasConfig = Object.keys(config).length > 0;
     const normalizedAccentColor = normalizeProviderAccentColor(accentColor);
 
@@ -443,22 +426,10 @@ export function AddProviderInstanceDialog({
       return;
     }
     onCreated?.(brandedId, driver);
-    // ACP agents are prepared per machine, so only built-in providers fan out.
-    if (!isAcpRegistry) {
-      void everywhere.addToOtherMachines(brandedId, nextInstance).then((elsewhere) => {
-        if (elsewhere) {
-          toastManager.add({
-            type: "success",
-            title: gt`Other machines`,
-            description: elsewhere,
-          });
-        }
-      });
-    }
-    if (signIn || (isAcpRegistry && !isLocalAcp) || isClaude) {
+    if (signIn || (isAcpRegistry && !isLocalAcp)) {
       setCreatedInstanceId(brandedId);
       setIsSaving(false);
-      setWizardStep(isClaude ? 3 : 2);
+      setWizardStep(2);
       return;
     }
     toastManager.add({
@@ -513,8 +484,7 @@ export function AddProviderInstanceDialog({
               currentStep={wizardStep}
               summaries={wizardStepSummaries}
               instanceIdError={instanceIdError}
-              steps={isClaude ? CLAUDE_WIZARD_STEPS : ADD_PROVIDER_WIZARD_STEPS}
-              disabled={isSaving || isPreparingRegistryAgent || createdInstanceId !== null}
+              disabled={isSaving || isPreparingRegistryAgent}
               onNavigation={applyWizardNavigation}
             />
           )}
@@ -525,13 +495,6 @@ export function AddProviderInstanceDialog({
             environmentId={environmentId}
             environmentLabel={environmentLabel}
             instanceId={createdInstanceId}
-            description={
-              isClaude
-                ? claudeAccountMode === "new"
-                  ? gt`Your new slot has its own login. Sign in with the Claude account you want to use; your other accounts are unchanged.`
-                  : gt`This slot uses the configured login directory. Changing its account also changes other slots using that directory.`
-                : undefined
-            }
             onFinish={() => onOpenChange(false)}
           />
         ) : (
@@ -767,13 +730,6 @@ export function AddProviderInstanceDialog({
                     />
                   }
                 />
-                {isAcpRegistry ? null : (
-                  <AddEverywhereRow
-                    enabled={everywhere.enabled}
-                    onEnabledChange={everywhere.setEnabled}
-                    otherLabels={everywhere.otherLabels}
-                  />
-                )}
                 <SettingsRow
                   title={gt`Accent color`}
                   description={gt`Optional marker shown in the picker.`}
@@ -788,70 +744,7 @@ export function AddProviderInstanceDialog({
                 />
               </SettingsGroup>
 
-              {isClaude && wizardStep === 2 ? (
-                <div className="grid gap-4">
-                  <RadioGroup
-                    aria-label={gt`Claude account setup`}
-                    value={claudeAccountMode}
-                    onValueChange={(value) => {
-                      if (value !== "new" && value !== "existing") return;
-                      setClaudeAccountMode(value);
-                      const { homePath: _homePath, ...rest } = rawConfigDraft;
-                      setConfigDraft(rest);
-                    }}
-                    className="grid"
-                  >
-                    <RadioPrimitive.Root
-                      value="new"
-                      className="cursor-pointer rounded-lg border border-border p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:border-primary data-checked:bg-primary/8"
-                    >
-                      <span className="block text-sm font-medium">
-                        <T>Sign in to a different account</T>
-                      </span>
-                      <span className="mt-1 block text-xs text-muted-foreground">
-                        <T>
-                          Creates a separate login slot. Your existing Claude login stays unchanged.
-                        </T>
-                      </span>
-                    </RadioPrimitive.Root>
-                    <RadioPrimitive.Root
-                      value="existing"
-                      className="cursor-pointer rounded-lg border border-border p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:border-primary data-checked:bg-primary/8"
-                    >
-                      <span className="block text-sm font-medium">
-                        <T>Use this machine's existing login</T>
-                      </span>
-                      <span className="mt-1 block text-xs text-muted-foreground">
-                        <T>
-                          Another slot for the same account, not a new login. Changing the shared
-                          login affects both slots.
-                        </T>
-                      </span>
-                    </RadioPrimitive.Root>
-                  </RadioGroup>
-                  <p className="text-xs text-muted-foreground">
-                    <T>
-                      Next, choose whether to sign in only on <Var>{environmentLabel}</Var> or share
-                      a login token with connected machines. Copying a slot does not copy
-                      credentials.
-                    </T>
-                  </p>
-                  <details>
-                    <summary className="cursor-pointer text-sm text-muted-foreground">
-                      <T>Advanced configuration</T>
-                    </summary>
-                    <SettingsGroup variant="plain">
-                      <ProviderSettingsForm
-                        definition={driverOption}
-                        value={configDraft}
-                        idPrefix={`add-provider-${driver}`}
-                        variant="settings"
-                        onChange={setConfigDraft}
-                      />
-                    </SettingsGroup>
-                  </details>
-                </div>
-              ) : !isClaude && !isAcpRegistry && driverSettingsFields.length > 0 ? (
+              {!isAcpRegistry && driverSettingsFields.length > 0 ? (
                 <SettingsGroup variant="plain" className={cn(wizardStep !== 2 && "hidden")}>
                   <ProviderSettingsForm
                     definition={driverOption}
@@ -865,7 +758,7 @@ export function AddProviderInstanceDialog({
                     environmentId={environmentId}
                   />
                 </SettingsGroup>
-              ) : !isClaude && !isAcpRegistry && wizardStep === 2 ? (
+              ) : !isAcpRegistry && wizardStep === 2 ? (
                 <div className="grid gap-2">
                   <p className="text-sm text-muted-foreground">
                     <T>This driver has no required configuration. You can add the instance now.</T>
@@ -918,7 +811,7 @@ export function AddProviderInstanceDialog({
                 >
                   {isSaving
                     ? gt`Adding...`
-                    : (isAcpRegistry && !isLocalAcp) || isClaude
+                    : isAcpRegistry && !isLocalAcp
                       ? gt`Continue to sign-in`
                       : gt`Add instance`}
                 </Button>

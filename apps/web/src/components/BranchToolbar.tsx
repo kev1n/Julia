@@ -126,7 +126,7 @@ interface BranchToolbarProps {
   startFromOrigin: boolean;
   onStartFromOriginChange: (startFromOrigin: boolean) => void;
   autoEnvironmentLabel?: string | undefined;
-  /** Fork: why Auto chose this machine and account; the chip's tooltip. */
+  /** Fork: why Auto chose this machine; the chip's tooltip. */
   autoEnvironmentDetail?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   envLocked: boolean;
@@ -293,10 +293,7 @@ const RunContextSelector = memo(function RunContextSelector({
   const environmentIcon = (
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0" />}
-      label={
-        // Auto's detail puts the machine, the account and each usage window on their own lines.
-        <span className="whitespace-pre-line">{autoEnvironmentDetail ?? machineLabel}</span>
-      }
+      label={autoEnvironmentDetail ?? machineLabel}
     >
       {autoEnvironmentLabel ? (
         <ScaleIcon

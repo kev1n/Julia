@@ -1,7 +1,7 @@
 /**
  * Fork: links a provider instance to a usage limit source (a CLIProxyAPI hub) on the same server,
- * so Auto ranks it by the hub's accounts instead of this machine's login. A matching base URL only
- * offers the link; nothing is linked until the user picks it.
+ * so its usage is that of the hub's accounts instead of this machine's login. A matching base URL
+ * only offers the link; nothing is linked until the user picks it.
  */
 import type {
   ProviderInstanceConfig,
@@ -48,8 +48,8 @@ export function UsageSourceLinkRow({
       title={gt`Usage from hub`}
       description={
         suggestion
-          ? gt`Requests go to ${{ hub: labelOf(suggestion) }}. Link it so Auto ranks this instance by the hub's accounts.`
-          : gt`Auto ranks a linked instance by its hub's accounts instead of this machine's login.`
+          ? gt`Requests go to ${{ hub: labelOf(suggestion) }}. Link it so T3 Code knows when the hub's accounts are used up.`
+          : gt`A linked instance is out of usage when its hub's accounts are, whatever this machine's login has left.`
       }
       control={
         <div className="flex items-center gap-2">

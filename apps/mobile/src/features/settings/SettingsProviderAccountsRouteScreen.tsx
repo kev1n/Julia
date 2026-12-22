@@ -177,11 +177,6 @@ function ProviderAccount({
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const state = auth.data;
-  // Token fan-out is a web/desktop flow; mobile has no token-saving step.
-  const methods =
-    state?.methods?.filter(
-      (method) => provider.driver !== "claudeAgent" || method.id !== "token",
-    ) ?? [];
   const interaction = state?.interaction;
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
@@ -254,6 +249,7 @@ function ProviderAccount({
   const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
   const name = provider.displayName ?? providerName;
   const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
+  const methods = state?.methods ?? [];
   // The status line says why a provider that is missing or turned off can't sign in.
   const canSignIn =
     !active &&
@@ -454,15 +450,6 @@ function ProviderAccount({
         </View>
         {trailing}
       </View>
-      {provider.driver === "claudeAgent" && !active ? (
-        <Text className="px-4 pb-3 text-sm text-foreground-muted">
-          <T>
-            Sign-in applies to <Var>{environment.label}</Var> only. Use web or desktop to share a
-            login token with other connected machines; copying an account slot does not copy its
-            login.
-          </T>
-        </Text>
-      ) : null}
       {interaction?.type === "deviceCode" ||
       interaction?.type === "terminal" ||
       interaction?.type === "credentials" ||

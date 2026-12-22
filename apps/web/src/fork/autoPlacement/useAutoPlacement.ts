@@ -7,6 +7,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   type EnvironmentId,
   type ProjectId,
+  type ProviderInstanceId,
   type ServerConfig,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -25,7 +26,7 @@ const isRunningStatus = (status: string) =>
 type ChosenMachine = Extract<MachineDecision, { kind: "chosen" }>;
 const chosenByDraft = new Map<string, ChosenMachine>();
 
-/** Whether a machine can take an Auto thread for the selected provider driver. */
+/** Whether a machine can take an Auto thread for the selected provider. */
 export function isAutoCandidate(input: {
   readonly environmentId: string;
   readonly connected: boolean;
@@ -36,6 +37,8 @@ export function isAutoCandidate(input: {
   readonly projectId?: ProjectId | null;
   readonly kind: Parameters<typeof autoWeight>[1];
   readonly driver: string;
+  /** The selected provider instance, which the machine must have; null when none is selected. */
+  readonly instanceId?: ProviderInstanceId | null;
 }): boolean {
   return (
     input.connected &&
@@ -43,6 +46,7 @@ export function isAutoCandidate(input: {
     (input.providers?.some(
       (provider) =>
         provider.driver === input.driver &&
+        (input.instanceId == null || provider.instanceId === input.instanceId) &&
         (input.serverConfig?.settings
           ? resolveProjectProviderInstanceEnabled(
               input.serverConfig.settings,

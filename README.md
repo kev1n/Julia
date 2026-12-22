@@ -98,7 +98,7 @@ driver at it:
   and set `CLIPROXY_API_KEY` (sensitive) in its environment variables.
 
 Then add the proxy under **Settings → Providers → Usage providers → Add hub** and pick it in each
-instance's **Usage from hub**, so usage and Auto account choice follow the proxy's accounts.
+instance's **Usage from hub**, so T3 Code knows when the proxy's accounts are used up.
 [Connect a CLIProxyAPI hub](./docs/user/usage.md#connect-a-cliproxyapi-hub)
 
 ## Documentation

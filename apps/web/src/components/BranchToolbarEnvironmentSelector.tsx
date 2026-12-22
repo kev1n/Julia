@@ -33,7 +33,7 @@ import { textDirection } from "~/textDirection";
 
 interface BranchToolbarEnvironmentSelectorProps {
   autoEnvironmentLabel?: string | undefined;
-  /** Fork: why Auto chose this machine and account; the tooltip. */
+  /** Fork: why Auto chose this machine; the tooltip. */
   autoEnvironmentDetail?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   envLocked: boolean;
@@ -138,12 +138,10 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
         }
         label={
           <>
-            <span className="whitespace-pre-line">
-              {autoEnvironmentDetail ??
-                autoEnvironmentLabel ??
-                activeEnvironment?.label ??
-                gt`Run on`}
-            </span>
+            {autoEnvironmentDetail ??
+              autoEnvironmentLabel ??
+              activeEnvironment?.label ??
+              gt`Run on`}
             {shortcutLabel ? ` · ${shortcutLabel}` : null}
           </>
         }

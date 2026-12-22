@@ -33,7 +33,7 @@ const LIMIT_FAILOVER_PROMPT =
 
 /**
  * The first model in `selections` that can run now on an account other than
- * `limitedInstanceId`, moved to the account Auto would pick for its provider.
+ * `limitedInstanceId`, moved to its provider's account with the most usage left.
  */
 export function limitFailoverModelSelection(
   selections: ReadonlyArray<ModelSelection>,

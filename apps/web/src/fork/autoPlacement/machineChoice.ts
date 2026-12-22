@@ -20,4 +20,4 @@ export function machineAutoWeight(serverConfig: MachineServerConfig | null | und
 }
 
 export const AUTO_PLACEMENT_DESCRIPTION =
-  "New threads start on the eligible machine with the most free memory, then the fewest running threads, then the most free disk, using the provider account with the most session usage left. Laptops are Manual only until you set them; any other preference makes a machine eligible. Each machine keeps its own preference, and agents' Auto delegated tasks follow it too.";
+  "New threads start on the eligible machine with the most free memory, then the fewest running threads, then the most free disk. Laptops are Manual only until you set them; any other preference makes a machine eligible. Each machine keeps its own preference, and agents' Auto delegated tasks follow it too.";

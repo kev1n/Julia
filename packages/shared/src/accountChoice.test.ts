@@ -14,7 +14,6 @@ import {
   accountStanding,
   chooseAutoAccount,
   chooseAutoInstance,
-  soonestSessionReset,
   withLinkedUsage,
 } from "./accountChoice.ts";
 
@@ -152,23 +151,9 @@ describe("chooseAutoAccount", () => {
     expect(standing).toEqual({
       sessionLeft: 90,
       weeklyLeft: 25,
-      monthlyLeft: null,
       tightestLeft: 25,
       limited: false,
     });
-  });
-});
-
-describe("soonestSessionReset", () => {
-  it("names the account whose session resets first", () => {
-    const accounts: Account[] = [
-      { name: "later", limits: limits(10, 10, [], inHours(4)) },
-      { name: "sooner", limits: limits(90, 10, [], inHours(1)) },
-      { name: "already-reset", limits: limits(90, 10, [], inHours(-1)) },
-    ];
-    const result = soonestSessionReset(accounts, (account) => account.limits, NOW);
-    expect(result?.account.name).toBe("sooner");
-    expect(result?.resetsAt).toBe(NOW + 3_600_000);
   });
 });
 

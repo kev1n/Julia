@@ -5,7 +5,6 @@ import * as PendingSettle from "../fork/pendingSettle.ts";
 import * as ThreadTriageAutoStage from "../fork/threadTriage/triageAutoStage.ts";
 import * as ThreadTriageNudge from "../fork/threadTriage/triageNudge.ts";
 import * as ProviderAutoUpdate from "../fork/providerAutoUpdate.ts";
-import * as UsageWindowKeepAlive from "../fork/usageWindowKeepAlive.ts";
 import * as ThreadHistory from "../fork/threadHistory/ThreadHistory.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
@@ -458,8 +457,6 @@ export const layerProduction = Layer.mergeAll(
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
   ),
-  // TextGeneration comes from layerLeaves below.
-  UsageWindowKeepAlive.layer,
   ProviderAutoUpdate.layer.pipe(Layer.provide(ProviderMaintenanceRunner.layer)),
   PendingSettle.layer.pipe(Layer.provide(layerThreadManagementProvided)),
   ThreadTriageNudge.layer.pipe(
