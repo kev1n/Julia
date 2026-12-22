@@ -10,7 +10,6 @@ import {
   type ThreadTriageStage,
 } from "@t3tools/contracts";
 import { chatStripId, type ChatStripMember } from "@t3tools/shared/chatStrip";
-import { mFallback, msg, type M } from "gt-i18n";
 
 export type ThreadTriageGroup = ThreadTriageStage | "uncataloged";
 
@@ -27,23 +26,18 @@ const GROUP_RANK: Record<ThreadTriageGroup, number> = {
   waiting: 5,
 };
 
-/** A stage group's heading in the thread lists. */
-export function threadTriageGroupLabel(group: ThreadTriageGroup, resolve: M = mFallback): string {
-  switch (group) {
-    case "waiting_on_user":
-      return resolve(msg({ context: "thread list stage heading" })`Waiting on you`);
-    case "doing":
-      return resolve(msg({ context: "thread list stage heading" })`Doing`);
-    case "shipping":
-      return resolve(msg({ context: "thread list stage heading" })`Shipping`);
-    case "done":
-      return resolve(msg({ context: "thread list stage heading" })`Done`);
-    case "uncataloged":
-      return resolve(msg({ context: "thread list stage heading" })`Uncataloged`);
-    case "waiting":
-      return resolve(msg({ context: "thread list stage heading" })`Waiting`);
-  }
-}
+/**
+ * A stage group's heading in the thread lists. English in every language, so that the
+ * translation catalogs stay upstream's (FORK.md "Deviations").
+ */
+export const THREAD_TRIAGE_GROUP_LABEL: Record<ThreadTriageGroup, string> = {
+  waiting_on_user: "Waiting on you",
+  doing: "Doing",
+  shipping: "Shipping",
+  done: "Done",
+  uncataloged: "Uncataloged",
+  waiting: "Waiting",
+};
 
 type Triaged = ThreadTriage | null | undefined;
 export type TriageOf<T> = (thread: T) => Triaged;

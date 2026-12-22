@@ -1,8 +1,7 @@
 import {
-  threadTriageGroupLabel,
+  THREAD_TRIAGE_GROUP_LABEL,
   type ThreadTriageGroup,
 } from "@t3tools/client-runtime/state/thread-triage-order";
-import { useMessages } from "gt-react";
 
 import { SortableSidebarMarker } from "../../components/sidebar/SidebarListMarkers";
 import { CollapsibleSectionHeader } from "../../components/ui/collapsible-section-header";
@@ -18,7 +17,6 @@ export function SidebarStageHeader(props: {
   onToggle: () => void;
   dimmed: boolean;
 }) {
-  const m = useMessages();
   return (
     <SortableSidebarMarker
       marker="stage-header"
@@ -29,7 +27,7 @@ export function SidebarStageHeader(props: {
       className="relative pl-5"
     >
       <CollapsibleSectionHeader expanded={props.expanded} onClick={props.onToggle}>
-        {threadTriageGroupLabel(props.stage, m)}
+        {THREAD_TRIAGE_GROUP_LABEL[props.stage]}
       </CollapsibleSectionHeader>
     </SortableSidebarMarker>
   );

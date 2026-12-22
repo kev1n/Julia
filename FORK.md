@@ -833,8 +833,6 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `useThreadListV2.ts`, `apps/mobile/src/features/home/useThreadListActions.ts`: moves within one
   rank; `threadSidebarGroups.ts`: stage headings inside each project; `ThreadNavigationSidebar.tsx`,
   `apps/mobile/src/features/home/HomeScreen.tsx`: draw the headings and collapse stage groups.
-- `apps/web/src/i18n/translations/*.json`, `apps/mobile/src/i18n/translations/*.json`: the five
-  stage headings, and on the web the row marker's label (English seeds).
 - `apps/web/src/components/Sidebar.tsx`: rows memoized again, a sortable context that holds an idle
   strategy between drags, the row layout from its own hook, a stable rename handler, and the open
   thread's key only on its own row, so a sidebar render leaves other rows alone;
@@ -1136,6 +1134,8 @@ Each series is independent of the packaging and tooling commits.
 
 ## Deviations
 
+- Thread triage's stage headings and row marker label are English in every language. They stay out
+  of the translation catalogs, which upstream changes in almost every release.
 - Unsent drafts in the web and desktop sidebar are one-line rows (pencil, project favicon,
   preview) the height of the compact thread rows beside them, not upstream's thread-card-height
   card with a project name line (owner decision, 2026-12-18): the fork draws only compact rows.
