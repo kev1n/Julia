@@ -1,11 +1,21 @@
 import type { ThreadTriage, ThreadTriageLevel } from "@t3tools/contracts";
-import { select, useGT } from "gt-react";
 
 const BAR_HEIGHT: Record<ThreadTriageLevel, number> = { low: 4, medium: 8, high: 12 };
 const URGENCY_FILL: Record<ThreadTriageLevel, string> = {
   high: "fill-destructive",
   medium: "fill-warning",
   low: "fill-muted-foreground/60",
+};
+// English in every language, as the stage headings are (THREAD_TRIAGE_GROUP_LABEL).
+const URGENCY_LABEL: Record<ThreadTriageLevel, string> = {
+  high: "High urgency",
+  medium: "Medium urgency",
+  low: "Low urgency",
+};
+const IMPORTANCE_LABEL: Record<ThreadTriageLevel, string> = {
+  high: "high importance",
+  medium: "medium importance",
+  low: "low importance",
 };
 
 function Bar(props: { x: number; level: ThreadTriageLevel; className: string }) {
@@ -27,20 +37,13 @@ function Bar(props: { x: number; level: ThreadTriageLevel; className: string }) 
  * aligned with uncataloged rows: urgency (colored) then importance (FORK.md "Thread triage").
  */
 export function TriageMarker(props: { triage: ThreadTriage | null | undefined }) {
-  const gt = useGT();
   if (!props.triage) return null;
   const { urgency, importance } = props.triage;
   return (
     <span className="pointer-events-none absolute top-4.5 left-3.5 flex -translate-1/2 items-center">
       <svg
         role="img"
-        aria-label={gt`${select(
-          { urgency },
-          { high: "High urgency", medium: "Medium urgency", other: "Low urgency" },
-        )}, ${select(
-          { importance },
-          { high: "high importance", medium: "medium importance", other: "low importance" },
-        )}`}
+        aria-label={`${URGENCY_LABEL[urgency]}, ${IMPORTANCE_LABEL[importance]}`}
         viewBox="0 0 9 12"
         className="h-3 w-[9px]"
       >

@@ -3,10 +3,9 @@
  * it collapses or expands the stage's rows, as a project header does.
  */
 import {
-  threadTriageGroupLabel,
+  THREAD_TRIAGE_GROUP_LABEL,
   type ThreadTriageGroup,
 } from "@t3tools/client-runtime/state/thread-triage-order";
-import { useMessages } from "gt-react-native";
 import { memo } from "react";
 import { Pressable } from "react-native";
 
@@ -20,7 +19,6 @@ export const ThreadListStageHeader = memo(function ThreadListStageHeader(props: 
   readonly onToggle: () => void;
   readonly pane?: "screen" | "sidebar";
 }) {
-  const m = useMessages();
   const sidebarPane = props.pane === "sidebar";
   const textToneClassName = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   return (
@@ -42,7 +40,7 @@ export const ThreadListStageHeader = memo(function ThreadListStageHeader(props: 
         className={cn("min-w-0 flex-1 text-xs font-t3-medium", textToneClassName)}
         numberOfLines={1}
       >
-        {threadTriageGroupLabel(props.stage, m)}
+        {THREAD_TRIAGE_GROUP_LABEL[props.stage]}
       </Text>
     </Pressable>
   );
