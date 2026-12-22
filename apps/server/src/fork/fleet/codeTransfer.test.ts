@@ -23,9 +23,11 @@ import {
   isValidRef,
   receiveCode,
   releaseSnapshots,
+  resolveBase,
   snapshotRef,
 } from "./codeTransfer.ts";
 import {
+  countGitCalls,
   fleetConfigFor,
   git,
   makeDir,
@@ -241,6 +243,43 @@ describe("packing a checkout whose working tree changes as git reads it", () => 
         "git add failed: fatal: unable to stat 'build.tmp': No such file or directory",
       );
     }).pipe(Effect.provide(failingAdd(Infinity, `warning: noise\n${vanished}`))),
+  );
+});
+
+describe("the branch a child on a named machine starts from", () => {
+  it.effect("is the branch the work is stacked on, else the remote's default branch", () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const { origin } = originWithSeed(root);
+      const work = `${root}/work`;
+      git(root, "clone", "--quiet", origin, work);
+      const commitOn = (branch: string) => {
+        git(work, "checkout", "--quiet", "-b", branch);
+        git(work, "commit", "--quiet", "--allow-empty", "-m", branch);
+      };
+      commitOn("stack");
+      const alone = yield* Effect.promise(() => resolveBase(work));
+      commitOn("top");
+      const stacked = yield* Effect.promise(() => resolveBase(work));
+      // An orphan branch shares no history with any of them.
+      git(work, "checkout", "--quiet", "--orphan", "pages");
+      git(work, "commit", "--quiet", "-m", "pages");
+      const orphan = yield* Effect.promise(() => resolveBase(work));
+      expect({ alone, stacked, orphan }).toEqual({ alone: "main", stacked: "stack", orphan: null });
+    }),
+  );
+
+  it.effect("takes a few git calls, however many local branches there are", () =>
+    Effect.gen(function* () {
+      const root = yield* tempRoot;
+      const { seed } = originWithSeed(root);
+      for (let index = 0; index < 60; index += 1) git(seed, "branch", `side-${index}`);
+      git(seed, "checkout", "--quiet", "-b", "top");
+      git(seed, "commit", "--quiet", "--allow-empty", "-m", "top");
+      const counted = yield* Effect.promise(() => countGitCalls(root, () => resolveBase(seed)));
+      expect(counted.result).toBe("main");
+      expect(counted.calls).toBeLessThanOrEqual(6);
+    }),
   );
 });
 

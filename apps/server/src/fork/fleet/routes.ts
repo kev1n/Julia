@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/global-date-in-effect -- stamps fork records with wall-clock time
 /**
  * Fork: the fleet's HTTP routes under /fork/fleet, all requiring the fleet secret, reached
- * over the tailnet. A peer read, wait or send acts for the calling thread as a client capped at that
+ * over the tailnet. A peer read or send acts for the calling thread as a client capped at that
  * thread's runtime mode, so a target never runs with broader modes than its caller; idempotency
  * keys are namespaced per source thread.
  */
@@ -32,7 +32,6 @@ import {
 } from "./codeTransfer.ts";
 import { FleetOperationError, authorized } from "./config.ts";
 import { hubIndex, hubPlace, hubPublish, hubRelease } from "./hub.ts";
-import { FleetWaitInput, waitOnThisMachine } from "./messageWait.ts";
 import { FleetSnapshot } from "./model.ts";
 import { PeerSource, peerScope } from "./peer.ts";
 import * as ProjectMirror from "./projectMirror.ts";
@@ -40,7 +39,6 @@ import * as RemoteTasks from "./remoteTasks.ts";
 import { fleetConfig } from "./publisher.ts";
 
 const PeerRead = Schema.Struct({ source: PeerSource, input: OrchestratorMcpThreadReadInput });
-const PeerWait = Schema.Struct({ source: PeerSource, input: FleetWaitInput });
 const PeerSend = Schema.Struct({
   source: PeerSource,
   input: Schema.Struct({
@@ -111,7 +109,6 @@ const codeReply = (repo: string, ref: string, haves: ReadonlyArray<string>) =>
 const decodeMovePack = Schema.decodeUnknownEffect(MovePack);
 const isMoveFailure = Schema.is(MoveFailure);
 const decodePeerRead = Schema.decodeUnknownEffect(PeerRead);
-const decodePeerWait = Schema.decodeUnknownEffect(PeerWait);
 const decodePeerSend = Schema.decodeUnknownEffect(PeerSend);
 const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 
@@ -180,9 +177,11 @@ const handle = Effect.fn("routes.handle")(
     }
     if (path === "hub/index" && config.hub) return json(hubIndex(Date.now()));
     if (path === "hub/publish" && config.hub && request.method === "POST") {
-      const snapshot = yield* decodeSnapshot(yield* request.json).pipe(Effect.result);
+      const body = yield* request.json;
+      const snapshot = yield* decodeSnapshot(body).pipe(Effect.result);
       if (snapshot._tag === "Failure") return json({ error: "invalid snapshot" }, 400);
-      return json(hubPublish(snapshot.success, Date.now()));
+      // As sent, not as decoded: older servers read fields this version dropped (`forOlderServers`).
+      return json(hubPublish(body as unknown as FleetSnapshot, Date.now()));
     }
     if (path === "hub/place" && config.hub && request.method === "POST") {
       const decoded = yield* decodePlace(yield* request.json).pipe(Effect.result);
@@ -240,10 +239,7 @@ const handle = Effect.fn("routes.handle")(
     if (remoteTask !== undefined && request.method === "POST") {
       return yield* asReply(remoteTask(yield* request.json));
     }
-    if (
-      request.method !== "POST" ||
-      (path !== "peer/read" && path !== "peer/wait" && path !== "peer/send")
-    ) {
+    if (request.method !== "POST" || (path !== "peer/read" && path !== "peer/send")) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
     const descriptor = yield* environment.getDescriptor;
@@ -253,14 +249,6 @@ const handle = Effect.fn("routes.handle")(
       if (decoded._tag === "Failure") return json({ error: "invalid request" }, 400);
       const { source, input } = decoded.success;
       return yield* asReply(service.readThread(peerScope(descriptor.environmentId, source), input));
-    }
-    if (path === "peer/wait") {
-      const decoded = yield* decodePeerWait(body).pipe(Effect.result);
-      if (decoded._tag === "Failure") return json({ error: "invalid request" }, 400);
-      const { source, input } = decoded.success;
-      return yield* asReply(
-        waitOnThisMachine(service, threads, peerScope(descriptor.environmentId, source), input),
-      );
     }
     const decoded = yield* decodePeerSend(body).pipe(Effect.result);
     if (decoded._tag === "Failure") return json({ error: "invalid request" }, 400);

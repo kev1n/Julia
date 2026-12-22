@@ -3,6 +3,7 @@
  * Fork: code between a parent and its Auto child as git bundles over the fleet's routes, never a
  * git remote (FORK.md "Remote subagents"). The sender holds the commit under a ref; the receiver
  * sends its own ref tips, so a target whose origin is behind still gets every commit it lacks.
+ * Also the branch a child on a named machine starts from instead (`resolveBase`).
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -268,6 +269,51 @@ export async function committedWork(cwd: string) {
   const tip = await git(topLevel, ["rev-parse", "--verify", "HEAD^{commit}"]);
   const branch = await run(topLevel, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
   return { topLevel, branch: branch.code === 0 ? branch.stdout.trim() : null, tip };
+}
+
+/** The remote's default branch, as this clone knows it. */
+async function defaultRemoteRef(cwd: string): Promise<string | null> {
+  const symbolic = await run(cwd, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]);
+  if (symbolic.code === 0) return symbolic.stdout.trim();
+  for (const candidate of ["refs/remotes/origin/main", "refs/remotes/origin/master"]) {
+    if ((await run(cwd, ["rev-parse", "-q", "--verify", candidate])).code === 0) return candidate;
+  }
+  return null;
+}
+
+/**
+ * The branch the checkout's work is based on: the remote's default branch or the local branch with
+ * the fewest commits of HEAD's own, preferring the default on a tie. One `for-each-ref` walk
+ * measures every candidate (`ahead-behind`'s second number is `rev-list --count ref..HEAD`), never
+ * two git runs per branch: those took 24.5 s on a clone with 1840 local branches.
+ */
+export async function resolveBase(cwd: string): Promise<string | null> {
+  const defaultRef = await defaultRemoteRef(cwd);
+  const own = (await run(cwd, ["symbolic-ref", "-q", "HEAD"])).stdout.trim();
+  const listed = await git(cwd, [
+    "for-each-ref",
+    "--format=%(ahead-behind:HEAD) %(refname)",
+    "refs/heads",
+    ...(defaultRef === null ? [] : [defaultRef]),
+  ]);
+  const [best] = listed
+    .split("\n")
+    .map((line) => line.split(" "))
+    .filter((parts) => parts.length === 3 && parts[2] !== own)
+    .map(([, behind, ref]) => ({
+      ref: ref!,
+      distance: Number(behind),
+      isDefault: ref === defaultRef,
+    }))
+    // A branch that already contains HEAD is a descendant or a twin, not a base.
+    .filter((candidate) => candidate.isDefault || candidate.distance > 0)
+    .toSorted((a, b) => a.distance - b.distance || Number(b.isDefault) - Number(a.isDefault));
+  // Unrelated history has no merge-base. Its distance is all of HEAD's history, more than any
+  // related ref's, so it sorts last and everything after it is unrelated too.
+  if (best === undefined || (await run(cwd, ["merge-base", "HEAD", best.ref])).code !== 0) {
+    return null;
+  }
+  return best.ref.replace(/^refs\/(heads|remotes\/origin)\//, "");
 }
 
 /**

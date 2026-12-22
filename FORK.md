@@ -201,59 +201,41 @@ with run access (`orchestration:operate`) also gets every standard permission at
 clients paired before `providers:manage` existed see the add and sign-in controls without pairing
 again; read-only pairings, agent MCP tokens and CLI-issued sessions keep exactly their grant.
 
-**Fleet awareness** (`apps/server/src/fork/fleet/`). Agents can see what agents on the other
-machines are doing. Each server rebuilds a snapshot of its own threads and checkouts from its
-projections (never from the live-tail event stream, so a restart or reconnect always yields a
-full snapshot, under a new incarnation id) and publishes it to an in-memory index on one machine,
-the hub. Authority stays with the owning server; if the hub is down, the tools answer from the local
-server plus the last index seen and say so in `coverage`, and nothing else is affected.
+**Fleet awareness** (`apps/server/src/fork/fleet/`). Agents can list, read and message the threads
+on the other machines, and delegate tasks to those machines. Each server rebuilds a snapshot of its
+own threads from its projections (never from the live-tail event stream, so a restart or reconnect
+always yields a full snapshot, under a new incarnation id) and publishes it to an in-memory index
+on one machine, the hub. Authority stays with the owning server; if the hub is down, the tools
+answer from the local server plus the last index seen and say so in `coverage`, and nothing else is
+affected.
 
 ```
 laptop ───┐ full snapshot every heartbeat,      ┌──────── hub machine (in memory) ──────┐
 studio-a ─┼─ and at once on lifecycle change ──▶│ latest snapshot per environment       │
 studio-b ─┘   POST /fork/fleet/hub/publish      │ stale after 3 missed heartbeats       │
                                                └───────────────────────────────────────┘
-tool on any server ── GET hub/index ─▶ overlaps computed locally, own snapshot substituted
-t3_fleet_thread_read/wait/send ────── POST <owner>/fork/fleet/peer/{read,wait,send}
+tool on any server ── GET hub/index ─▶ answered here, own snapshot substituted
+t3_fleet_thread_read/send ────── POST <owner>/fork/fleet/peer/{read,send}
 ```
 
-A record keeps four things apart: declared intent (keys published with `t3_work_publish`, read or
-write), observed changes (paths in the thread's checkout: committed against its real base, which
-is the default remote branch or a local branch it is stacked on, plus staged, unstaged and
-untracked non-ignored files, with renames and deletes; one scan per checkout, shared by the
-threads in it), lifecycle (running, idle, settled, archived) and freshness (the heartbeat the hub
-received, the last successful scan, the thread's last activity). Identity is the thread's
-environment and thread id plus the repository's canonical key; paths are repository-relative.
+A record holds a thread's lifecycle (running, idle, settled), repository, branch, folder and last
+activity. Its identity is the environment and thread id, and the repository's canonical key says
+which threads work on the same code. Archived threads and subagents are not in it.
 
-- Timing: a heartbeat every 10 s republishes the full snapshot after rescanning the checkouts of
-  active threads; lifecycle events (run created/updated, thread created, archived, settled,
-  deleted, renamed) trigger an immediate rebuild and publish, and a turn ending rescans that
-  thread's checkout first. Measured on a large repository's worktree: `git status -uall` 22 ms, base diff
-  7 ms, and one `for-each-ref --format=%(ahead-behind:HEAD)` walk that measures every local
-  branch as a base candidate, about 40 ms even with 1840 local branches (a merge-base and a
-  rev-list per branch took 25 s there and held the heartbeat for minutes). Six active checkouts
-  cost well under a second of one core per 10 s.
+- Timing: a heartbeat every 10 s republishes the full snapshot, and lifecycle events (run
+  created/updated, thread created, archived, settled, deleted, renamed) trigger an immediate
+  rebuild and publish. A round only reads the database and the machine's load: the one thing it asks
+  git is which repository a folder is a checkout of, kept once found.
   Records turn stale after three missed heartbeats (30 s) and are never deleted for being absent;
-  a complete snapshot drops what it no longer lists (deleted threads, removed worktrees), an
-  incomplete one only adds, and a failed scan keeps the last good evidence with `scanError`.
-  One heartbeat is also the limit for one git command and for every fleet HTTP call.
-- Tools (one toolkit, same pattern as T3's own): `t3_fleet_list`, `t3_who_else`,
-  `t3_work_publish` (replaces the caller's declared intents and returns overlaps in the same
-  call), `t3_fleet_thread_read` (fetched from the owning server, T3's paging) and
+  a complete snapshot drops the threads it no longer lists, an incomplete one only adds.
+  One heartbeat is also the limit for every fleet HTTP call.
+- Tools (one toolkit, same pattern as T3's own): `t3_fleet_list` (open threads, and settled ones
+  with `includeInactive`), `t3_fleet_thread_read` (fetched from the owning server, T3's paging) and
   `t3_fleet_thread_send` (auto, queue or steer; no restart across machines; `idempotencyKey`
   required; a timeout or lost answer comes back as `outcome: "unknown"` and is never retried
-  silently), and `t3_fleet_thread_wait` for the reply (`messageWait.ts`). The wait is keyed by
-  the sent `messageId`, not the `runId`: promoting a queued message to steer cancels its run and
-  moves the message onto the active one, so the wait follows the message. Each peer request waits
-  at most one slice (8 s, under the HTTP limit) and the caller loops until its own deadline.
-  File-evidence answers carry `asOf`, the hub's state and per-machine `coverage`.
-- Threads attach across the fleet (`unlinked.ts`): a composer's `@` picker, paste and drop offer
-  the threads of every fleet machine, not only linked ones, and the agent reads the attached
-  thread with the chip's `t3_thread_read(environmentId)`, which goes to the owner's `peer/read`
-  when the fleet lists that machine and over a link otherwise. No pairing code and no expiry, and
-  it does not need the Linked environments beta. Clients ask the composer's server which machines
-  those are (`fork.fleetMachines`, cached for a minute). Only reads: sending or launching there
-  still takes a link or the fleet tools.
+  silently). An agent waits for the answer with T3's own `t3_thread_wait` on that machine and the
+  returned `runId`, which needs the two machines linked. Every answer carries `asOf`, the hub's
+  state and per-machine `coverage`.
 - Project mirroring (`projectMirror.ts`): a project created on one machine is cloned on the
   others into their Add-project base folder (`~` when unset). Machines match projects by
   repository, so one with no remote is first published as a private GitHub repository, and a
@@ -269,8 +251,10 @@ environment and thread id plus the repository's canonical key; paths are reposit
   on `thread.create`), so neither machine lists it as a top-level thread and every client nests
   it under the parent, which lives in the other machine's database (there is no subagent node in
   the parent's run; those records cannot span two databases). It runs in the project with the
-  same repository, in a fresh worktree of the parent checkout's base branch from origin, so the
-  parent's uncommitted or unpushed work is not there (an Auto child, below, starts from it). Every 30 s, with result delivery, the
+  same repository, in a fresh worktree of the parent checkout's base branch from origin (the
+  default branch, or the local branch it is stacked on, as `resolveBase` finds it when the task is
+  delegated), so the parent's uncommitted or unpushed work is not there (an Auto child, below,
+  starts from it). Every 30 s, with result delivery, the
   child's machine asks each other machine directly (`peer/thread-lifecycles`, answered from that
   machine's own database, subagents included) about the parents of its idle remote children, and
   settles each child whose parent is settled or archived. A machine that does not answer changes
@@ -354,17 +338,6 @@ environment and thread id plus the repository's canonical key; paths are reposit
   ceiling is that thread's runtime mode, so T3's own rule ("the target may not run with broader
   modes than the caller") is enforced at the destination, and idempotency keys are namespaced per
   source thread. Any holder of the secret can speak for any machine, so share it only among machines you own.
-- Path meanings (`pathMeanings.ts`): optional `pathMeanings` rules in `fork-fleet.json` label a
-  changed path in a matching repository (for example a manifest path as the product it defines);
-  every path no rule matches stays unknown rather than guessed.
-- No overlap alerts: nothing is ever sent into a thread. An earlier version had the hub steer
-  overlap notes into both threads' turns whenever they changed the same file; it fired on overlaps
-  nobody needed to act on (two branches adding an entry to the same `package.json`), so it was
-  removed. A later model-judged "may be investigating the same bug" banner was removed too: it
-  flagged chats the user already knew were the same work (a thread's own predecessor in another
-  tab). `t3_who_else` is the only overlap tool, and it only answers when asked. Old servers may
-  leave `fork-fleet-notices.json` and, on the hub, `fork-fleet-alerts-state.json` behind; nothing
-  reads them now.
 
 **Settled threads offloaded** (`apps/server/src/fork/threadHistory/`,
 `apps/web/src/fork/threadHistory/`, `apps/mobile/src/fork/ThreadHistoryNotice.tsx`). Optional, off
@@ -665,14 +638,11 @@ branch and the rest of the message are still checked.
 
 - `environment-label`: one line, the machine's short name for every client (Machine names).
 - `fork-fleet.json` (mode 600): fleet awareness, moves and remote subagents.
-  `{"hubUrl", "selfUrl", "secret", "hub": true only on the hub, "pathMeanings": [...]}`.
+  `{"hubUrl", "selfUrl", "secret", "hub": true only on the hub}`.
   `hubUrl` and `secret` are the same on every machine; `selfUrl` is the machine's own URL as the
-  others reach it. Generate the secret once (`openssl rand -hex 32`). `pathMeanings` (optional,
-  same on every machine): `[{"repo": "<regex on the repository key, case-insensitive>", "path":
-  "<regex whose first group is the label>", "kind": "sku" | "provider"}]`; the first matching
-  rule names the path, and a malformed rule is skipped. Without the file the fleet is off and the
-  drain falls back to `live-work.sh`. `"mirrorProjects": false` turns off project mirroring on that
-  machine.
+  others reach it. Generate the secret once (`openssl rand -hex 32`). Without the file the fleet is
+  off and the drain falls back to `live-work.sh`. `"mirrorProjects": false` turns off project
+  mirroring on that machine.
 - `fork-remote-tasks.json`, `fork-fleet-snapshots.json`: remote tasks this machine runs until their
   parent takes the result, and the code it holds for its own Auto children until their work is
   back (or 7 days). Written by the server; nothing to configure.
@@ -760,11 +730,6 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
 - `scripts/build-desktop-artifact.ts`: app id, product name and package name from the environment
   (`build.sh` passes them from `fork.env`).
 - `apps/server/src/mcp/McpHttpServer.ts`: adds the fleet layer (toolkit, publisher) to the MCP server, and the fleet routes beside `/mcp`, outside its auth middleware.
-- `apps/server/src/peer/PeerForwarding.ts`, `apps/server/src/mcp/McpToolAccess.ts`: a
-  `t3_thread_read` naming a fleet machine is read over the fleet (`fork/fleet/unlinked.ts`), also
-  while the Linked environments beta is off. `packages/client-runtime/src/linkRequest.ts`,
-  `state/peerLinks.ts`, and `state/peerLinks.ts` in `apps/web` and `apps/mobile`: fleet machines
-  count among the machines whose threads a composer may attach.
 - `packages/contracts/src/orchestratorMcp.ts`: optional `machine` (a label, or `"auto"`) on
   `delegate_task`; `machine`, `link`, and for a fleet child `branch`, `head`, `snapshotHead` and
   `ref` on its result.
@@ -922,8 +887,8 @@ Commit series on the fork branch (oldest first), one series per feature so each 
 proposed on its own: free disk + Auto (2 commits), pictures (1), Claude tier + Usage by account
 (2; Usage reuses Auto's `chooseAutoAccount`), move to another machine (1; reuses Auto's rules),
 machine names (1), fleet awareness (1), packaging (1), tooling (2), this file (1), then move over
-the fleet instead of GitHub (1; the move feature now depends on fleet awareness), overlap alerts
-(1), opening the moved thread once the client knows it (1), then the phone app: its identity (1),
+the fleet instead of GitHub (1; the move feature now depends on fleet awareness), opening the
+moved thread once the client knows it (1), then the phone app: its identity (1),
 pictures and account marks (1), sync and update serving (1), and its layout fix with this section (1),
 then Machines (1; adds total disk to the free disk commit's field and owner), then usage in the
 machine pickers (1), account limits in the model pickers (1), then Auto's account on the phone and
@@ -1179,9 +1144,9 @@ Each series is independent of the packaging and tooling commits.
   it over its own environment connections. Also missing is a server-to-server way to carry
   history: propose `thread.export` / `thread.import` so the target server runs its own portable
   handoff instead of the client-built first message.
-- **Fleet awareness**: the record model, overlap rule and toolkit are generic; upstream would
-  want the hub replaced by T3's own environment connections (each client already talks to every
-  machine) rather than a fork-only shared secret, and the path meanings left to configuration.
+- **Fleet awareness**: the record model and toolkit are generic; upstream would want the hub
+  replaced by T3's own environment connections (each client already talks to every machine) rather
+  than a fork-only shared secret.
 - **Packaging**: `T3CODE_DESKTOP_APP_ID`/`_PRODUCT_NAME`/`_PACKAGE_NAME` overrides are useful to
   any fork; the profile split would need a build-time flag instead of the bundle-name check and
   the generated `identity.ts`.

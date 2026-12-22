@@ -62,6 +62,7 @@ import {
   releaseReceived,
   releaseResult,
   releaseSnapshots,
+  resolveBase,
   resultRef,
 } from "./codeTransfer.ts";
 import {
@@ -427,15 +428,27 @@ export const delegate = Effect.fn("remoteTasks.delegate")(function* (
     caller.interactionMode,
     input.interactionMode,
   );
-  const snapshot = localSnapshot();
-  const own = snapshot?.threads.find((thread) => thread.threadId === caller.id);
+  const own = localSnapshot()?.threads.find((thread) => thread.threadId === caller.id);
   if (own?.repoKey == null) {
     return yield* fail(
       "invalid_request",
       "This thread's repository is not known to the fleet yet (it publishes every few seconds), or it is not a git repository.",
     );
   }
-  const base = snapshot?.checkouts.find((checkout) => checkout.key === own.checkoutKey)?.base;
+  // An Auto child starts from the parent's exact code instead. With no base to name, the child's
+  // machine uses the remote's default branch.
+  const baseRef =
+    auto !== undefined
+      ? null
+      : yield* checkoutOf(caller).pipe(
+          Effect.flatMap((cwd) =>
+            Effect.tryPromise({
+              try: () => resolveBase(cwd),
+              catch: (cause) => new FleetOperationError({ cause }),
+            }),
+          ),
+          Effect.orElseSucceed(() => null),
+        );
   const task =
     input.role === undefined || input.role === "general"
       ? input.task
@@ -444,7 +457,7 @@ export const delegate = Effect.fn("remoteTasks.delegate")(function* (
     source,
     key: input.clientRequestId ?? NodeCrypto.randomUUID(),
     repoKey: own.repoKey,
-    baseRef: base?.ref.replace(/^origin\//, "") ?? null,
+    baseRef,
     title: input.title ?? (task.length > 80 ? `${task.slice(0, 77)}...` : task),
     task,
     ...(input.target === undefined ? {} : { target: input.target }),

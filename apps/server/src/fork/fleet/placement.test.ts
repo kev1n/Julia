@@ -38,9 +38,7 @@ function machine(
       incarnation: "i",
       seq: 1,
       complete: true,
-      lastScanAt: null,
       threads: [],
-      checkouts: [],
       load: {
         memory: "none",
         cpu: "none",
