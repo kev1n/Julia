@@ -3,6 +3,7 @@ import {
   CommandId,
   type EnvironmentId,
   MessageId,
+  type ModelSelection,
   NodeId,
   RuntimeRequestId,
   OrchestratorMcpCapabilitiesInput,
@@ -16,9 +17,12 @@ import {
   type OrchestratorMcpThreadTimelineItem,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadShell,
   type ProjectId,
   type ProviderInstanceId,
   ProviderDriverKind,
+  type RepositoryIdentity,
+  repositoryGroupingKeyOf,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -109,6 +113,20 @@ export class RemoteDelegation extends Context.Service<
       },
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
+     * Fork: what a thread of `parent` launched there starts with when the fleet picks the machine:
+     * the first project there with the repository `repoKey` (`repositoryGroupingKeyOf`), and the
+     * parent's model with the options a task there would inherit.
+     */
+    readonly inheritedLaunch: (
+      scope: ThreadScope,
+      environmentId: EnvironmentId,
+      parent: Pick<OrchestrationV2ThreadShell, "modelSelection" | "runtimeMode">,
+      repoKey: string,
+    ) => Effect.Effect<
+      { readonly projectId: ProjectId; readonly modelSelection: ModelSelection },
+      OrchestratorMcpFailure
+    >;
+    /**
      * A `t3_thread_send` there that started or queued a run on the thread of
      * one of this thread's tasks that has its result: like a follow-up to a
      * finished child here, that run is a new task, whose id the send returns.
@@ -189,6 +207,30 @@ const make = Effect.gen(function* () {
       .getThreadRecords(parentThreadId, ["subagents"], { subagentIds: [taskId] })
       .pipe(Effect.map(({ thread, subagents }) => ({ thread, task: subagents[0] })));
 
+  /** The peer's projects whose repository `matches`. */
+  const projectsThere = Effect.fn("RemoteDelegation.projectsThere")(function* (
+    scope: ThreadScope,
+    environmentId: EnvironmentId,
+    matches: (repository: RepositoryIdentity) => boolean,
+  ) {
+    const found: Array<{ readonly id: ProjectId; readonly title: string }> = [];
+    let cursor: number | null = 0;
+    while (cursor !== null) {
+      const listed: Tool.Success<typeof ProjectToolkit.tools.t3_project_list> =
+        yield* forwarding.call(scope, ProjectToolkit.tools.t3_project_list, environmentId, {
+          cursor,
+          limit: 100,
+        });
+      found.push(
+        ...listed.projects.filter(
+          ({ repositoryIdentity }) => repositoryIdentity != null && matches(repositoryIdentity),
+        ),
+      );
+      cursor = listed.nextCursor;
+    }
+    return found;
+  });
+
   /** The peer's project with this thread's repository, or the one the caller named. */
   const resolveRemoteProject = Effect.fn("RemoteDelegation.resolveRemoteProject")(function* (
     scope: ThreadScope,
@@ -215,19 +257,11 @@ const make = Effect.gen(function* () {
         message: "Pass target.projectId: this thread's project has no repository to match there.",
       });
     }
-    const matches: Array<{ readonly id: ProjectId; readonly title: string }> = [];
-    let cursor: number | null = 0;
-    while (cursor !== null) {
-      const listed: Tool.Success<typeof ProjectToolkit.tools.t3_project_list> =
-        yield* forwarding.call(scope, ProjectToolkit.tools.t3_project_list, environmentId, {
-          cursor,
-          limit: 100,
-        });
-      matches.push(
-        ...listed.projects.filter((project) => project.repositoryIdentity?.canonicalKey === key),
-      );
-      cursor = listed.nextCursor;
-    }
+    const matches = yield* projectsThere(
+      scope,
+      environmentId,
+      (repository) => repository.canonicalKey === key,
+    );
     if (matches.length === 1) return matches[0]!.id;
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
@@ -277,6 +311,55 @@ const make = Effect.gen(function* () {
     return chosen.providerInstanceId;
   });
 
+  /**
+   * The options a thread there inherits from `parent`. Only full access may pick an agent's own
+   * mode there, and the other side cannot see that the parent already runs in one. Below that the
+   * thread starts in the agent's default.
+   */
+  const inheritedOptionsThere = Effect.fn("RemoteDelegation.inheritedOptionsThere")(function* (
+    environmentId: EnvironmentId,
+    parent: Pick<OrchestrationV2ThreadShell, "modelSelection" | "runtimeMode">,
+  ) {
+    const { instanceId, options } = parent.modelSelection;
+    return options === undefined ||
+      (parent.runtimeMode === "full-access" &&
+        (yield* links.get(environmentId).pipe(
+          Effect.map((link) => Option.getOrUndefined(link)?.access === "full-access"),
+          Effect.orElseSucceed(() => false),
+        )))
+      ? options
+      : withoutAgentModePicks(
+          options,
+          providerOptionDescriptors(
+            (yield* providerRegistry.getProviders).find(
+              (provider) => provider.instanceId === instanceId,
+            ),
+          ),
+        );
+  });
+
+  const inheritedLaunch: RemoteDelegation["Service"]["inheritedLaunch"] = Effect.fn(
+    "RemoteDelegation.inheritedLaunch",
+  )(function* (scope, environmentId, parent, repoKey) {
+    const [project] = yield* projectsThere(
+      scope,
+      environmentId,
+      (repository) => repositoryGroupingKeyOf(repository) === repoKey,
+    );
+    if (project === undefined) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `No project there has this repository (${repoKey}).`,
+      });
+    }
+    const { instanceId, model } = parent.modelSelection;
+    const options = yield* inheritedOptionsThere(environmentId, parent);
+    return {
+      projectId: project.id,
+      modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
+    };
+  });
+
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
     function* (scope, input) {
       const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
@@ -323,29 +406,11 @@ const make = Effect.gen(function* () {
           message: "Pass target.model from orchestrator_capabilities with this environmentId.",
         });
       }
-      const inheritedOptions =
-        instanceId === inherited.instanceId && model === inherited.model
-          ? inherited.options
-          : undefined;
-      // Only full access may pick an agent's own mode there, and the other side cannot see
-      // that this thread already runs in one. Below that the task starts in the agent's default.
       const options =
         target.options ??
-        (inheritedOptions === undefined ||
-        (parent.thread.runtimeMode === "full-access" &&
-          (yield* links.get(target.environmentId).pipe(
-            Effect.map((link) => Option.getOrUndefined(link)?.access === "full-access"),
-            Effect.orElseSucceed(() => false),
-          )))
-          ? inheritedOptions
-          : withoutAgentModePicks(
-              inheritedOptions,
-              providerOptionDescriptors(
-                (yield* providerRegistry.getProviders).find(
-                  (provider) => provider.instanceId === instanceId,
-                ),
-              ),
-            ));
+        (instanceId === inherited.instanceId && model === inherited.model
+          ? yield* inheritedOptionsThere(target.environmentId, parent.thread)
+          : undefined);
       // Modes asked for are checked against this thread. Omitted ones are left
       // to the other side, which inherits this thread's modes capped by the
       // link's access, so a narrower link still takes the task.
@@ -1287,7 +1352,7 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start });
+  return RemoteDelegation.of({ delegate, inheritedLaunch, followUp, cancel, runStatus, start });
 });
 
 /** A defect, logged, as a failure, so a retry covers it. */

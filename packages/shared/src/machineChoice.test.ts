@@ -9,9 +9,11 @@ const machine = (
   running: number,
   diskGb: number | null,
   busyCiJobs: number | null = null,
+  totalGb = 32,
 ): MachineFacts => ({
   environmentId: label,
   label,
+  totalMemoryBytes: totalGb * GB,
   availableMemoryBytes: memoryGb * GB,
   busyCiJobs,
   runningThreadCount: running,
@@ -19,33 +21,32 @@ const machine = (
 });
 
 describe("chooseAutoMachine", () => {
-  it("prefers the most available memory", () => {
+  it("prefers the fewest running threads for the machine's size", () => {
+    // One more makes 5 on 40 GB, against 3 on 17 GB.
     expect(
-      chooseAutoMachine([machine("studio-a", 7.4, 0, 500), machine("studio-b", 11.4, 3, 100)]),
-    ).toEqual({
-      kind: "chosen",
-      environmentId: "studio-b",
-      reason: "most free memory",
-    });
+      chooseAutoMachine([
+        machine("mini", 11, 2, 500, null, 17),
+        machine("pc", 7, 4, 100, null, 40),
+      ]),
+    ).toEqual({ kind: "chosen", environmentId: "pc", reason: "fewest agents for its size" });
+  });
+
+  it("then the most available memory, equal machines reporting slightly different totals", () => {
+    expect(
+      chooseAutoMachine([
+        machine("pc-a", 7.4, 1, 500, null, 37.91),
+        machine("pc-b", 11.4, 1, 100, null, 37.9),
+      ]),
+    ).toEqual({ kind: "chosen", environmentId: "pc-b", reason: "most free memory" });
   });
 
   it("then fewer busy CI jobs, an unknown count never deciding", () => {
     expect(
-      chooseAutoMachine([machine("studio-a", 8, 0, 500, 2), machine("studio-b", 8, 3, 100, 0)]),
+      chooseAutoMachine([machine("studio-a", 8, 1, 500, 2), machine("studio-b", 8, 1, 100, 0)]),
     ).toEqual({ kind: "chosen", environmentId: "studio-b", reason: "fewest busy CI jobs" });
     expect(
-      chooseAutoMachine([machine("studio-a", 8, 2, 500, null), machine("studio-b", 8, 1, 100, 0)]),
-    ).toMatchObject({ environmentId: "studio-b", reason: "fewest running threads" });
-  });
-
-  it("then fewer running threads", () => {
-    expect(
-      chooseAutoMachine([machine("studio-a", 8, 2, 500), machine("studio-b", 8, 1, 100)]),
-    ).toEqual({
-      kind: "chosen",
-      environmentId: "studio-b",
-      reason: "fewest running threads",
-    });
+      chooseAutoMachine([machine("studio-a", 8, 1, 50, null), machine("studio-b", 8, 1, 100, 0)]),
+    ).toMatchObject({ environmentId: "studio-b", reason: "most free disk" });
   });
 
   it("then more free disk, with unknown disk last", () => {

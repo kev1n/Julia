@@ -1,6 +1,7 @@
 import { McpAttachmentInput } from "../attachment/input.ts";
 import {
   clampedPositiveInt,
+  EnvironmentId,
   GitRefName,
   NonNegativeInt,
   ModelSelection,
@@ -163,7 +164,7 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Top-level thread. Only when the user asks for one, or for independent work whose outcome nobody needs: the caller gets no notice when it ends, so use `delegate_task` (with `machine` for another Mac) when the result matters. Task in `message`. Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `t3_thread_list`. Follow: `t3_thread_read`/`t3_thread_wait`. Cite `link`.",
+    "Top-level thread. Only when the user asks for one, or for independent work whose outcome nobody needs (no notice when it ends); else `delegate_task`. Many threads: this, not `create_threads`. Task in `message`. A worktree of a remote branch may start on another machine: `message` must stand alone, no local paths; this machine's `environmentId` keeps it here. Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `t3_thread_list`. Follow: `t3_thread_read`/`t3_thread_wait`. Cite `link`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -219,6 +220,9 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     modelSelection: ModelSelection,
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),
+    /** Fork: the machine the fleet placed it on, and its id when that is another one. */
+    machine: Schema.optional(Schema.String),
+    environmentId: Schema.optional(EnvironmentId),
   }),
   dependencies: [
     ...shared.dependencies,

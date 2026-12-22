@@ -555,7 +555,7 @@ const packForChild = Effect.fn("remoteTasks.packForChild")(function* (
   return packed.snapshot;
 });
 
-const hubPost = <A>(path: string, body: unknown) =>
+export const hubPost = <A>(path: string, body: unknown) =>
   Effect.tryPromise({
     try: () => {
       const config = fleetConfig()!;

@@ -1,5 +1,5 @@
 /**
- * Fork: where an Auto `delegate_task` child runs, decided on the hub (FORK.md "Auto placement").
+ * Fork: where an Auto `delegate_task` child or a launched thread runs, decided on the hub (FORK.md "Auto placement").
  * Each placement is reserved at once and counts against its machine until that machine publishes
  * a snapshot listing it; heartbeats are 10 s apart, so a burst would otherwise share one winner.
  */
@@ -19,6 +19,8 @@ export interface PlaceRequest {
   /** The provider instance the child runs on, or else any instance of `driver`. */
   readonly providerInstanceId?: string | undefined;
   readonly driver?: string | undefined;
+  /** Only these machines: a thread launch reaches a machine over its environment link. */
+  readonly among?: ReadonlyArray<string> | undefined;
 }
 
 export type PlaceAnswer =
@@ -30,7 +32,12 @@ export type PlaceAnswer =
       readonly providerInstanceId?: string | undefined;
       readonly reason: string;
     }
-  | { readonly ok: false; readonly reason: string };
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      /** Machines could take it, but all are under pressure. */
+      readonly underPressure?: boolean | undefined;
+    };
 
 interface Reservation {
   readonly environmentId: string;
@@ -40,7 +47,7 @@ interface Reservation {
 }
 
 export const EVERY_MACHINE_UNDER_PRESSURE =
-  "Every machine is under pressure (T3's memory or CPU grade is not none). Wait and try again, or run the work one task at a time.";
+  "Every machine is under pressure (T3's memory or CPU grade is not none, or its IO grade is severe). Wait and try again, or run the work one task at a time.";
 
 /** The requested provider's instance that the repository's project here has enabled. */
 const admittedInstance = (snapshot: FleetSnapshot, request: PlaceRequest) =>
@@ -57,6 +64,7 @@ const canTake = (entry: FleetEnvironmentEntry, request: PlaceRequest, now: numbe
   const { snapshot } = entry;
   return (
     now - entry.receivedAt <= STALE_AFTER_MS &&
+    (request.among === undefined || request.among.includes(snapshot.environmentId)) &&
     snapshot.load !== undefined &&
     snapshot.eligibility !== undefined &&
     snapshot.eligibility.capabilities.includes(FLEET_SNAPSHOT_CAPABILITY) &&
@@ -65,8 +73,11 @@ const canTake = (entry: FleetEnvironmentEntry, request: PlaceRequest, now: numbe
   );
 };
 
+/** Elevated IO is allowed: CI alone causes it. */
 const calm = (snapshot: FleetSnapshot) =>
-  snapshot.load!.memory === "none" && snapshot.load!.cpu === "none";
+  snapshot.load!.memory === "none" &&
+  snapshot.load!.cpu === "none" &&
+  snapshot.load!.io !== "severe";
 
 export function makePlacer() {
   const reservations = new Map<string, Reservation>();
@@ -144,13 +155,16 @@ export function makePlacer() {
       };
     }
     const admitted = able.filter((entry) => calm(entry.snapshot));
-    if (admitted.length === 0) return { ok: false, reason: EVERY_MACHINE_UNDER_PRESSURE };
+    if (admitted.length === 0) {
+      return { ok: false, reason: EVERY_MACHINE_UNDER_PRESSURE, underPressure: true };
+    }
     const facts = admitted.map(({ snapshot }): MachineFacts => {
       const reserved = reservedOn(snapshot.environmentId);
       const load = snapshot.load!;
       return {
         environmentId: snapshot.environmentId,
         label: snapshot.label,
+        totalMemoryBytes: load.totalMemoryBytes,
         availableMemoryBytes: load.availableMemoryBytes / (reserved + 1),
         busyCiJobs: load.busyCiJobs,
         runningThreadCount: load.runningAgents + reserved,

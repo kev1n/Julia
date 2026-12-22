@@ -93,6 +93,7 @@ export function useAutoPlacement(
             label:
               candidates.find((candidate) => candidate.environmentId === environmentId)?.label ??
               environmentId,
+            totalMemoryBytes: result.value.totalMemoryBytes,
             availableMemoryBytes: result.value.availableMemoryBytes,
             busyCiJobs: null,
             runningThreadCount: running,
@@ -128,6 +129,7 @@ export function useAutoPlacement(
             {
               environmentId: entry.environmentId,
               label: entry.label,
+              totalMemoryBytes: entry.resources.totalMemoryBytes,
               availableMemoryBytes: entry.resources.availableMemoryBytes,
               busyCiJobs: null,
               runningThreadCount: entry.running,

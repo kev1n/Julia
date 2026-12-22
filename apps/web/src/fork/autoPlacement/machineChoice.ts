@@ -1,7 +1,7 @@
 /**
  * Fork: Auto's machine for a new thread: connected, hosting the project, provider usable
  * and on for Auto (weight 0, or a laptop with no saved preference, is off). Ranked by
- * `@t3tools/shared/machineChoice`, the rule the fleet hub also places delegated tasks by.
+ * `@t3tools/shared/machineChoice`, the rule the fleet hub also places agents' tasks and threads by.
  * Each machine keeps its own weight in its server settings, so the hub reads the same value.
  */
 import { type ServerConfig, resolveEnvironmentMachineKind } from "@t3tools/contracts";
@@ -20,4 +20,4 @@ export function machineAutoWeight(serverConfig: MachineServerConfig | null | und
 }
 
 export const AUTO_PLACEMENT_DESCRIPTION =
-  "New threads start on the eligible machine with the most free memory, then the fewest running threads, then the most free disk. Laptops are Manual only until you set them; any other preference makes a machine eligible. Each machine keeps its own preference, and agents' Auto delegated tasks follow it too.";
+  "New threads start on the eligible machine with the fewest running threads for its memory size, then the most free memory, then the most free disk. Laptops are Manual only until you set them; any other preference makes a machine eligible. Each machine keeps its own preference, and agents' Auto tasks and new threads follow it too.";

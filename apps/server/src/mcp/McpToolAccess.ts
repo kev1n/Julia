@@ -58,6 +58,7 @@ let declare: <P, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
   remote: RemoteCheck<P> | undefined,
   forwarded?: Forwarded<P, A, E, R>,
+  placed?: Placed<P, A, E, R>,
 ) => Declaration<(params: P) => Effect.Effect<A, E, R>>;
 
 /**
@@ -80,6 +81,18 @@ let forwardedOf: <Handler>(
   declaration: Declaration<Handler>,
 ) => Forwarded<never, unknown, unknown, unknown> | undefined;
 
+/**
+ * Fork: decides where a call that names no environment runs, by calling `run` with a linked one,
+ * or with `undefined` for this one.
+ */
+type Placed<P, A, E, R> = (
+  params: P,
+  run: (environmentId: EnvironmentId | undefined, params: P) => Effect.Effect<A, E, R>,
+) => Effect.Effect<A, E, R>;
+let placedOf: <Handler>(
+  declaration: Declaration<Handler>,
+) => Placed<never, unknown, unknown, unknown> | undefined;
+
 type CheckedHandlerOf<D> = D extends Declaration<infer Handler> ? Handler : never;
 
 interface CheckedHandler extends Struct.Lambda {
@@ -97,28 +110,33 @@ export class Declaration<out Handler> {
   readonly #handle: Handler;
   readonly #remote: RemoteCheck<never> | undefined;
   readonly #forwarded: Forwarded<never, unknown, unknown, unknown> | undefined;
+  readonly #placed: Placed<never, unknown, unknown, unknown> | undefined;
   private constructor(
     token: typeof builtHere,
     handle: Handler,
     remote: RemoteCheck<never> | undefined,
     forwarded: Forwarded<never, unknown, unknown, unknown> | undefined,
+    placed: Placed<never, unknown, unknown, unknown> | undefined,
   ) {
     refuseOutsideConstruction(token);
     this.#handle = handle;
     this.#remote = remote;
     this.#forwarded = forwarded;
+    this.#placed = placed;
   }
   static {
-    declare = (handle, remote, forwarded) =>
+    declare = (handle, remote, forwarded, placed) =>
       new Declaration(
         builtHere,
         handle,
         remote,
         forwarded as Forwarded<never, unknown, unknown, unknown> | undefined,
+        placed as Placed<never, unknown, unknown, unknown> | undefined,
       );
     checkedHandler = Struct.lambda<CheckedHandler>((declaration) => declaration.#handle);
     remoteCheckOf = (declaration) => declaration.#remote;
     forwardedOf = (declaration) => declaration.#forwarded;
+    placedOf = (declaration) => declaration.#placed;
   }
 }
 
@@ -346,16 +364,19 @@ export const either = <P, A, E, R, A2, E2, R2>(
 
 /**
  * `declaration`, whose result from a linked environment then goes through
- * `forwarded` here, for what this environment records about the call.
+ * `forwarded` here, for what this environment records about the call. With `placed`, a call that
+ * names no environment may run in a linked one.
  */
 export const afterForwarding = <P, A, E, R, E2, R2>(
   declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
   forwarded: Forwarded<P, A, E2, R2>,
+  placed?: Placed<P, A, E | E2, R | R2>,
 ) =>
   declare(
     checkedHandler(declaration) as (params: P) => Effect.Effect<A, E | E2, R | R2>,
     remoteCheckOf(declaration) as RemoteCheck<P> | undefined,
     forwarded,
+    placed,
   );
 
 const fullAccessRequired =
@@ -490,20 +511,34 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     const here = handlers[name] as (
       params: object,
     ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
-    handlers[name] = ({ environmentId, ...params }: { readonly environmentId?: EnvironmentId }) =>
-      Effect.gen(function* () {
-        const scope = yield* McpInvocationContext.McpInvocationContext;
-        const target = PeerForwarding.remoteTarget(scope, environmentId);
-        if (target === undefined) return yield* here(params);
-        if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
-        yield* (remote as RemoteCheck<typeof params>)(params);
-        if (Option.isNone(forwarding)) return yield* linksUnavailable;
-        const result = yield* forwarding.value.call(scope, tool, target, {
-          ...params,
-          environmentId,
-        });
-        return forwarded === undefined ? result : yield* forwarded(params, target, result);
+    const run = Effect.fnUntraced(function* (
+      environmentId: EnvironmentId | undefined,
+      params: object,
+    ) {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const target = PeerForwarding.remoteTarget(scope, environmentId);
+      if (target === undefined) return yield* here(params);
+      if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
+      yield* (remote as RemoteCheck<typeof params>)(params);
+      if (Option.isNone(forwarding)) return yield* linksUnavailable;
+      const result = yield* forwarding.value.call(scope, tool, target, {
+        ...params,
+        environmentId,
       });
+      return forwarded === undefined ? result : yield* forwarded(params, target, result);
+    });
+    const placed = placedOf(declaration) as
+      | Placed<
+          object,
+          unknown,
+          Effect.Error<ReturnType<typeof run>>,
+          Effect.Services<ReturnType<typeof run>>
+        >
+      | undefined;
+    handlers[name] = ({ environmentId, ...params }: { readonly environmentId?: EnvironmentId }) =>
+      environmentId === undefined && placed !== undefined
+        ? placed(params, run)
+        : run(environmentId, params);
   }
   // The MCP result of a declared failure is its message, so its code is noted here for analytics.
   for (const [name, handle] of Object.entries(handlers)) {
