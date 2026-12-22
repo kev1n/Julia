@@ -3,7 +3,7 @@
  * Fork: the history store from `fork-thread-history.json` in the server's userdata dir; no file =
  * off. `"azure-keyvault"`: an Azure Blob container whose service principal is Key Vault `keyVault`
  * secret `secret`, read with this machine's `az` login, never stored in a file.
- * `T3CODE_THREAD_HISTORY_SECRET` picks another secret, or `off`; blobs expire by lifecycle rule.
+ * `T3CODE_THREAD_HISTORY_SECRET` picks another secret, or `off`. Blobs are never deleted.
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -31,7 +31,7 @@ interface AzCommand {
   readonly timeoutMs: number;
 }
 
-/** The blob is gone: the lifecycle rule deleted it, or it was never written. */
+/** The store answered that it has no such blob, so the full history is gone. */
 export class HistoryBlobMissing extends Schema.TaggedError<HistoryBlobMissing>()(
   "HistoryBlobMissing",
   {
@@ -211,7 +211,9 @@ export function azureHistoryBlobStore(
     },
     get: async (name) => {
       const response = await request(name, { method: "GET" });
-      if (response.status === 404) throw new HistoryBlobMissing({ message: name });
+      // A wrong container is a 404 too, and says nothing about the blob.
+      if (response.headers.get("x-ms-error-code") === "BlobNotFound")
+        throw new HistoryBlobMissing({ message: name });
       if (!response.ok)
         throw new HistoryBlobUnavailable({ message: `download failed (${response.status})` });
       return new Uint8Array(await response.arrayBuffer());

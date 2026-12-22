@@ -178,6 +178,7 @@ import {
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import { isRestartWakeSource } from "../fork/restartWake.ts";
+import { keptContextHandoff } from "../fork/threadHistory/keptContext.ts";
 import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
@@ -9908,6 +9909,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const providerThreadId =
         reusableProviderThread?.id ??
         idAllocator.derive.pendingProviderThread({ driver: adapter.driver, attemptId });
+      // Fork: a thread rebuilt from its kept messages has no provider session (fork/threadHistory).
+      const keptHandoff = yield* keptContextHandoff({
+        projection,
+        providerThread: reusableProviderThread,
+        targetRunId: runId,
+        targetInstanceId: modelSelection.instanceId,
+        contextBoundary,
+        createdAt: now,
+        handoffs: contextHandoffService,
+        projections: projectionStore,
+      }).pipe(mapDispatchError(command));
       const legacyImportHandoff = shouldPrepareLegacyImportHandoff({
         hasNativeHistory:
           activeProviderThread !== undefined && activeProviderThread.nativeThreadRef !== null,
@@ -9925,7 +9937,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               createdAt: now,
             })
             .pipe(mapDispatchError(command))
-        : null;
+        : keptHandoff;
       const providerThread: OrchestrationV2ProviderThread =
         reusableProviderThread === undefined
           ? {

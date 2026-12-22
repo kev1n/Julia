@@ -1,7 +1,7 @@
 /**
  * Fork: opening a thread whose history is in Azure starts its restore; this says so, and
- * says plainly when it expired or Azure was unreachable. While restoring or failed, it takes the
- * composer's activity slot in place of "Syncing messages".
+ * says plainly when Azure was unreachable, in the composer's activity slot in place of "Syncing
+ * messages". What a thread lost for good, its own timeline says (server `keptMessages.ts`).
  */
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import type { ForkThreadHistoryStatus, ScopedThreadRef } from "@t3tools/contracts";
@@ -38,17 +38,6 @@ export function useThreadHistoryBanner(
         icon: <CloudDownloadIcon />,
         title: gt`Restoring this thread's history`,
         description: gt`It was moved to Azure when the thread settled.`,
-      };
-    case "expired":
-      return {
-        id: "fork-thread-history",
-        variant: "warning",
-        icon: <CloudOffIcon />,
-        title: gt`History expired`,
-        description:
-          status.offloadedAt === undefined
-            ? gt`Kept 60 days after the thread settled, then deleted from Azure.`
-            : gt`Kept 60 days after the thread settled (settled ${{ date: new Date(status.offloadedAt).toLocaleDateString() }}), then deleted from Azure.`,
       };
     case "unavailable":
       return {
