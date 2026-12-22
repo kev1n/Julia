@@ -582,6 +582,7 @@ function AssistantForkButton(props: {
   const gt = useGT();
   const { fork, busy } = useForkFromRun(props.environmentId, props.sourceTitle);
   const canFork = canForkProjectedAssistantItem({
+    contextMode: "without_tool_results",
     projectedItem: props.projectedItem,
     capabilities: support.providerSession?.capabilities,
   });

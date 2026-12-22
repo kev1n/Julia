@@ -1,4 +1,5 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
+import { ThreadChatTabsBar, useVisibleChatStripTabs } from "./ThreadChatTabsBar";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { watchShownPage } from "./threadForkNavigation";
@@ -17,10 +18,12 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
   useChildThreadInputs,
   useEnvironmentServerConfig,
   useThreadReportedModelSelection,
+  useThreadShell,
 } from "../../state/entities";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
 import type { useMissingWorkspace } from "./useThreadWorkspace";
@@ -219,6 +222,7 @@ import {
   selectPendingAcknowledgedMessages,
 } from "./pending-thread-feed";
 import { PendingApprovalCard } from "./PendingApprovalCard";
+import { ThreadHistoryNotice } from "../../fork/ThreadHistoryNotice";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
@@ -326,6 +330,8 @@ export interface ThreadDetailScreenProps {
   readonly historyControls?: ThreadFeedHistoryControls;
   readonly activeThreadBusy: boolean;
   readonly canStopThread: boolean;
+  /** Running subagents that can outlive the main agent; above zero, Stop asks which to stop. */
+  readonly keptSubagentCount: number;
   readonly queuedRunEdit: QueuedRunEdit | null;
   readonly composerDraftKey: string | null;
   readonly followUpBehavior: FollowUpBehavior;
@@ -353,7 +359,7 @@ export interface ThreadDetailScreenProps {
   readonly onAttachPreviewFile?: AttachPreviewFile;
   readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<boolean>;
   readonly onRemoveDraftImage: (imageId: string) => void;
-  readonly onStopThread: () => void;
+  readonly onStopThread: (options?: { readonly keepSubagents?: boolean }) => void;
   /** Present while the thread's queue is held. */
   readonly onResumeQueue: (() => Promise<void>) | null;
   readonly missingWorkspace?: ReturnType<typeof useMissingWorkspace>;
@@ -655,6 +661,38 @@ function ThreadDetailBody(
   const openAtLastUserMessage = AsyncResult.isSuccess(preferences)
     ? preferences.value.openThreadsAtLastUserMessage === true
     : false;
+  // Fork: follow limit failover into the new tab when it happens while this
+  // thread is open. Reopening a thread that already moved on stays put.
+  const selectDetail = useSelectWorkspaceDetail();
+  const visibleChatTabs = useVisibleChatStripTabs(props.draftMode ? null : props.selectedThread);
+  const continuedInThreadId = props.selectedThread.limitRecovery?.continuedIn;
+  const continuedInShell = useThreadShell(
+    continuedInThreadId === undefined
+      ? null
+      : { environmentId: props.environmentId, threadId: continuedInThreadId },
+  );
+  // Set once this thread was seen not yet moved on, so only a live failover is followed.
+  const continuedInWatchRef = useRef<{ threadKey: string; sawUnmoved: boolean } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows a limit failover that the server reports after this screen opened
+  useEffect(() => {
+    const watch = continuedInWatchRef.current;
+    if (watch?.threadKey !== selectedThreadKey || continuedInThreadId === undefined) {
+      continuedInWatchRef.current = {
+        threadKey: selectedThreadKey,
+        sawUnmoved: continuedInThreadId === undefined,
+      };
+      return;
+    }
+    if (!watch.sawUnmoved || continuedInShell === null) return;
+    watch.sawUnmoved = false;
+    selectDetail({
+      name: "Thread",
+      params: {
+        environmentId: String(continuedInShell.environmentId),
+        threadId: String(continuedInShell.id),
+      },
+    });
+  }, [continuedInShell, continuedInThreadId, selectDetail, selectedThreadKey]);
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
@@ -1916,12 +1954,29 @@ function ThreadDetailBody(
       )}
 
       {showContent ? (
+        <ThreadChatTabsBar
+          tabs={visibleChatTabs}
+          activeThreadId={props.selectedThread.id}
+          top={navigationHeaderHeight + 4}
+          onSelectTab={(tab) => {
+            selectDetail({
+              name: "Thread",
+              params: {
+                environmentId: String(tab.environmentId),
+                threadId: String(tab.id),
+              },
+            });
+          }}
+        />
+      ) : null}
+
+      {showContent ? (
         <ThreadBrowserFloat
           key={selectedThreadKey}
           environmentId={props.environmentId}
           threadId={props.selectedThread.id}
           enabled={serverBrowserEnabled}
-          top={navigationHeaderHeight + 8}
+          top={navigationHeaderHeight + (visibleChatTabs.length > 1 ? 44 : 8)}
           onOpen={openBrowserPreview}
         />
       ) : null}
@@ -2096,6 +2151,10 @@ function ThreadDetailBody(
                         onDismiss={() => props.onDismissFeedback(submission.id)}
                       />
                     ))}
+                    <ThreadHistoryNotice
+                      environmentId={props.environmentId}
+                      threadId={props.selectedThread.id}
+                    />
                     {freshSessionAvailable ? (
                       <FreshSessionNotice threadKey={selectedThreadKey} />
                     ) : null}
@@ -2200,7 +2259,7 @@ function ThreadDetailBody(
                             maxHeight={pendingUserInputMaxHeight}
                             collapsed={userInputCollapsed}
                             onToggleCollapsed={handleToggleUserInputCollapsed}
-                            onStopThread={props.onStopThread}
+                            onStopThread={() => props.onStopThread()}
                             cardProgress={userInputCardProgress}
                             cardCoverage={userInputCardCoverage}
                             onLayout={
@@ -2311,6 +2370,7 @@ function ThreadDetailBody(
                           props.activePendingUserInput === null
                         }
                         canStopThread={props.canStopThread}
+                        keptSubagentCount={props.keptSubagentCount}
                         environmentId={props.environmentId}
                         projectCwd={props.threadCwd ?? props.projectWorkspaceRoot}
                         // Keep follow-ups in the draft until server creation succeeds, or rejection strands them in the outbox.

@@ -256,8 +256,32 @@ describe("resolveThreadListStatus", () => {
   });
 
   it.each([
+    { kind: "monitor", status: "working" },
+    { kind: "subagent", status: "working" },
+  ] as const)("presents idle $kind work as $status", ({ kind, status }) => {
+    expect(
+      resolveThreadListStatus(
+        makeThread({
+          id: ThreadId.make("t"),
+          title: "t",
+          pendingBackgroundTasks: [{ taskId: "bg-1", description: "Background work", kind }],
+          runtime: {
+            status: "idle",
+            activeRunId: null,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerName: "Codex",
+            lastError: null,
+            updatedAt: NOW,
+          },
+        }),
+      ),
+    ).toBe(status);
+  });
+
+  it.each([
     { roster: "dev server", task: { kind: "command" }, status: "ready" },
-    { roster: "awaited command", task: { kind: "command", awaited: true }, status: "waiting" },
+    { roster: "dev server watchdog", task: { kind: "monitor" }, status: "ready" },
+    { roster: "awaited command", task: { kind: "command", awaited: true }, status: "working" },
   ] as const)(
     "presents an unseen completion with a $roster roster as $status",
     ({ task, status }) => {
@@ -1589,5 +1613,48 @@ describe("thread multi-select state and bulk action planning", () => {
       "queued",
       "legacy",
     ]);
+  });
+});
+
+describe("buildThreadListItems chat tabs", () => {
+  const tab = (id: string, input: Partial<EnvironmentThreadShell> = {}) =>
+    makeThread({
+      id: ThreadId.make(id),
+      title: id,
+      chatGroupId: ThreadId.make("group"),
+      createdAt: `2026-06-01T00:00:0${id.length}.000Z`,
+      ...input,
+    });
+
+  it("shows a workspace's tabs as one row in their highest-priority section", () => {
+    const first = tab("a", { settledOverride: "settled", settledAt: NOW });
+    const second = tab("bb", { latestUserMessageAt: "2026-06-01T12:00:00.000Z" });
+    const layout = buildThreadListItems({
+      threads: [first, second, makeThread({ id: ThreadId.make("solo"), title: "solo" })],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+
+    expect(layout.settledCount).toBe(0);
+    expect(layout.items.map((item) => [item.thread.id, item.tabs.map((chat) => chat.id)])).toEqual(
+      expect.arrayContaining([
+        ["bb", ["a", "bb"]],
+        ["solo", ["solo"]],
+      ]),
+    );
+    expect(layout.items).toHaveLength(2);
+  });
+
+  it("shows the selected tab on the session row", () => {
+    const layout = buildThreadListItems({
+      threads: [tab("a"), tab("bb", { latestUserMessageAt: "2026-06-01T12:00:00.000Z" })],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      selectedThreadKey: `${environmentId}:a`,
+    });
+
+    expect(layout.items.map((item) => item.thread.id)).toEqual(["a"]);
   });
 });

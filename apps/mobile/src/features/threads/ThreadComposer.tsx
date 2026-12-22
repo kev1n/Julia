@@ -1,5 +1,11 @@
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import {
+  deriveThreadContextWindowSnapshot,
+  formatContextWindowReadout,
+  formatContextWindowTokens,
+} from "@t3tools/client-runtime/context-window";
+import { useThreadProjection } from "../../state/use-thread-detail";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -30,7 +36,7 @@ import {
 import { isForkComposerCommand } from "@t3tools/shared/composerTrigger";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import type { ComponentProps, ReactNode } from "react";
 import {
   use,
@@ -218,9 +224,11 @@ export interface ThreadComposerProps {
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
   readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<boolean>;
   readonly onRemoveDraftImage: (imageId: string) => void;
-  readonly onStopThread: () => void;
+  readonly onStopThread: (options?: { readonly keepSubagents?: boolean }) => void;
   /** Present while the thread's queue is held. */
   readonly onResumeQueue: (() => Promise<void>) | null;
+  /** Running subagents that can outlive the main agent; above zero, Stop asks which to stop. */
+  readonly keptSubagentCount?: number;
   /** `stillSendable` reports whether the draft is unchanged after any wait before sending. */
   readonly onSendMessage: (
     followUp?: ActiveTurnComposerAction,
@@ -294,11 +302,95 @@ function SendActionButton(props: {
   );
 }
 
+/** Stop; while subagents run, a menu asks whether to stop only the main agent. */
+function StopAgentButton(props: {
+  readonly size?: "large" | "regular";
+  readonly disabled: boolean;
+  readonly keptSubagentCount: number;
+  readonly onStop: (options?: { readonly keepSubagents?: boolean }) => void;
+}) {
+  const gt = useGT();
+  if (props.keptSubagentCount === 0 || props.disabled) {
+    return (
+      <ComposerActionButton
+        {...(props.size === undefined ? {} : { size: props.size })}
+        accessibilityLabel={gt`Stop agent`}
+        icon="stop.fill"
+        variant="danger"
+        disabled={props.disabled}
+        onPress={() => props.onStop()}
+      />
+    );
+  }
+  return (
+    <Menu
+      accessibilityLabel={gt`Choose which agents to stop`}
+      actions={[
+        {
+          id: "all",
+          title: gt`Stop all agents`,
+          subtitle: gt`${plural(
+            { count: props.keptSubagentCount },
+            {
+              one: part`Main agent and its subagent`,
+              other: part`Main agent and its ${{ count: props.keptSubagentCount }} subagents`,
+            },
+          )}`,
+          image: "person.3.fill",
+          attributes: { destructive: true },
+        },
+        {
+          id: "main",
+          title: gt`Stop main agent`,
+          subtitle: gt`${plural(
+            { count: props.keptSubagentCount },
+            {
+              one: part`Its subagent keeps running`,
+              other: part`Its ${{ count: props.keptSubagentCount }} subagents keep running`,
+            },
+          )}`,
+          image: "person.fill.xmark",
+        },
+      ]}
+      onPressAction={({ nativeEvent }) =>
+        props.onStop({ keepSubagents: nativeEvent.event === "main" })
+      }
+    >
+      <ComposerActionButton
+        {...(props.size === undefined ? {} : { size: props.size })}
+        accessibilityLabel={gt`Stop agents`}
+        icon="stop.fill"
+        variant="danger"
+        disabled={false}
+        onPress={() => {}}
+      />
+    </Menu>
+  );
+}
+
 export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps) {
   const gt = useGT();
   const messages = useMessages();
   const project = useProject(scopeProjectRef(props.environmentId, props.selectedThread.projectId));
   const projects = useProjects();
+  const threadDetail = useThreadProjection({
+    environmentId: props.environmentId,
+    threadId: props.selectedThread.id,
+  });
+  const contextWindow = deriveThreadContextWindowSnapshot(threadDetail?.projection);
+  const contextReadout = (
+    <Text
+      accessibilityLabel={formatContextWindowReadout(contextWindow)}
+      className="shrink-0 px-1 text-xs font-medium text-foreground"
+      style={{ fontVariant: ["tabular-nums"] }}
+    >
+      {contextWindow?.usedPercentage != null
+        ? `${contextWindow.usedPercentage.toFixed(1).replace(/\.0$/, "")}%`
+        : contextWindow
+          ? formatContextWindowTokens(contextWindow.usedTokens)
+          : "–"}
+    </Text>
+  );
   const { themeVariables: materialTheme } = useAppearancePreferences();
   const composerPanel = materialTheme["--color-composer-panel"];
   const navigation = useNavigation();
@@ -796,7 +888,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: props.environmentId,
       threadTitle: props.selectedThread.title,
-      projectTitle: props.environmentLabel ?? "T3 Code",
+      projectTitle: props.environmentLabel ?? "Julia",
     });
   };
 
@@ -1074,15 +1166,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             }}
           >
             <View className="flex-row items-end">
-              <ComposerAttachmentButton
-                size={usesLargeControls ? "large" : "regular"}
-                disabled={isEditorLocked}
-                supportsFiles={
-                  props.serverConfig?.environment.capabilities.fileAttachments !== undefined
-                }
-                onPickMedia={props.onPickDraftMedia}
-                onPickFiles={props.onPickDraftFiles}
-              />
+              <View className="flex-row items-center">
+                {contextReadout}
+                <ComposerAttachmentButton
+                  size={usesLargeControls ? "large" : "regular"}
+                  disabled={isEditorLocked}
+                  supportsFiles={
+                    props.serverConfig?.environment.capabilities.fileAttachments !== undefined
+                  }
+                  onPickMedia={props.onPickDraftMedia}
+                  onPickFiles={props.onPickDraftFiles}
+                />
+              </View>
               <Animated.View
                 ref={rowRef}
                 className="min-w-0 flex-1"
@@ -1303,13 +1398,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onCancel={voiceInput.cancel}
                 />
                 {showStopAction && !dictationOwnsSend ? (
-                  <ComposerActionButton
+                  <StopAgentButton
                     size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel={gt`Stop agent`}
-                    icon="stop.fill"
-                    variant="danger"
                     disabled={!props.canOperateThread}
-                    onPress={props.onStopThread}
+                    keptSubagentCount={props.keptSubagentCount ?? 0}
+                    onStop={props.onStopThread}
                   />
                 ) : showResumeAction && !dictationOwnsSend ? (
                   <ComposerActionButton
