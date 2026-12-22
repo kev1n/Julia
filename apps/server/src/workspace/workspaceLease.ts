@@ -7,6 +7,7 @@ import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
@@ -76,16 +77,13 @@ const makeKeyedLease = () => {
   const leases = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();
   return <A, E, R>(
     cwd: string,
-    permits: number,
-    effect: Effect.Effect<A, E, R>,
+    use: (semaphore: Semaphore.Semaphore) => Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E, R> =>
     Effect.suspend(() => {
       const lease = leases.get(cwd) ?? { semaphore: Semaphore.makeUnsafe(EXCLUSIVE), users: 0 };
       leases.set(cwd, lease);
       lease.users++;
-      return lease.semaphore
-        .withPermits(permits)(effect)
-        .pipe(
+      return use(lease.semaphore).pipe(
           Effect.ensuring(
             Effect.sync(() => {
               lease.users--;
@@ -101,17 +99,25 @@ const checkoutLease = makeKeyedLease();
 const terminalLease = makeKeyedLease();
 const turnStartLease = makeKeyedLease();
 
+const withPermits =
+  (lease: ReturnType<typeof makeKeyedLease>) =>
+  <A, E, R>(cwd: string, permits: number, effect: Effect.Effect<A, E, R>) =>
+    lease(cwd, (semaphore) => semaphore.withPermits(permits)(effect));
+const checkout = withPermits(checkoutLease);
+const terminal = withPermits(terminalLease);
+const turnStart = withPermits(turnStartLease);
+
 /** Exclusive over the folder: for work that removes, recreates or rewrites it. */
 export const withWorkspaceLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => withCanonicalKey(cwd, (key) => workspaceLease(key, EXCLUSIVE, effect));
+): Effect.Effect<A, E, R> => withCanonicalKey(cwd, (key) => withPermits(workspaceLease)(key, EXCLUSIVE, effect));
 
 /** Waits out exclusive holders of the folder; shared holders never wait on each other. */
 const withSharedWorkspaceLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => workspaceLease(cwd, 1, effect);
+): Effect.Effect<A, E, R> => withPermits(workspaceLease)(cwd, 1, effect);
 
 // Aliases can name the same non-reentrant lease, and projects can list checkouts in opposite orders.
 export const withTurnStartLeases = <A, E, R>(
@@ -126,7 +132,7 @@ export const withTurnStartLeases = <A, E, R>(
       [...new Set(keys)]
         .sort()
         .reduceRight(
-          (next, key) => withSharedWorkspaceLease(key, turnStartLease(key, EXCLUSIVE, next)),
+          (next, key) => withSharedWorkspaceLease(key, turnStart(key, EXCLUSIVE, next)),
           effect,
         ),
     ),
@@ -140,7 +146,7 @@ export const withTurnStartLease = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
   withCanonicalKey(cwd, (key) =>
-    withSharedWorkspaceLease(key, turnStartLease(key, EXCLUSIVE, effect)),
+    withSharedWorkspaceLease(key, turnStart(key, EXCLUSIVE, effect)),
   );
 
 export type WithLocalChanges = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
@@ -153,10 +159,10 @@ export const withGitActionLease = <A, E, R>(
   withCanonicalKey(cwd, (key) =>
     withSharedWorkspaceLease(
       key,
-      checkoutLease(
+      checkout(
         key,
         EXCLUSIVE,
-        run((effect) => turnStartLease(key, 1, effect)),
+        run((effect) => turnStart(key, 1, effect)),
       ),
     ),
   );
@@ -168,7 +174,7 @@ export const withGitCheckoutLease = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
   withCanonicalKey(cwd, (key) =>
-    withSharedWorkspaceLease(key, turnStartLease(key, 1, checkoutLease(key, EXCLUSIVE, effect))),
+    withSharedWorkspaceLease(key, turnStart(key, 1, checkout(key, EXCLUSIVE, effect))),
   );
 
 // Terminal startup can recreate a removed worktree, so opens on one path exclude
@@ -178,7 +184,7 @@ export const withTerminalLease = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
   withCanonicalKey(cwd, (key) =>
-    terminalLease(key, EXCLUSIVE, withSharedWorkspaceLease(key, turnStartLease(key, 1, effect))),
+    terminal(key, EXCLUSIVE, withSharedWorkspaceLease(key, turnStart(key, 1, effect))),
   );
 
 // A restore rewrites files under its directory, so it must exclude provider
@@ -276,3 +282,22 @@ export const withCheckpointRestoreReservation = withReservation("restore");
 
 /** Waits out overlapping restores; turn startups never wait on each other. */
 export const withTurnStartReservation = withReservation("turn-start");
+
+/** Runs `effect` only if no other terminal open or exclusive holder has the folder now; `None` otherwise. */
+export const withTerminalLeaseIfAvailable = <A, E, R>(
+  cwd: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<Option.Option<A>, E, R> =>
+  withCanonicalKey(cwd, (key) =>
+    terminalLease(key, (terminalSemaphore) =>
+      terminalSemaphore.withPermitsIfAvailable(EXCLUSIVE)(
+        workspaceLease(key, (workspace) =>
+          workspace.withPermitsIfAvailable(1)(
+            turnStartLease(key, (turnStartSemaphore) =>
+              turnStartSemaphore.withPermitsIfAvailable(1)(effect),
+            ),
+          ),
+        ),
+      ),
+    ),
+  ).pipe(Effect.map((ran) => Option.flatten(Option.flatten(ran))));

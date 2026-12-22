@@ -37,6 +37,8 @@ import {
   isModelSwitchCandidate,
   isShownUserMessageItem,
 } from "./modelSwitch.ts";
+import { selectFinalMessageHistory } from "@t3tools/shared/finalMessageHistory";
+import { withoutToolResults } from "./ForkHistory.ts";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2Checkpoint,
@@ -692,6 +694,10 @@ export interface ProjectionTimelinePageOptions {
   readonly itemId?: TurnItemId;
   readonly attachmentId?: string;
   readonly view?: "messages" | "activity";
+  /** Select on the index before hydrating response payloads. */
+  readonly finalMessagesOnly?: boolean;
+  readonly omitToolResults?: boolean;
+  readonly throughRunId?: RunId;
   readonly limit: number;
 }
 export interface ProjectionTimelinePage {
@@ -744,6 +750,7 @@ export type ActiveThreadListEntry = Pick<
   | "id"
   | "projectId"
   | "title"
+  | "chatGroupId"
   | "lineage"
   | "delegatedFrom"
   | "settledOverride"
@@ -1681,6 +1688,7 @@ type ShellThreadRow = {
   readonly activity_run_started_at: string | null;
   readonly runless_work_status: string | null;
   readonly runless_work_started_at: string | null;
+  readonly native_subagent_activity_json: string | null;
   readonly last_error: string | null;
   readonly terminal_failure_payload_json: string | null;
   readonly blocking_run_id: string | null;
@@ -1705,6 +1713,9 @@ type ShellForkRow = {
   readonly source_thread_id: string;
   readonly source_ordinal: number | null;
   readonly runless_item_count: number;
+  readonly context_mode: string | null;
+  readonly runless_final_message_count: number;
+  readonly runless_without_reasoning_count: number;
 };
 
 type ShellForkRunRow = {
@@ -1713,6 +1724,8 @@ type ShellForkRunRow = {
   readonly ordinal: number;
   readonly rolled_back_at: string | null;
   readonly item_count: number;
+  readonly final_message_count: number;
+  readonly without_reasoning_count: number;
 };
 
 type SettlementThreadRow = Pick<
@@ -1892,6 +1905,14 @@ const decodeRunAttemptPayload = Schema.decodeUnknownEffect(
 );
 const decodeNodePayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ExecutionNodeJsonSchema),
+);
+const decodeNativeSubagentActivity = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      status: OrchestrationV2ExecutionNodeJsonSchema.fields.status,
+      completedAt: Schema.NullOr(Schema.String),
+    }),
+  ),
 );
 const decodeSubagentPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2SubagentJsonSchema),
@@ -2197,6 +2218,43 @@ function visibleTurnItemsThroughRun(input: {
   return [...inheritedPrefix, ...localPrefix];
 }
 
+function selectTimelineHistory<
+  T extends {
+    readonly item: Pick<
+      OrchestrationV2TurnItem,
+      "id" | "threadId" | "runId" | "type" | "status" | "parentItemId"
+    > & { readonly streaming?: boolean };
+  },
+>(
+  rows: readonly T[],
+  thread: Pick<OrchestrationV2AppThread, "id" | "historyOrigin">,
+  runs: readonly OrchestrationV2Run[],
+  options: ProjectionTimelinePageOptions,
+): readonly T[] {
+  if (options.throughRunId === undefined && !options.finalMessagesOnly) return rows;
+  const throughRun = runs.find((run) => run.id === options.throughRunId);
+  const ordinals = new Map(runs.map((run) => [run.id, run.ordinal]));
+  const prefix =
+    options.throughRunId === undefined
+      ? rows
+      : rows.filter(
+          (row) =>
+            row.item.threadId !== thread.id ||
+            (throughRun !== undefined &&
+              isTurnItemAtOrBeforeRun({
+                historyOrigin: thread.historyOrigin,
+                itemRunId: row.item.runId,
+                runOrdinalById: ordinals,
+                sourceRunOrdinal: throughRun.ordinal,
+              })),
+        );
+  if (!options.finalMessagesOnly) return prefix;
+  const ids = new Set(
+    selectFinalMessageHistory(prefix.map((row) => row.item)).map((item) => item.id),
+  );
+  return prefix.filter((row) => ids.has(row.item.id));
+}
+
 // Side chats show only their own rows; the fork transfer carries the parent's context to the model.
 function inheritedRunFork(thread: Pick<OrchestrationV2AppThread, "forkedFrom" | "lineage">) {
   return thread.forkedFrom?.type === "run" && thread.lineage.sideChat !== true
@@ -2218,7 +2276,7 @@ function buildVisibleTurnItems(input: {
     return localVisibleTurnItems(input.projection);
   }
 
-  const inherited =
+  let inherited =
     input.sourceProjection === null
       ? []
       : visibleTurnItemsThroughRun({
@@ -2226,6 +2284,17 @@ function buildVisibleTurnItems(input: {
           sourceRunId: forkedFrom.runId,
           inheritedRunIds: input.inheritedRunIds ?? [],
         });
+  if (forkedFrom.contextMode === "final_messages") {
+    const ids = new Set(
+      selectFinalMessageHistory(inherited.map((row) => row.item)).map((item) => item.id),
+    );
+    inherited = inherited.filter((row) => ids.has(row.item.id));
+  }
+  if (forkedFrom.contextMode === "without_tool_results") {
+    inherited = inherited
+      .filter((row) => row.item.type !== "reasoning")
+      .map((row) => ({ ...row, item: withoutToolResults(row.item) }));
+  }
   const markerItem = makeForkMarkerTurnItem({
     targetProjection: input.projection,
     sourceThreadId: forkedFrom.threadId,
@@ -2307,6 +2376,17 @@ const runlessWorkActivityStatus = (
   status: string | null,
 ): NonNullable<OrchestrationV2ThreadShell["activityRunStatus"]> | null =>
   status === "pending" ? "starting" : status === "running" || status === "waiting" ? status : null;
+
+function nativeSubagentActivityFromNode(
+  node: OrchestrationV2ExecutionNode | null | undefined,
+): OrchestrationV2ThreadShell["nativeSubagentActivity"] {
+  return node == null
+    ? undefined
+    : {
+        status: node.status,
+        completedAt: node.completedAt === null ? null : DateTime.formatIso(node.completedAt),
+      };
+}
 
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
@@ -2411,6 +2491,19 @@ export function threadShellFromProjection(
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
   });
+  const nativeSubagentActivity =
+    isProviderNativeSubagentThread(projection.thread) && latestRun === null
+      ? nativeSubagentActivityFromNode(
+          projection.nodes
+            .filter((node) => node.runId === null && node.kind === "root_turn")
+            .toSorted(
+              (a, b) =>
+                (b.startedAt === null ? -Infinity : DateTime.toEpochMillis(b.startedAt)) -
+                  (a.startedAt === null ? -Infinity : DateTime.toEpochMillis(a.startedAt)) ||
+                b.id.localeCompare(a.id),
+            )[0],
+        )
+      : undefined;
   return {
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
@@ -2438,6 +2531,7 @@ export function threadShellFromProjection(
       ? {}
       : { activeOrderAt: projection.thread.activeOrderAt ?? null }),
     lineage: projection.thread.lineage,
+    ...(nativeSubagentActivity === undefined ? {} : { nativeSubagentActivity }),
     forkedFrom: projection.thread.forkedFrom,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     ...(projection.thread.historyOrigin === undefined
@@ -2526,6 +2620,7 @@ export function threadShellFromProjection(
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
+    ...(projection.thread.triage ? { triage: projection.thread.triage } : {}),
     ...(projection.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: projection.thread.toolOverrides }),
@@ -2680,6 +2775,7 @@ type ShellThreadState = {
   readonly blockedOnThreadWait: boolean;
   readonly handoffBlocked: boolean;
   readonly activityRunStatus: ShellActivityRunStatus | null;
+  readonly nativeSubagentActivity: OrchestrationV2ThreadShell["nativeSubagentActivity"];
   readonly activityRunStartedAt: DateTime.Utc | null;
   readonly lastError: string | null;
   readonly lastErrorClass: OrchestrationV2ThreadShell["lastErrorClass"];
@@ -2733,6 +2829,12 @@ function shellFromState(input: {
     interactionMode: input.state.thread.interactionMode,
     branch: input.state.thread.branch,
     worktreePath: input.state.thread.worktreePath,
+    ...(input.state.thread.chatGroupId === undefined
+      ? {}
+      : { chatGroupId: input.state.thread.chatGroupId }),
+    ...(input.state.thread.tabClosedAt === undefined
+      ? {}
+      : { tabClosedAt: input.state.thread.tabClosedAt }),
     pullRequests: threadPullRequestsOf(input.state.thread),
     ...(input.state.thread.linkedPullRequest === undefined
       ? {}
@@ -2748,6 +2850,9 @@ function shellFromState(input: {
       ? {}
       : { activeOrderAt: input.state.thread.activeOrderAt ?? null }),
     lineage: input.state.thread.lineage,
+    ...(input.state.nativeSubagentActivity === undefined
+      ? {}
+      : { nativeSubagentActivity: input.state.nativeSubagentActivity }),
     forkedFrom: input.state.thread.forkedFrom,
     activeProviderThreadId: input.state.thread.activeProviderThreadId,
     ...(input.state.thread.historyOrigin === undefined
@@ -2809,6 +2914,7 @@ function shellFromState(input: {
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
+    ...(input.state.thread.triage ? { triage: input.state.thread.triage } : {}),
     ...(input.state.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: input.state.thread.toolOverrides }),
@@ -3002,6 +3108,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       OrchestrationV2TurnItem,
       "id" | "threadId" | "runId" | "nodeId" | "parentItemId" | "type" | "status" | "ordinal"
     > & {
+      readonly streaming?: boolean;
       readonly inputIntent?: Extract<
         OrchestrationV2TurnItem,
         { type: "user_message" }
@@ -3031,6 +3138,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
       readonly item: TimelineIndexItem;
       readonly synthetic?: OrchestrationV2TurnItem;
+      readonly omitToolResults?: boolean;
     };
     type TimelineIndex = {
       readonly records: ProjectionRecords<"runs" | "attempts">;
@@ -5306,12 +5414,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
     });
 
+    const withoutToolResultsPayload = (column = "payload_json") => {
+      const payload = sql.literal(column);
+      return sql`CASE
+      WHEN json_extract(${payload}, '$.type') = 'checkpoint'
+        THEN json_set(${payload}, '$.files', json('[]'))
+      WHEN json_extract(${payload}, '$.type') = 'subagent'
+        THEN json_set(${payload}, '$.result', NULL)
+      ELSE json_remove(${payload}, '$.output', '$.outputOmitted',
+        '$.outputIndicatesFailure', '$.exitCode', '$.viewedImagePath',
+        '$.results', '$.diffStr', '$.oldStr', '$.newStr', '$.changes',
+        '$.additions', '$.deletions') END`;
+    };
+
     const readCanonicalProjection = Effect.fn("ProjectionStore.readCanonicalProjection")(
       function* (
         threadId: ThreadId,
         window?: ProjectionWindow,
         fields?: ReadonlyArray<ProjectionRecordField>,
         filter?: ProjectionRecordFilter,
+        omitToolResults = false,
       ) {
         const threadRows = yield* sql<PayloadRow>`
           SELECT payload_json
@@ -5402,7 +5524,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LIMIT 1
               `
                 : yield* sql<PayloadRow>`
-                SELECT payload_json
+                SELECT ${omitToolResults ? withoutToolResultsPayload() : sql`payload_json`} AS payload_json
                 FROM orchestration_v2_projection_turn_items
                 ${
                   filter?.turnItemTypes === undefined &&
@@ -5423,7 +5545,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 -- CROSS JOIN keeps the sorted IDs as the outer loop, so SQLite
                 -- skips sorting again once the payloads are attached. Carry the
                 -- rowid through selection to avoid a second string-key index lookup.
-                SELECT item.payload_json, tail.turn_item_id AS work_last_id,
+                SELECT ${omitToolResults ? withoutToolResultsPayload("item.payload_json") : sql`item.payload_json`} AS payload_json,
+                  tail.turn_item_id AS work_last_id,
                   deferred.last_ordinal AS work_last_ordinal, deferred.item_count AS work_item_count
                 FROM retained
                 CROSS JOIN orchestration_v2_projection_turn_items AS item
@@ -6656,7 +6779,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         } satisfies OrchestrationV2ThreadProjection;
         return projection;
       },
-      (effect, threadId, _window?, _fields?, _filter?) =>
+      (effect, threadId, _window?, _fields?, _filter?, _omitToolResults?) =>
         effect.pipe(
           Effect.mapError((cause) =>
             isProjectionStoreThreadNotFoundError(cause)
@@ -6673,6 +6796,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       threadId: ThreadId,
       seenThreadIds: ReadonlySet<ThreadId>,
       window?: ProjectionWindow,
+      omitToolResults?: boolean,
     ) => Effect.Effect<OrchestrationV2ThreadProjection, ProjectionStoreV2Error> = Effect.fn(
       "ProjectionStore.readProjection",
     )(
@@ -6680,6 +6804,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         threadId: ThreadId,
         seenThreadIds: ReadonlySet<ThreadId>,
         window?: ProjectionWindow,
+        omitToolResults = false,
       ) {
         const localWindow =
           window?.suppressLocal === true ||
@@ -6692,6 +6817,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           window !== undefined && seenThreadIds.size > 0
             ? ["runs", "attempts", "turnItems"]
             : undefined,
+          undefined,
+          omitToolResults,
         );
         const forkedFrom = inheritedRunFork(projection.thread);
         if (forkedFrom === null || seenThreadIds.has(forkedFrom.threadId)) {
@@ -6813,7 +6940,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
         // Filled local pages need only the inherited count for cursor positions.
         // Run-forked parents still need the recursive read to include their ancestry.
+        // Fork: trimmed fork contexts drop inherited rows, so a raw count would
+        // misplace cursor positions; they take the recursive read.
         if (
+          (forkedFrom.contextMode ?? "full") === "full" &&
           window?.userTurnLimit !== undefined &&
           window.historyAnchor === undefined &&
           seenThreadIds.size === 0 &&
@@ -6868,6 +6998,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ),
               }
             : sourceWindow,
+          omitToolResults || forkedFrom.contextMode === "without_tool_results",
         );
         return {
           ...projection,
@@ -6955,6 +7086,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 latest.status = 'cancelled'
                 AND json_extract(latest.payload_json, '$.startedAt') IS NULL
               )
+              -- Fork: a background-task wake that settled without doing
+              -- anything (Claude's "N subagents failed" right after the limit hit
+              -- them too) did not clear the limit; otherwise it hides the thread
+              -- from failover and auto-resume.
+              AND NOT (
+                latest.status = 'completed'
+                AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_messages wake
+                  WHERE wake.message_id = json_extract(latest.payload_json, '$.userMessageId')
+                    AND json_type(wake.payload_json, '$.notification') = 'object'
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_turn_items work
+                  WHERE work.thread_id = latest.thread_id AND work.run_id = latest.run_id
+                    AND work.type NOT IN ('notification', 'checkpoint', 'system_notice')
+                )
+              )
             -- latestExecutedRun: the run that ended last (runRanAfter).
             ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
               latest.ordinal DESC, latest.run_id DESC
@@ -6994,9 +7142,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   OR (json_extract(item.payload_json, '$.failure.resetAt') IS NULL
                       AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.now)}, '-7 days')))`
                 : sql`(${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL))
-            AND t.archived_at IS NULL
-            AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
-            AND (
+            AND ((
+              t.archived_at IS NULL
+              AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+              AND (
               (
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
                 AND (
@@ -7045,7 +7194,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     )
                 )
               )
-            )
+            )) OR (
+              -- Fork: a limit failover names its tab before sending the tab's
+              -- first message (limitFailover.ts); until that message exists the
+              -- sweep sends it, even if the source was settled or archived meanwhile.
+              json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
+              AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
+              AND json_extract(t.payload_json, '$.limitRecovery.continuedIn') IS NOT NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_messages continuation
+                WHERE continuation.message_id = json_extract(t.payload_json, '$.limitRecovery.continuedIn') || ':continue'
+              )
+            ))
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request
               WHERE request.thread_id = t.thread_id AND request.status = 'pending'
@@ -9837,10 +9997,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     };
 
     /**
-     * Enriches covering-index timeline rows with message/error fields, run status, and latest
-     * attempt metadata without touching turn-item, run, node, or attempt payloads for work rows.
-     * Call inside a read transaction so rowid lookups observe one snapshot; `parentItemId` is only
-     * populated for failed error rows (the only reader is `threadHistoryPaging.ts`).
+     * Enriches covering-index timeline rows without touching work rows' payloads. Call inside a read
+     * transaction so rowid lookups observe one snapshot; `parentItemId` is only populated for failed
+     * error rows (read by `threadHistoryPaging.ts`) and the fork's final-messages forks' messages.
      */
     const hydrateTimelineIndexItems = Effect.fnUntraced(function* (
       threadId: ThreadId,
@@ -9876,6 +10035,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               [] as ReadonlyArray<{
                 readonly rowid: number;
                 readonly parent_item_id: string | null;
+                readonly streaming: number | null;
                 readonly input_intent: NonNullable<TimelineIndexItem["inputIntent"]> | null;
                 readonly created_by: "user" | "agent" | "system" | null;
                 readonly message_id: string | null;
@@ -9884,13 +10044,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           : sql<{
               readonly rowid: number;
               readonly parent_item_id: string | null;
+              readonly streaming: number | null;
               readonly input_intent: NonNullable<TimelineIndexItem["inputIntent"]> | null;
               readonly created_by: "user" | "agent" | "system" | null;
               readonly message_id: string | null;
             }>`
               SELECT
                 item.rowid AS rowid,
-                CASE WHEN item.type = 'error' AND item.status = 'failed' THEN item.parent_item_id END AS parent_item_id,
+                CASE WHEN (item.type = 'error' AND item.status = 'failed') OR item.type = 'assistant_message' THEN item.parent_item_id END AS parent_item_id,
+                CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.streaming') END AS streaming,
                 CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent,
                 CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.createdBy') END AS created_by,
                 CASE WHEN item.type IN ('user_message', 'assistant_message') THEN json_extract(item.payload_json, '$.messageId') END AS message_id
@@ -10041,6 +10203,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           attemptId: attempt?.id ?? null,
           attemptStatus: attempt?.status ?? null,
           persistentOutput: options.includePersistentOutput && row.persistent_output === 1,
+          ...(meta?.streaming == null ? {} : { streaming: meta.streaming === 1 }),
           ...(meta?.input_intent == null ? {} : { inputIntent: meta.input_intent }),
           ...(meta?.created_by == null ? {} : { createdBy: meta.created_by }),
           ...(meta?.message_id == null ? {} : { messageId: MessageId.make(meta.message_id) }),
@@ -10117,6 +10280,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 }),
             ),
           ].map((row) => ({ ...row, visibility: "inherited" }));
+          if (fork.contextMode === "final_messages") {
+            const ids = new Set(
+              selectFinalMessageHistory(inherited.map((row) => row.item)).map((item) => item.id),
+            );
+            inherited = inherited.filter((row) => ids.has(row.item.id));
+          }
+          if (fork.contextMode === "without_tool_results") {
+            inherited = inherited
+              .filter((row) => row.item.type !== "reasoning")
+              .map((row) => ({ ...row, omitToolResults: true }));
+          }
         }
         const marker = makeForkMarkerTurnItem({
           targetProjection: records,
@@ -11722,8 +11896,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           Effect.gen(function* () {
             // With crossed bounds or a zero-size backward page the two flags use different cursors.
             const { afterPosition = -1, beforePosition } = options;
+            // Fork: history selection (`throughRunId`, `finalMessagesOnly`, `omitToolResults`)
+            // needs the whole index.
             const local =
               options.attachmentId === undefined &&
+              options.throughRunId === undefined &&
+              options.finalMessagesOnly !== true &&
+              options.omitToolResults !== true &&
               Number.isSafeInteger(options.limit) &&
               options.limit >= 0 &&
               Number.isSafeInteger(afterPosition) &&
@@ -11751,8 +11930,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         (row) => `${row.thread_id}:${row.turn_item_id}`,
                       ),
                     );
-              const inView = index.visible
-                .map((row, position) => ({ ...row, position }))
+              const inView = selectTimelineHistory(
+                index.visible.map((row, position) => ({ ...row, position })),
+                index.records.thread,
+                index.records.runs,
+                options,
+              )
+                .filter((row) => !options.omitToolResults || row.item.type !== "reasoning")
                 .filter((row) =>
                   options.itemId === undefined
                     ? options.view === "activity" ||
@@ -11788,20 +11972,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             });
             const { page, totalItems, hasMore, hasEarlier } =
               local === null ? yield* whole : yield* readLocalTimelinePage(local, options);
-            const sources = yield* encodeTimelineSources(
-              page
-                .filter((row) => row.synthetic === undefined)
-                .map((row) => ({ threadId: row.sourceThreadId, id: row.sourceItemId })),
-            );
-            const payloads = yield* sql<{
-              thread_id: string;
-              turn_item_id: string;
-              payload_json: string;
-            }>`
-          SELECT item.thread_id, item.turn_item_id, item.payload_json
+            // Remove returned data in SQL before hydration or WebSocket serialization.
+            // Do not mark outputOmitted: the fork must not offer to fetch source results.
+            const readPayloads = Effect.fn("ProjectionStoreV2.readTimelinePayloads")(function* (
+              rows: typeof page,
+              omitToolResults: boolean,
+            ) {
+              const sources = yield* encodeTimelineSources(
+                rows.map((row) => ({ threadId: row.sourceThreadId, id: row.sourceItemId })),
+              );
+              return yield* sql<{
+                thread_id: string;
+                turn_item_id: string;
+                payload_json: string;
+              }>`
+          SELECT item.thread_id, item.turn_item_id,
+            ${omitToolResults ? withoutToolResultsPayload("item.payload_json") : sql`item.payload_json`} AS payload_json
           FROM orchestration_v2_projection_turn_items item JOIN json_each(${sources}) wanted
           ON item.thread_id = json_extract(wanted.value, '$.threadId')
             AND item.turn_item_id = json_extract(wanted.value, '$.id')`;
+            });
+            const stored = page.filter((row) => row.synthetic === undefined);
+            const omitsToolResults = (row: (typeof page)[number]) =>
+              row.omitToolResults === true || options.omitToolResults === true;
+            const payloads = [
+              ...(yield* readPayloads(
+                stored.filter((row) => !omitsToolResults(row)),
+                false,
+              )),
+              ...(yield* readPayloads(stored.filter(omitsToolResults), true)),
+            ];
             const byIdentity = new Map(
               payloads.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.payload_json]),
             );
@@ -12261,6 +12461,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               t.payload_json,
               ${inheritsShellHistory} AS inherits_history,
               json_extract(t.payload_json, '$.worktreePath') AS worktree_path,
+              CASE WHEN presented.run_id IS NULL
+                AND json_extract(t.payload_json, '$.creationSource') = 'provider'
+                AND ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+              THEN (
+                SELECT json_object('status', node.status, 'completedAt', node.completed_at)
+                FROM orchestration_v2_projection_nodes node
+                  INDEXED BY orchestration_v2_projection_nodes_thread_run_idx
+                WHERE node.thread_id = t.thread_id AND node.run_id IS NULL
+                  AND node.kind = 'root_turn'
+                ORDER BY node.started_at DESC, node.node_id DESC
+                LIMIT 1
+              ) ELSE NULL END AS native_subagent_activity_json,
               presented.run_id AS latest_run_id,
               presented.status AS latest_run_status,
               presented.requested_at AS latest_run_requested_at,
@@ -12488,7 +12700,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             THEN COALESCE((
               SELECT item_count FROM orchestration_v2_projection_turn_item_counts
               WHERE thread_id = source.thread_id AND run_key = ''
-            ), 0) ELSE 0 END AS runless_item_count
+            ), 0) ELSE 0 END AS runless_item_count,
+          json_extract(t.payload_json, '$.forkedFrom.contextMode') AS context_mode,
+          -- Fork: runless (v1 import) rows also need filtered fork counts.
+          CASE WHEN json_extract(source.payload_json, '$.historyOrigin') = 'v1_import'
+            THEN COALESCE((
+              SELECT SUM(CASE WHEN item.type = 'user_message' OR (item.type IN ('assistant_message', 'proposed_plan')
+                AND item.status = 'completed' AND item.parent_item_id IS NULL
+                AND COALESCE(json_extract(item.payload_json, '$.streaming'), 0) = 0) THEN 1 ELSE 0 END)
+              FROM orchestration_v2_projection_turn_items item
+              WHERE item.thread_id = source.thread_id AND item.run_id IS NULL
+            ), 0) ELSE 0 END AS runless_final_message_count,
+          CASE WHEN json_extract(source.payload_json, '$.historyOrigin') = 'v1_import'
+            THEN COALESCE((
+              SELECT SUM(CASE WHEN item.type <> 'reasoning' THEN 1 ELSE 0 END)
+              FROM orchestration_v2_projection_turn_items item
+              WHERE item.thread_id = source.thread_id AND item.run_id IS NULL
+            ), 0) ELSE 0 END AS runless_without_reasoning_count
         FROM ancestry
         CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = ancestry.thread_id
         CROSS JOIN orchestration_v2_projection_threads source
@@ -12524,23 +12752,70 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           limits.set(id, Math.max(limits.get(id) ?? 0, ordinal));
         }
       }
+      // Fork: only sources seen through a filtered fork count their filtered history.
+      const forkById = new Map(forks.map((fork) => [fork.thread_id, fork]));
+      const finalSources = new Set<string>();
+      for (const fork of forks) {
+        if (fork.context_mode !== "final_messages" && fork.context_mode !== "without_tool_results")
+          continue;
+        let current: ShellForkRow | undefined = fork;
+        while (current !== undefined && !finalSources.has(current.source_thread_id)) {
+          finalSources.add(current.source_thread_id);
+          current = forkById.get(current.source_thread_id);
+        }
+      }
+      const finalSourceIds = JSON.stringify([...finalSources]);
       return sql<ShellForkRunRow>`
-        SELECT r.thread_id, r.run_id, r.ordinal,
-          CASE WHEN r.status = 'rolled_back' THEN r.completed_at END AS rolled_back_at,
-          counts.item_count - CASE
-            -- A cancelled run can still hold queued input after rollback.
-            WHEN r.status IN ('queued', 'cancelled') OR (
-              r.status = 'rolled_back' AND EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_run_attempts attempt
-                WHERE attempt.run_id = r.run_id AND attempt.status = 'cancelled'
-              )
-            ) THEN ${undeliveredInputCount} ELSE 0 END AS item_count
-        FROM json_each(${JSON.stringify(Object.fromEntries(limits))}) AS limits
-        CROSS JOIN orchestration_v2_projection_runs r
-          INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
-          ON r.thread_id = limits.key AND r.ordinal <= limits.value
-        CROSS JOIN orchestration_v2_projection_turn_item_counts counts
-          ON counts.thread_id = r.thread_id AND counts.run_key = r.run_id AND counts.run_key <> ''
+        WITH terminal AS (
+          SELECT thread_id, run_id, ordinal, type, status, parent_item_id,
+            CASE WHEN type IN ('assistant_message', 'proposed_plan')
+              THEN COALESCE(json_extract(payload_json, '$.streaming'), 0) ELSE 0 END AS streaming,
+            MAX(CASE WHEN type IN ('assistant_message', 'proposed_plan')
+              AND status = 'completed' AND parent_item_id IS NULL
+              AND COALESCE(json_extract(payload_json, '$.streaming'), 0) = 0
+              THEN ordinal END) OVER (PARTITION BY thread_id, run_id) AS last_reply_ordinal
+          FROM orchestration_v2_projection_turn_items
+          WHERE run_id IS NOT NULL AND thread_id IN (SELECT value FROM json_each(${finalSourceIds}))
+        ), bounded AS (
+          SELECT *, MAX(CASE WHEN type NOT IN ('user_message', 'assistant_message', 'proposed_plan')
+            AND parent_item_id IS NULL AND ordinal < last_reply_ordinal THEN ordinal END)
+            OVER (PARTITION BY thread_id, run_id) AS last_activity_ordinal
+          FROM terminal
+        ), finals AS (
+          SELECT thread_id, run_id,
+            SUM(CASE WHEN type <> 'reasoning' THEN 1 ELSE 0 END) AS without_reasoning_count,
+            SUM(CASE WHEN type = 'user_message' OR (
+              type IN ('assistant_message', 'proposed_plan') AND status = 'completed'
+              AND parent_item_id IS NULL
+              AND streaming = 0
+              AND ordinal > COALESCE(last_activity_ordinal, -1)
+            ) THEN 1 ELSE 0 END) AS final_message_count
+          FROM bounded GROUP BY thread_id, run_id
+        )
+        SELECT runs.thread_id, runs.run_id, runs.ordinal, runs.rolled_back_at,
+          runs.total_count - runs.held_count AS item_count,
+          COALESCE(finals.final_message_count - runs.held_count, 0) AS final_message_count,
+          COALESCE(finals.without_reasoning_count - runs.held_count, 0) AS without_reasoning_count
+        FROM (
+          SELECT r.thread_id, r.run_id, r.ordinal,
+            CASE WHEN r.status = 'rolled_back' THEN r.completed_at END AS rolled_back_at,
+            counts.item_count AS total_count,
+            CASE
+              -- A cancelled run can still hold queued input after rollback.
+              WHEN r.status IN ('queued', 'cancelled') OR (
+                r.status = 'rolled_back' AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_run_attempts attempt
+                  WHERE attempt.run_id = r.run_id AND attempt.status = 'cancelled'
+                )
+              ) THEN ${undeliveredInputCount} ELSE 0 END AS held_count
+          FROM json_each(${JSON.stringify(Object.fromEntries(limits))}) AS limits
+          CROSS JOIN orchestration_v2_projection_runs r
+            INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+            ON r.thread_id = limits.key AND r.ordinal <= limits.value
+          CROSS JOIN orchestration_v2_projection_turn_item_counts counts
+            ON counts.thread_id = r.thread_id AND counts.run_key = r.run_id AND counts.run_key <> ''
+        ) runs
+        LEFT JOIN finals ON finals.thread_id = runs.thread_id AND finals.run_id = runs.run_id
       `;
     };
 
@@ -12644,12 +12919,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       for (const source of bySource.values()) {
         source.sort((a, b) => a.ordinal - b.ordinal);
       }
-      const counts = new Map<string, { readonly sourceId: string; readonly count: number }>();
+      const counts = new Map<
+        string,
+        {
+          readonly sourceId: string;
+          readonly count: number;
+          readonly finalCount: number;
+          readonly withoutReasoningCount: number;
+          readonly finalMessages: boolean;
+          readonly withoutReasoning: boolean;
+        }
+      >();
       for (const fork of forks) {
         // A fork still has a marker if its source exists but the chosen run is empty or missing.
-        let count = 1;
+        let count = 0;
+        let finalCount = 0;
+        let withoutReasoningCount = 0;
         if (fork.source_ordinal !== null) {
           count += fork.runless_item_count;
+          finalCount += fork.runless_final_message_count;
+          withoutReasoningCount += fork.runless_without_reasoning_count;
           const createdAt = DateTime.makeUnsafe(fork.created_at);
           const membership =
             fork.fork_run_ids_json === null
@@ -12661,10 +12950,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               membership?.has(run.run_id) ??
               (run.rolled_back_at === null ||
                 !isRolledBackBeforeFork(DateTime.makeUnsafe(run.rolled_back_at), createdAt));
-            if (inherited) count += run.item_count;
+            if (inherited) {
+              count += run.item_count;
+              finalCount += run.final_message_count;
+              withoutReasoningCount += run.without_reasoning_count;
+            }
           }
         }
-        counts.set(fork.thread_id, { sourceId: fork.source_thread_id, count });
+        counts.set(fork.thread_id, {
+          sourceId: fork.source_thread_id,
+          count,
+          finalCount,
+          withoutReasoningCount,
+          finalMessages: fork.context_mode === "final_messages",
+          withoutReasoning: fork.context_mode === "without_tool_results",
+        });
       }
       return counts;
     });
@@ -13050,6 +13350,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             (item) =>
               item.type !== "link_request" || linkCardStillAsks(item, latestUserAuthoredMessageAt),
           );
+        const nativeSubagentActivity =
+          row.native_subagent_activity_json === null
+            ? undefined
+            : yield* decodeNativeSubagentActivity(row.native_subagent_activity_json);
         let pendingRuntimeRequest =
           row.pending_request_payload_json !== null
             ? pendingRuntimeRequestSummary(
@@ -13154,6 +13458,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         });
         return {
           thread,
+          nativeSubagentActivity,
           latestRunId,
           latestRunStatus,
           latestRunRequestedAt,
@@ -13282,11 +13587,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         if (row.inherits_history === 1) {
           const seen = new Set<string>();
           let id = row.thread_id;
+          // Fork: past a final-messages fork, ancestors show only final messages and no markers.
+          let finalMessages = false;
+          let withoutReasoning = false;
           while (!seen.has(id)) {
             const fork = forkCounts.get(id);
             if (fork === undefined) break;
             seen.add(id);
-            visibleItemCount += fork.count;
+            if (!finalMessages) visibleItemCount += 1;
+            finalMessages ||= fork.finalMessages;
+            withoutReasoning ||= fork.withoutReasoning;
+            visibleItemCount += finalMessages
+              ? fork.finalCount
+              : withoutReasoning
+                ? fork.withoutReasoningCount
+                : fork.count;
             id = fork.sourceId;
           }
         }
@@ -13761,6 +14076,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly project_id: string;
         readonly title: string;
         readonly updated_at: string;
+        readonly chat_group_id: string | null;
         readonly relationship_to_parent: string | null;
         readonly parent_thread_id: string | null;
         readonly root_thread_id: string;
@@ -13778,6 +14094,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           t.project_id,
           t.title,
           t.updated_at,
+          json_extract(t.payload_json, '$.chatGroupId') AS chat_group_id,
           json_extract(t.payload_json, '$.lineage.relationshipToParent') AS relationship_to_parent,
           json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_thread_id,
           json_extract(t.payload_json, '$.lineage.rootThreadId') AS root_thread_id,
@@ -13800,6 +14117,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         id: ThreadId.make(row.thread_id),
         projectId: ProjectId.make(row.project_id),
         title: row.title,
+        ...(row.chat_group_id === null ? {} : { chatGroupId: ThreadId.make(row.chat_group_id) }),
         lineage: {
           ...shellIndexLineage(row),
           ...(row.workflow_step === 1 ? { workflowStep: true } : {}),

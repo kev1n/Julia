@@ -79,8 +79,17 @@ const threadMetadataDependencies = [
 
 const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   description:
-    "List providers, models, options, and runtime modes for `delegate_task`. Short list. `search` finds others. Any catalog model works.",
-  parameters: OrchestratorMcpCapabilitiesInput,
+    "List providers, models, options, and runtime modes for `delegate_task`. Short list. `search` finds others. Any catalog model works. `machine` lists another machine in your fleet (labels from `t3_fleet_list`) before `delegate_task` there.",
+  // Fork: `machine` reads another fleet machine's catalog (fork/fleet/remoteTasks.ts).
+  parameters: Schema.Struct({
+    ...OrchestratorMcpCapabilitiesInput.fields,
+    machine: Schema.optional(
+      Schema.String.annotate({
+        description:
+          "Machine whose catalog to list: a label from `t3_fleet_list`, or an environmentId. Omit for this machine.",
+      }),
+    ),
+  }),
   success: OrchestratorMcpCapabilitiesResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -93,7 +102,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start one child agent with only `task`. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
+    "Start one child agent with only `task`. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`. Leave `runtimeMode` unset: delegated tasks never run in approval-required or auto-accept-edits. `machine:'auto'` for builds, tests, gates, dev servers and screenshots: the fleet runs it on a machine with headroom from this checkout's exact code, uncommitted edits included, and its result names the ref holding its work; if every machine is under pressure, wait or run the work one task at a time. `machine` with a label from `t3_fleet_list` only when the user names one or the task needs that machine; that child starts in a fresh worktree of the base branch without this checkout's uncommitted or unpushed work, so make its task self-contained. Either nests under this thread and wakes it the same way; its taskId starts with fleet:.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
@@ -230,7 +239,7 @@ const RequestSecretTool = Tool.make("request_secret", {
 
 const CreateThreadsTool = Tool.make("create_threads", {
   description:
-    "Create new top-level threads in this checkout. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit.",
+    "Create new top-level threads in this checkout. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit. Only when the user asks for separate threads, or for independent work whose outcome nobody needs: the caller gets no notice when they finish, so use `delegate_task` (with `machine` for another Mac) when the result matters.",
   parameters: OrchestratorMcpCreateThreadsInput,
   success: OrchestratorMcpCreateThreadsResult,
   failure: OrchestratorMcpFailure,
@@ -258,7 +267,7 @@ const ThreadListTool = Tool.make("t3_thread_list", {
 
 const ThreadReadTool = Tool.make("t3_thread_read", {
   description:
-    "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.",
+    "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. `tabs` lists a thread's chat tabs when it has several; read each by its own id. In your reply, name it as its `link` verbatim.",
   parameters: OrchestratorMcpThreadReadInput,
   success: OrchestratorMcpThreadReadResult,
   failure: OrchestratorMcpFailure,
@@ -317,7 +326,7 @@ const ThreadWaitTool = Tool.make("t3_thread_wait", {
 
 const ThreadInterruptTool = Tool.make("t3_thread_interrupt", {
   description:
-    "Interrupt a top-level thread's running turn. No `runId`: newest running turn. No effect when idle. For a delegate, use `task_cancel`.",
+    "Interrupt a top-level thread's running turn. No `runId`: newest running turn. No effect when idle. `keepSubagents` stops only the main agent while its subagents keep running. For a delegate, use `task_cancel`.",
   parameters: OrchestratorMcpThreadInterruptInput,
   success: OrchestratorMcpThreadInterruptResult,
   failure: OrchestratorMcpFailure,

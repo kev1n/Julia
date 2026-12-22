@@ -6,6 +6,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  OrchestrationV2ThreadLaunchInput,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -18,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -216,6 +218,140 @@ function launchInput(options: {
     creationSource: "web",
   };
 }
+
+// Fork: the fork's launch tests run in this checkout; none of them reach the provider or Git.
+const makeHarness = (options: Omit<LaunchFixtureOptions, "workspaceRoot">) =>
+  makeLaunchFixture({ workspaceRoot: process.cwd(), ...options });
+
+it.effect(
+  "launches a thread already snoozed and keeps it snoozed through its first messages",
+  () => {
+    const harness = makeHarness({ runSetup: () => Effect.never });
+    const snoozedUntil = "2099-07-25T09:00:00.000Z";
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const withMessage = yield* launches.launch({
+        ...launchInput({
+          command: "command:snoozed",
+          thread: "thread:snoozed",
+          message: "Run it",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+        snoozedUntil,
+      });
+      assert.equal(withMessage.projection.runs[0]?.status, "preparing");
+      assert.equal(DateTime.formatIso(withMessage.projection.thread.snoozedUntil!), snoozedUntil);
+      assert.deepEqual(
+        withMessage.projection.thread.snoozedAt,
+        withMessage.projection.thread.createdAt,
+      );
+
+      const empty = yield* launches.launch({
+        ...launchInput({ command: "command:snoozed:empty", thread: "thread:snoozed:empty" }),
+        snoozedUntil,
+      });
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:snoozed:empty:message"),
+        threadId: empty.threadId,
+        messageId: MessageId.make("message:snoozed:empty"),
+        text: "Run it later",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "server",
+        dispatchMode: { type: "queue_after_active" },
+        keepSnoozed: true,
+      });
+      const queued = yield* threads.getThreadProjection(empty.threadId);
+      assert.lengthOf(queued.runs, 1);
+      assert.equal(DateTime.formatIso(queued.thread.snoozedUntil!), snoozedUntil);
+      assert.deepEqual(queued.thread.snoozedAt, empty.projection.thread.createdAt);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+// Fork: delegate_task on another machine starts its child as a subagent of a parent
+// thread that lives in the other machine's database (fork/fleet/remoteTasks.ts).
+it.effect("launches a subagent of a thread on another machine, kept out of the thread list", () => {
+  const harness = makeHarness({ runSetup: () => Effect.never });
+  const remoteParentThreadId = ThreadId.make("thread:on-another-machine");
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const launched = yield* launches.launch({
+      ...launchInput({ command: "command:remote-child", thread: "thread:remote-child" }),
+      remoteParentThreadId,
+    });
+    assert.deepEqual(launched.projection.thread.lineage, {
+      parentThreadId: remoteParentThreadId,
+      relationshipToParent: "subagent",
+      rootThreadId: launched.threadId,
+    });
+    const listed = yield* threads.listProjectThreads({ projectId, includeSubagents: false });
+    assert.notInclude(
+      listed.map((thread) => thread.id),
+      launched.threadId,
+    );
+    // The parent is not in this database; a user's follow-up still starts a run.
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("command:remote-child:followup"),
+      threadId: launched.threadId,
+      messageId: MessageId.make("message:remote-child:followup"),
+      text: "One more thing",
+      attachments: [],
+      createdBy: "user",
+      creationSource: "server",
+      dispatchMode: { type: "queue_after_active" },
+    });
+    const followed = yield* threads.getThreadProjection(launched.threadId);
+    assert.lengthOf(followed.runs, 1);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+const decodeLaunchInput = Schema.decodeUnknownSync(OrchestrationV2ThreadLaunchInput);
+
+// The WebSocket handler hands a client's launch request to launchInputFromWire. It once dropped
+// snoozedUntil, so the task bridge's routine threads launched visible.
+it.effect("a client's launch request keeps every field, so a snoozed launch starts snoozed", () => {
+  const harness = makeHarness({ runSetup: () => Effect.never });
+  const snoozedUntil = "2099-07-25T09:00:00.000Z";
+  const wire = decodeLaunchInput({
+    commandId: "command:wire",
+    creationSource: "mcp",
+    threadId: "thread:wire",
+    reuseExistingThread: false,
+    chatGroupId: "thread:wire",
+    projectId,
+    title: "Routine",
+    generateTitle: false,
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    workspaceStrategy: { type: "root" },
+    snoozedUntil,
+    initialMessage: {
+      messageId: "message:wire",
+      text: "Run it",
+      attachments: [],
+      context: { version: 1, records: [] },
+    },
+  });
+  const launchRequest = ThreadLaunch.launchInputFromWire(wire, { type: "root" });
+  for (const field of Object.keys(OrchestrationV2ThreadLaunchInput.fields)) {
+    assert.deepEqual(
+      (launchRequest as unknown as Record<string, unknown>)[field],
+      (wire as Record<string, unknown>)[field],
+      field,
+    );
+  }
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const launched = yield* launches.launch(launchRequest);
+    assert.equal(DateTime.formatIso(launched.projection.thread.snoozedUntil!), snoozedUntil);
+  }).pipe(Effect.provide(harness.layer));
+});
 
 const preparationSettled = (threadId: ThreadId) =>
   Effect.gen(function* () {
@@ -998,4 +1134,51 @@ it.live(
         }).pipe(Effect.provide(layerTaskFolders));
       }),
     ),
+);
+
+// A task bridge stops its run with run.interrupt. A run still waiting behind another one
+// was refused, so it started later and ran anyway; stopping it now cancels it.
+it.effect("stopping a run still waiting in the queue cancels it", () =>
+  Effect.gen(function* () {
+    const harness = makeHarness({ runSetup: () => Effect.never });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "command:queued-stop",
+          thread: "thread:queued-stop",
+          message: "Go",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      const queuedMessageId = MessageId.make("message:queued-stop:second");
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:queued-stop:second"),
+        threadId: launched.threadId,
+        messageId: queuedMessageId,
+        text: "Then this",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "server",
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const queued = (yield* threads.getThreadProjection(launched.threadId)).runs.find(
+        (run) => run.userMessageId === queuedMessageId,
+      );
+      assert.equal(queued?.status, "queued");
+
+      yield* threads.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make("command:queued-stop:stop"),
+        threadId: launched.threadId,
+        runId: queued!.id,
+      });
+
+      const runs = (yield* threads.getThreadProjection(launched.threadId)).runs;
+      assert.equal(runs.find((run) => run.id === queued!.id)?.status, "cancelled");
+      assert.equal(runs.find((run) => run.id !== queued!.id)?.status, "preparing");
+    }).pipe(Effect.provide(harness.layer));
+  }),
 );

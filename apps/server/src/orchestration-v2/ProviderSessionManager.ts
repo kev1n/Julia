@@ -1043,7 +1043,7 @@ export const layerWithOptions = (
       });
 
       // Server shutdown interrupts subscribers rather than ending them: a
-      // cleanly ended stream without a terminal fails its run, while an
+      // cleanly ended stream without a terminal interrupts its run, while an
       // interrupted one leaves run settlement to restart recovery.
       const interruptSubscribers = Effect.fn("ProviderSessionManager.interruptSubscribers")(
         function* (entry: LiveSessionEntry) {
@@ -1056,8 +1056,8 @@ export const layerWithOptions = (
         },
       );
 
-      // Server shutdown intentionally clears them; a provider-announced Stop
-      // must let consumers drain them before the stream completes.
+      // Server shutdown intentionally clears them; any other close that is not
+      // a runtime failure or detach lets consumers drain them before the stream completes.
       const endSubscribers = Effect.fn("ProviderSessionManager.endSubscribers")(function* (
         entry: LiveSessionEntry,
         afterDrain: Effect.Effect<void>,
@@ -1146,6 +1146,15 @@ export const layerWithOptions = (
           yield* eventSink.write({ events: [yield* makeIdleDetachEvent(input)] });
         },
       );
+      // A detach removes its thread before releasing, but that thread's records still need releasing.
+      const releasedThreadIds = (input: {
+        readonly entry: LiveSessionEntry;
+        readonly detachedThreadId?: ThreadId;
+      }) => {
+        const threadIds = new Set(input.entry.attachedThreadIds);
+        if (input.detachedThreadId !== undefined) threadIds.add(input.detachedThreadId);
+        return threadIds;
+      };
 
       const writeReleasedSessionEvents = Effect.fn(
         "ProviderSessionManager.writeReleasedSessionEvents",
@@ -1153,6 +1162,7 @@ export const layerWithOptions = (
         readonly entry: LiveSessionEntry;
         readonly reason: ProviderSessionReleaseReason;
         readonly detail?: string;
+        readonly detachedThreadId?: ThreadId;
       }) {
         const now = yield* DateTime.now;
         const {
@@ -1181,7 +1191,9 @@ export const layerWithOptions = (
         const viaDetached = attachedThreadIds.size === 0 && lastDetachedThreadId !== undefined;
         yield* writeProviderSessionEvents({
           runtime: input.entry.runtime,
-          threadIds: viaDetached ? [lastDetachedThreadId] : attachedThreadIds,
+          threadIds: viaDetached
+            ? new Set([lastDetachedThreadId, ...releasedThreadIds(input)])
+            : releasedThreadIds(input),
           type: "provider-session.updated",
           payload,
           onlyIf: isLatestOpen,
@@ -1203,16 +1215,6 @@ export const layerWithOptions = (
           }
         });
       });
-
-      // A detach removes its thread before releasing, but that thread's records still need releasing.
-      const releasedThreadIds = (input: {
-        readonly entry: LiveSessionEntry;
-        readonly detachedThreadId?: ThreadId;
-      }) => {
-        const threadIds = new Set(input.entry.attachedThreadIds);
-        if (input.detachedThreadId !== undefined) threadIds.add(input.detachedThreadId);
-        return threadIds;
-      };
 
       const writeReleasedRuntimeRequestEvents = Effect.fn(
         "ProviderSessionManager.writeReleasedRuntimeRequestEvents",
@@ -1342,6 +1344,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly entry: LiveSessionEntry;
           readonly reason: ProviderSessionReleaseReason;
+          readonly detail?: string;
           readonly detachedThreadId?: ThreadId;
         }) {
           if (
@@ -1386,6 +1389,10 @@ export const layerWithOptions = (
                         (item.type !== "subagent" || item.origin === "provider_native"),
                     )
                   : [],
+                // Fork: a cut-off subagent's result says why it stopped.
+                subagentResult: `Stopped because its provider session ended${
+                  input.detail === undefined ? "." : `: ${input.detail}`
+                }`,
               });
             }
           }
@@ -1523,7 +1530,7 @@ export const layerWithOptions = (
       const writeReleasedSubagentEvents = Effect.fn(
         "ProviderSessionManager.writeReleasedSubagentEvents",
       )(function* (released: ReleasedProviderThread, releasedAt: DateTime.Utc) {
-        const { threadId, providerSessionId, providerThreadId, driver } = released;
+        const { threadId, providerSessionId, providerThreadId, driver, subagentResult } = released;
         const readCutOff = Effect.gen(function* () {
           const { subagents, turnItems } = yield* projectionStore.getThreadRecords(
             threadId,
@@ -1576,6 +1583,7 @@ export const layerWithOptions = (
               projection: pending,
               subagentId: subagent.id,
               status: "interrupted",
+              ...(subagent.result === null ? { result: subagentResult } : {}),
               now,
               emitted: [],
               allocateEventId,
@@ -1707,6 +1715,9 @@ export const layerWithOptions = (
           { discard: true },
         );
 
+      // Writes a released session's status, runtime requests, rosters and background items, each even if
+      // another fails. Once a replacement session with the same id opens, it owns the status, so only
+      // the released process's work is settled.
       const writeReleaseRecords = (input: {
         readonly entry: LiveSessionEntry;
         readonly reason: ProviderSessionReleaseReason;
@@ -1880,7 +1891,6 @@ export const layerWithOptions = (
         readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
-        readonly gracefulSubscribers?: boolean;
         readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterError>;
       }) =>
         Effect.acquireUseRelease(
@@ -1897,6 +1907,7 @@ export const layerWithOptions = (
                   const releasedProviderThreads = yield* readReleasedProviderThreads({
                     entry,
                     reason: input.reason,
+                    ...(input.detail === undefined ? {} : { detail: input.detail }),
                     ...detachedThread,
                   });
                   if (input.cancelIdleFiber !== false) {
@@ -1910,11 +1921,13 @@ export const layerWithOptions = (
                       ),
                     { discard: true },
                   ).pipe(logReleaseFailure(input.providerSessionId));
-                  if (input.gracefulSubscribers === true) {
-                    yield* endSubscribers(entry, afterDrain);
-                  } else if (input.reason === "server_shutdown") {
+                  if (input.reason === "server_shutdown") {
                     yield* interruptSubscribers(entry);
-                  } else {
+                  } else if (
+                    input.reason === "runtime_error" ||
+                    input.detachedThreadId !== undefined
+                  ) {
+                    // A detach fails its subscribers so a handoff run can settle on it.
                     yield* failSubscribers(
                       entry,
                       input.detail ?? `Provider session released: ${input.reason}.`,
@@ -1922,6 +1935,8 @@ export const layerWithOptions = (
                       input.eventStreamCause,
                       input.detachedThreadId,
                     );
+                  } else {
+                    yield* endSubscribers(entry, afterDrain);
                   }
                   const closeExit = yield* closeScopeWithin(entry.scope, {
                     providerSessionId: input.providerSessionId,
@@ -2592,6 +2607,19 @@ export const layerWithOptions = (
                 (yield* entry.runtime
                   .hasPendingBackgroundWorkForThread(providerThread)
                   .pipe(Effect.orElseSucceed(() => true)))
+              ) {
+                return;
+              }
+              // Fork: unloading stops the native thread's background
+              // terminals, so a settled thread still running background work
+              // stays loaded, as an idle one does; idle release then waits for it.
+              const hasPendingWork = entry.runtime.hasPendingBackgroundWorkForThread;
+              if (
+                hasPendingWork !== undefined &&
+                (yield* hasPendingWork(providerThread).pipe(
+                  Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
+                  Effect.catchCause(() => Effect.succeed(false)),
+                ))
               ) {
                 return;
               }
@@ -3577,7 +3605,6 @@ export const layerWithOptions = (
                 yield* releaseEntry({
                   providerSessionId: entry.runtime.providerSessionId,
                   reason: "manual_shutdown",
-                  gracefulSubscribers: true,
                 }).pipe(logReleaseFailure(entry.runtime.providerSessionId));
                 return;
               }

@@ -110,12 +110,29 @@ function makeSourceProjection(sourceRun: OrchestrationV2Run): OrchestrationV2Thr
 const planFork = (
   sourceRun: OrchestrationV2Run,
   sourceProjection = makeSourceProjection(sourceRun),
-  options: { readonly sideChat?: boolean } = {},
+  options: {
+    readonly sideChat?: boolean;
+    readonly destination?: "tab" | "thread";
+    readonly chatGroupId?: ThreadId | null;
+    readonly sourceChatGroupId?: ThreadId | undefined;
+    readonly keepSnoozed?: boolean;
+    readonly createdAt?: DateTime.Utc;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const service = yield* ThreadForkService.ThreadForkServiceV2;
     return yield* service.plan({
-      sourceProjection,
+      sourceProjection:
+        options.sourceChatGroupId === undefined
+          ? sourceProjection
+          : {
+              ...sourceProjection,
+              thread: { ...sourceProjection.thread, chatGroupId: options.sourceChatGroupId },
+            },
+      ...(options.destination === undefined ? {} : { destination: options.destination }),
+      ...(options.chatGroupId === undefined ? {} : { chatGroupId: options.chatGroupId }),
+      ...(options.sideChat === undefined ? {} : { sideChat: options.sideChat }),
+      ...(options.keepSnoozed === undefined ? {} : { keepSnoozed: options.keepSnoozed }),
       sourceRun,
       sourceProviderThread: undefined,
       canonicalSourcePoint: {
@@ -125,10 +142,9 @@ const planFork = (
       transferId: ContextTransferId.make("context-transfer:fork-snoozed-source"),
       targetThreadId,
       title: "Awake fork",
-      ...options,
       createdBy: "user",
       creationSource: "mobile",
-      createdAt: forkCreatedAt,
+      createdAt: options.createdAt ?? forkCreatedAt,
     });
   }).pipe(Effect.provide(ThreadForkService.layer));
 
@@ -209,6 +225,21 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
       threadId: sourceThreadId,
       runId: sourceRunId,
     });
+  }),
+);
+
+it.effect("a fork asked to keep snoozing stays snoozed until its source wakes", () =>
+  Effect.gen(function* () {
+    const kept = yield* planFork(makeSourceRun("failed"), undefined, { keepSnoozed: true });
+    assert.deepEqual(kept.targetThread.snoozedUntil, snoozedUntil);
+    assert.deepEqual(kept.targetThread.snoozedAt, forkCreatedAt);
+
+    const pastWake = yield* planFork(makeSourceRun("failed"), undefined, {
+      keepSnoozed: true,
+      createdAt: DateTime.makeUnsafe("2026-07-25T10:00:00.000Z"),
+    });
+    assert.isNull(pastWake.targetThread.snoozedUntil);
+    assert.isNull(pastWake.targetThread.snoozedAt);
   }),
 );
 
@@ -308,4 +339,33 @@ it.effect("marks only requested forks as side chats and inherits parent permissi
     ).pipe(Effect.flip);
     assert.equal(fromDelegated.cause, "A subagent cannot start a side chat.");
   }),
+);
+
+it.effect.each([
+  { destination: "thread" as const, sourceChatGroupId: sourceThreadId, expected: targetThreadId },
+  { destination: "tab" as const, sourceChatGroupId: sourceThreadId, expected: sourceThreadId },
+  {
+    destination: "tab" as const,
+    sourceChatGroupId: sourceThreadId,
+    chatGroupId: ThreadId.make("viewed-fork"),
+    expected: ThreadId.make("viewed-fork"),
+  },
+  {
+    destination: "tab" as const,
+    sourceChatGroupId: ThreadId.make("source-strip"),
+    chatGroupId: null,
+    expected: ThreadId.make("source-strip"),
+  },
+  // A source made before every thread named its strip is its own strip.
+  { destination: "tab" as const, sourceChatGroupId: undefined, expected: sourceThreadId },
+])(
+  "places a $destination fork in its selected conversation group without changing the checkout",
+  (options) =>
+    Effect.gen(function* () {
+      const { targetThread } = yield* planFork(makeSourceRun("completed"), undefined, options);
+      assert.equal(targetThread.chatGroupId, options.expected);
+      assert.equal(targetThread.worktreePath, makeSourceThread().worktreePath);
+      assert.equal(targetThread.branch, makeSourceThread().branch);
+      assert.equal(targetThread.forkedFrom?.type, "run");
+    }),
 );

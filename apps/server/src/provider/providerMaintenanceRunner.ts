@@ -78,6 +78,8 @@ export interface ProviderMaintenanceRunnerShape {
             | ((candidateVersion: string | null) => Effect.Effect<boolean>)
             | undefined;
           readonly dropIfBusy?: boolean | undefined;
+          /** Fork: the server picked `targetVersion` itself; the manifest need not recommend it. */
+          readonly unrecommended?: boolean | undefined;
         },
   ) => Effect.Effect<ServerProviderUpdatedPayload, ServerProviderUpdateError>;
 }
@@ -517,6 +519,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
     const canStart = typeof target === "string" ? undefined : target.canStart;
     const dropIfBusy = typeof target === "string" ? false : target.dropIfBusy === true;
+    const unrecommended = typeof target !== "string" && target.unrecommended === true;
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
       provider,
@@ -655,7 +658,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 : resolveLatestProviderUpdateAction(fresh, candidateVersion);
             const managedUpdate = targetVersion === undefined ? fresh.managedUpdate : undefined;
             const rejected =
-              targetVersion !== undefined
+              targetVersion !== undefined && !unrecommended
                 ? !command ||
                   advisory?.recommendedVersion !== targetVersion ||
                   advisory.status !== "supported"

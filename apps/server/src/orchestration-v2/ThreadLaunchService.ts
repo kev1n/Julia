@@ -17,8 +17,8 @@ import {
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2ProviderThreadNativeMetadata,
-  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadLaunchInput,
+  type OrchestrationV2ThreadProjection,
   type ProviderDriverKind,
   type ProviderInteractionMode,
   type ThreadGroup,
@@ -114,6 +114,7 @@ export interface ThreadLaunchInput {
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
   readonly projectCheckStartedAt?: string;
+  readonly chatGroupId?: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
   readonly reviewPullRequest?: ResolvedTarget;
@@ -127,6 +128,10 @@ export interface ThreadLaunchInput {
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
+  /** Start the thread snoozed; its initial message keeps it snoozed (fork). */
+  readonly snoozedUntil?: string;
+  /** Fork: the thread on another machine this one is a subagent of (fork/fleet/remoteTasks.ts). */
+  readonly remoteParentThreadId?: ThreadId;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
     readonly ref: {
@@ -145,6 +150,49 @@ export interface ThreadLaunchInput {
   /** The workflow run this thread is an agent step of. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
 }
+
+/**
+ * A client's `orchestration.launchThread` request as the service takes it. Server-only fields
+ * (scheduled task, sender thread, imported native thread) stay unset, so a client cannot claim
+ * them. Every client field must be carried here: the fork's `snoozedUntil` was once dropped,
+ * and an external task bridge's routine threads launched visible.
+ */
+export const launchInputFromWire = (
+  input: OrchestrationV2ThreadLaunchInput,
+  workspaceStrategy: ThreadLaunchWorkspaceStrategy,
+): ThreadLaunchInput => ({
+  commandId: input.commandId,
+  ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+  ...(input.reuseExistingThread === undefined
+    ? {}
+    : { reuseExistingThread: input.reuseExistingThread }),
+  projectId: input.projectId,
+  ...(input.chatGroupId === undefined ? {} : { chatGroupId: input.chatGroupId }),
+  title: input.title,
+  ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
+  modelSelection: input.modelSelection,
+  runtimeMode: input.runtimeMode,
+  interactionMode: input.interactionMode,
+  workspaceStrategy,
+  ...(input.group === undefined ? {} : { group: input.group }),
+  ...(input.snoozedUntil === undefined ? {} : { snoozedUntil: input.snoozedUntil }),
+  ...(input.initialMessage === undefined
+    ? {}
+    : {
+        initialMessage: {
+          ...(input.initialMessage.messageId === undefined
+            ? {}
+            : { messageId: input.initialMessage.messageId }),
+          text: input.initialMessage.text,
+          attachments: input.initialMessage.attachments,
+          ...(input.initialMessage.context === undefined
+            ? {}
+            : { context: input.initialMessage.context }),
+        },
+      }),
+  createdBy: "user",
+  creationSource: input.creationSource ?? "web",
+});
 
 type PreparationInput = Pick<
   ThreadLaunchInput,
@@ -1706,6 +1754,11 @@ const make = Effect.gen(function* () {
                 : { reviewPullRequest: input.reviewPullRequest }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
+              ...(input.chatGroupId === undefined ? {} : { chatGroupId: input.chatGroupId }),
+              ...(input.snoozedUntil === undefined ? {} : { snoozedUntil: input.snoozedUntil }),
+              ...(input.remoteParentThreadId === undefined
+                ? {}
+                : { remoteParentThreadId: input.remoteParentThreadId }),
               ...(input.importedNativeThread === undefined
                 ? {}
                 : { importedNativeThread: input.importedNativeThread }),
@@ -1764,6 +1817,7 @@ const make = Effect.gen(function* () {
               threadId,
               modelSelection: input.modelSelection,
               dispatchMode: { type: "defer_start", workspaceStrategy },
+              ...(input.snoozedUntil === undefined ? {} : { keepSnoozed: true }),
               createdBy: input.createdBy,
               creationSource: input.creationSource,
             })

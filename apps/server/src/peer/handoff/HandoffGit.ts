@@ -178,6 +178,27 @@ export class HandoffGit extends Context.Service<
       readonly extras?: ReadonlyArray<Pick<HandoffExtra, "branch" | "cwd">>;
     }) => Effect.Effect<HandoffPackage, HandoffGitError>;
     /**
+     * Fork: `cwd`'s working tree as a commit on top of HEAD, made in a private index like
+     * `pack`'s, so the checkout, its index and its refs are untouched. Nothing holds the commit;
+     * the caller does. Lists the `trackedFolders` with uncommitted changes instead of refusing.
+     */
+    readonly snapshot: (input: {
+      readonly cwd: string;
+      readonly snapshotId: string;
+      readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
+    }) => Effect.Effect<
+      {
+        readonly topLevel: string;
+        readonly branch: string | null;
+        readonly tip: string;
+        /** `tip` itself when nothing is uncommitted. */
+        readonly snapshot: string;
+        readonly uncommitted: boolean;
+        readonly dirtyTrackedFolders: ReadonlyArray<string>;
+      },
+      HandoffGitError
+    >;
+    /**
      * Applies a package in `repoRoot`: a new worktree at `worktreePath` on its
      * branch, with the working tree as it was. Nothing is left behind on failure.
      */
@@ -426,6 +447,28 @@ const make = Effect.gen(function* () {
           Effect.logWarning("handoff-git.step-failed", { step: error.step, cause: error.cause }),
         ),
       );
+
+  /**
+   * `git add` over a live working tree. A file deleted between git's directory scan and its stat
+   * fails the whole add, so that exit is tried again; any other failure names git's reason.
+   */
+  const addToIndex = (cwd: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) =>
+    git(cwd, [...NO_HOOKS_ARGS, "add", ...args], { env, allowNonZeroExit: true }).pipe(
+      Effect.flatMap(({ exitCode, stderr }) => {
+        if (exitCode === 0) return Effect.void;
+        const reasons = stderr.split("\n").filter((line) => /^(fatal|error):/.test(line));
+        return Effect.fail(
+          new HandoffGitStepError({
+            step: "add",
+            detail: `git add failed: ${(reasons.length > 0 ? reasons.join("\n") : stderr).trim()}`,
+          }),
+        );
+      }),
+      Effect.retry({
+        ...VcsProcess.TRANSIENT_GIT_RETRY,
+        while: (error) => VcsProcess.isTransientGitExit(error.detail ?? ""),
+      }),
+    );
 
   const out = (cwd: string, args: ReadonlyArray<string>) =>
     git(cwd, args).pipe(Effect.map((result) => result.stdout.trim()));
@@ -1167,7 +1210,7 @@ const make = Effect.gen(function* () {
         yield* git(topLevel, [...NO_HOOKS_ARGS, "read-tree", tip], { env });
       }
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
-      yield* git(topLevel, [...NO_HOOKS_ARGS, "add", "--all", "--", ":/"], { env });
+      yield* addToIndex(topLevel, ["--all", "--", ":/"], env);
       // `add --all` skips ignored paths that HEAD lacks, even when the user force-added them.
       // A directory now at a force-added path would pull in every ignored file beneath it.
       const onDisk = yield* Effect.filter(forceAdded, (entry) =>
@@ -1180,16 +1223,10 @@ const make = Effect.gen(function* () {
         yield* fileSystem
           .writeFileString(forceAddedPathsFile, `${onDisk.join("\0")}\0`)
           .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "add", cause })));
-        yield* git(
+        yield* addToIndex(
           topLevel,
-          [
-            ...NO_HOOKS_ARGS,
-            "add",
-            "--force",
-            `--pathspec-from-file=${forceAddedPathsFile}`,
-            "--pathspec-file-nul",
-          ],
-          { env: { ...env, GIT_LITERAL_PATHSPECS: "1" } },
+          ["--force", `--pathspec-from-file=${forceAddedPathsFile}`, "--pathspec-file-nul"],
+          { ...env, GIT_LITERAL_PATHSPECS: "1" },
         );
       }
       const tree = (yield* git(topLevel, [...NO_HOOKS_ARGS, "write-tree"], { env })).stdout.trim();
@@ -1503,6 +1540,43 @@ const make = Effect.gen(function* () {
       extras,
     };
   });
+
+  const snapshot: HandoffGit["Service"]["snapshot"] = Effect.fn("HandoffGit.snapshot")(
+    function* (input) {
+      if (!(yield* canPack(input.cwd))) {
+        return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
+      }
+      const topLevel = yield* outPath(input.cwd, ["rev-parse", "--show-toplevel"]);
+      const tip = yield* out(topLevel, ["rev-parse", "HEAD"]);
+      const dirtyTrackedFolders: string[] = [];
+      for (const folder of input.trackedFolders ?? []) {
+        const clean = yield* requireCleanTrackedRepository(folder, topLevel).pipe(
+          Effect.as(true),
+          Effect.catchTags({ HandoffGitStepError: () => Effect.succeed(false) }),
+        );
+        if (!clean) dirtyTrackedFolders.push(folder.name);
+      }
+      const branchName = yield* git(topLevel, ["symbolic-ref", "--quiet", "HEAD"], {
+        allowNonZeroExit: true,
+      });
+      const gitDir = yield* outPath(topLevel, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+      const made = yield* snapshotWorkingTree({
+        topLevel,
+        tip,
+        indexPath: path.join(gitDir, `t3-handoff-index-${input.snapshotId}`),
+        message: `T3 Code snapshot ${input.snapshotId}`,
+        env: yield* noHooksEnvFor(topLevel),
+      });
+      return {
+        topLevel,
+        branch: branchName.exitCode === 0 ? branchNameFromHeadRef(branchName.stdout) : null,
+        tip,
+        snapshot: made.uncommitted ? made.snapshot : tip,
+        uncommitted: made.uncommitted,
+        dirtyTrackedFolders,
+      };
+    },
+  );
 
   const readRemoteUrl = Effect.fn("HandoffGit.readRemoteUrl")(function* (
     repoRoot: string,
@@ -2335,7 +2409,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return HandoffGit.of({ canPack, pack, apply });
+  return HandoffGit.of({ canPack, pack, snapshot, apply });
 });
 
 export const layer = Layer.effect(HandoffGit, make);

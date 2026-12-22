@@ -40,6 +40,8 @@ import {
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
+  type OrchestratorMcpRuntimeMode,
+  type RuntimeMode,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -1134,6 +1136,102 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         ),
       );
     }),
+  );
+
+  it.effect.each([false, true])(
+    "cancels a runless child only when durable recovery is pending (%s)",
+    (pending) =>
+      Effect.gen(function* () {
+        const parentThreadId = ThreadId.make("thread:mcp-cancel-parent");
+        const childThreadId = ThreadId.make("thread:mcp-cancel-child");
+        const taskId = NodeId.make("node:mcp-cancel-task");
+        const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
+        const parentProjection = {
+          thread: { id: parentThreadId },
+          runs: [],
+          contextTransfers: [],
+          subagents: [
+            {
+              id: taskId,
+              threadId: parentThreadId,
+              origin: "app_owned",
+              childThreadId,
+              driver: "codex",
+              model: "gpt-5.6-terra",
+              result: null,
+              completionDelivery: { state: "pending" },
+            },
+          ],
+        } as unknown as OrchestrationV2ThreadProjection;
+        const childProjection = {
+          thread: { id: childThreadId, title: "Child" },
+          runs: [],
+          contextTransfers: [],
+          messages: [],
+          subagents: [],
+          providerThreads: [],
+          providerTurns: [],
+          runtimeRequests: [],
+        } as unknown as OrchestrationV2ThreadProjection;
+        const scope: McpInvocationScope = {
+          environmentId: EnvironmentId.make("environment:mcp-cancel"),
+          requestNamespace: "provider-session:mcp-cancel",
+          thread: {
+            threadId: parentThreadId,
+            providerSessionId: "provider-session:mcp-cancel",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const cancel = service.cancelTask(scope, {
+            taskId,
+            clientRequestId: "cancel-unstarted-task",
+          });
+          if (pending) {
+            const result = yield* cancel;
+            assert.equal(result.status, "cancel_requested");
+            assert.deepEqual(
+              (yield* Ref.get(dispatched)).map((command) => (command as { type: string }).type),
+              ["thread.stop", "delegated_task.completion-delivery.dispose"],
+            );
+          } else {
+            const error = yield* cancel.pipe(Effect.flip);
+            assert.equal(error.code, "task_not_cancellable");
+            assert.deepEqual(yield* Ref.get(dispatched), []);
+          }
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              providers: [],
+              adapterInstanceIds: [],
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  delegatedTaskResultPending: () => Effect.succeed(pending),
+                  stopDelegatedTasks: () => Effect.void,
+                  cancelDelegatedTask: ({ command }) =>
+                    Ref.update(dispatched, (commands) => [...commands, command]),
+                  getThreadRecords: (threadId) =>
+                    Effect.succeed(
+                      threadId === parentThreadId ? parentProjection : childProjection,
+                    ),
+                  // The child still runs within the parent's modes.
+                  getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+                  listAppOwnedChildThreadIds: () => Effect.succeed([]),
+                  dispatch: (command) =>
+                    Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                      Effect.as(emptyDispatchResult),
+                    ),
+                }),
+            }),
+          ),
+        );
+      }),
   );
 
   it.effect.each(["no runs", "a finished run"] as const)(
@@ -3450,7 +3548,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
   );
 
   it.effect(
-    "inherits an available parent instance for driver-only targets and otherwise selects a healthy peer",
+    "inherits the parent model for driver-only targets and rejects incompatible peers",
     () =>
       Effect.gen(function* () {
         const codexAltInstanceId = ProviderInstanceId.make("codex-alt");
@@ -3483,11 +3581,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             candidateDriver: driver,
           },
           {
-            name: "unavailable-inherited-falls-back-to-healthy-peer",
+            name: "unavailable-inherited-incompatible-peer",
             inheritedEnabled: false,
             peerEnabled: true,
             explicit: false,
-            selectedInstanceId: codexAltInstanceId,
+            selectedInstanceId: null,
             candidateDriver: driver,
           },
           {
@@ -3687,6 +3785,137 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             ),
           );
         }
+      }),
+  );
+
+  it.effect.each(["limited", "disabled", "no-adapter", "missing-model"])(
+    "routes an Auto child off an unavailable account (%s), keeping model/options",
+    (scenario) =>
+      Effect.gen(function* () {
+        const codexAltInstanceId = ProviderInstanceId.make("codex-alt");
+        const driver = ProviderDriverKind.make("codex");
+        const parentModelSelection = {
+          instanceId: codexInstanceId,
+          model: "gpt-5.4",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        } as const;
+        const usedUp: ServerProvider = {
+          ...providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" }),
+          ...(scenario === "disabled" ? { enabled: false } : {}),
+          ...(scenario === "missing-model"
+            ? {
+                models: [{ slug: "gpt-other", name: "Other", isCustom: false, capabilities: null }],
+              }
+            : {}),
+          usageLimits: {
+            checkedAt: "2026-09-13T00:00:00.000Z",
+            windows: [
+              {
+                id: "five_hour",
+                kind: "session",
+                label: "Session",
+                usedPercent: 100,
+                resetsAt: "2099-01-01T00:00:00.000Z",
+              },
+            ],
+          },
+        };
+        const task = makeSubagent({
+          id: taskId,
+          threadId: parentThreadId,
+          runId: parentRunId,
+          parentNodeId,
+          driver,
+          providerInstanceId: codexAltInstanceId,
+          childThreadId,
+          prompt: "Summarize the diff.",
+          model: "gpt-5.4",
+          status: "running",
+        });
+        const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
+        let delegated = false;
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          yield* service.delegateTask(scope, {
+            task: "Summarize the diff.",
+            ...(scenario === "missing-model" ? { target: { model: "gpt-5.4" } } : {}),
+            mode: "async",
+            clientRequestId: "delegate-limited-account",
+          });
+          const [request] = (yield* Ref.get(dispatched)) as ReadonlyArray<{
+            modelSelection: unknown;
+          }>;
+          assert.deepEqual(request?.modelSelection, {
+            ...parentModelSelection,
+            instanceId: codexAltInstanceId,
+          });
+          if (scenario !== "limited") return;
+          yield* service.delegateTask(scope, {
+            task: "Use the pinned subscription.",
+            target: { providerInstanceId: codexInstanceId },
+            mode: "async",
+            clientRequestId: "delegate-explicit-limited-account",
+          });
+          const pinned = (yield* Ref.get(dispatched))[1] as { modelSelection: unknown };
+          assert.deepEqual(pinned.modelSelection, parentModelSelection);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              providers: [
+                usedUp,
+                {
+                  ...providerSnapshot({ instanceId: codexAltInstanceId, driver, model: "gpt-5.4" }),
+                  models: [
+                    {
+                      slug: "gpt-5.4",
+                      name: "GPT",
+                      isCustom: false,
+                      capabilities: {
+                        optionDescriptors: [
+                          {
+                            id: "reasoningEffort",
+                            label: "Reasoning",
+                            type: "select",
+                            options: [{ id: "high", label: "High" }],
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              ],
+              adapterInstanceIds:
+                scenario === "no-adapter"
+                  ? [codexAltInstanceId]
+                  : [codexInstanceId, codexAltInstanceId],
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  getThreadRecords: (threadId) =>
+                    Effect.succeed(
+                      threadId === parentThreadId
+                        ? parentProjection(delegated ? [task] : [], parentModelSelection)
+                        : childProjection,
+                    ),
+                  dispatch: (command) =>
+                    Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                      Effect.andThen(
+                        Effect.sync(() => {
+                          delegated = true;
+                        }),
+                      ),
+                      Effect.as({
+                        sequence: 1,
+                        storedEvents: [subagentUpdatedEvent(1, task)],
+                      }),
+                    ),
+                  hasReceipt: () => Effect.succeed(false),
+                  isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+                }),
+            }),
+          ),
+        );
       }),
   );
 
@@ -4411,7 +4640,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       const agentId = ProviderInstanceId.make("acp-agent");
       const mode = [{ id: "_t3/session-mode", value: "yolo" }] as const;
       const delegateFrom = (
-        runtimeMode: "approval-required" | "full-access",
+        runtimeMode: "auto" | "full-access",
         held: ModelSelection["options"],
       ) => {
         const commands: Array<OrchestrationV2ServerCommand> = [];
@@ -4500,14 +4729,15 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         );
       };
 
-      const refused = yield* delegateFrom("approval-required", undefined);
+      // Fork: delegated tasks never inherit an approval mode, so the parent that may not pick runs in auto.
+      const refused = yield* delegateFrom("auto", undefined);
       assert.isTrue(Exit.isFailure(refused.outcome));
       assert.include(JSON.stringify(refused.outcome), "runtime_mode_escalation_denied");
       assert.lengthOf(refused.commands, 0);
 
       // A parent already running in that mode hands it on; a full-access parent may pick it.
       for (const allowed of [
-        yield* delegateFrom("approval-required", mode),
+        yield* delegateFrom("auto", mode),
         yield* delegateFrom("full-access", undefined),
       ]) {
         assert.isTrue(Exit.isSuccess(allowed.outcome), JSON.stringify(allowed.outcome));
@@ -4532,6 +4762,29 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
     );
   });
+});
+
+describe("delegated task runtime modes", () => {
+  const code = (parent: RuntimeMode, requested?: OrchestratorMcpRuntimeMode) =>
+    OrchestratorMcpService.resolveDelegatedRuntimeMode(parent, requested).pipe(
+      Effect.match({ onFailure: (error) => error.code, onSuccess: (mode) => mode }),
+    );
+
+  it.effect("never start in a mode that stops for approval", () =>
+    Effect.gen(function* () {
+      assert.equal(yield* code("full-access"), "full-access");
+      assert.equal(yield* code("full-access", "auto"), "auto");
+      assert.equal(yield* code("auto", "inherit"), "auto");
+      // Inheriting an approval mode is refused rather than escalated past the parent.
+      assert.equal(yield* code("approval-required"), "runtime_mode_requires_approval");
+      assert.equal(yield* code("auto-accept-edits"), "runtime_mode_requires_approval");
+      assert.equal(
+        yield* code("full-access", "approval-required"),
+        "runtime_mode_requires_approval",
+      );
+      assert.equal(yield* code("auto", "full-access"), "runtime_mode_escalation_denied");
+    }),
+  );
 });
 
 it.layer(layerMcpSupportBase)("OrchestratorMcpService thread lookup", (it) => {
@@ -4606,6 +4859,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
     shell("thread:a-snoozed", "project:a", true),
     {
       ...shell("thread:a-awake", "project:a", false),
+      // A chat tab of the first thread.
+      chatGroupId: ThreadId.make("thread:a-snoozed"),
       title: "Re\u0301sume\u0301 parser fix",
     },
     shell("thread:b-snoozed", "project:b", true, true, true),
@@ -4675,6 +4930,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       assert.deepStrictEqual(
         listed.threads.map((thread) => thread.pinned),
         [false, true],
+      );
+      // Marked although its other tab is filtered out; a thread with one tab carries nothing.
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => thread.tabGroup),
+        [1, undefined],
       );
       assert.deepStrictEqual(
         listed.threads.map((thread) => [thread.blockedOnThreadWait, thread.pendingBackgroundTasks]),

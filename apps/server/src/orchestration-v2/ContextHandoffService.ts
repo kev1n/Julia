@@ -90,6 +90,8 @@ export interface ContextHandoffServiceV2Shape {
       "delta_since_target_last_seen" | "full_thread_summary"
     >;
     readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
+    readonly includeWorkDetails?: boolean;
+    readonly budget?: number;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
   /** Parent activity after the fork point, prepended to a side chat's first provider turn. */
@@ -623,6 +625,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         "delta_since_target_last_seen" | "full_thread_summary"
       >;
       readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
+      readonly includeWorkDetails?: boolean;
+      readonly budget?: number;
       readonly createdAt: DateTime.Utc;
     }) {
       const handoffId = yield* idAllocator.allocate
@@ -651,7 +655,10 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
           if ("skipped" in item) return [];
-          const message = historicalMessage(limitCommandOutput(withContextSources(item)));
+          const message = historicalMessage(
+            limitCommandOutput(withContextSources(item)),
+            input.includeWorkDetails,
+          );
           if (message === null) return [];
           const run = item.runId === null ? undefined : runsById.get(item.runId);
           if (!run) return [message];
@@ -668,7 +675,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ];
         }),
         coverage,
-        budget: historyBudget,
+        budget: input.budget ?? historyBudget,
       });
       observe?.("handoff", input.items, selected.messages);
       return {

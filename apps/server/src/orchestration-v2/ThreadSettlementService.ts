@@ -335,6 +335,19 @@ function autoSettlementConfigured(settings: import("@t3tools/contracts").ServerS
   );
 }
 
+/**
+ * Fork: while automatic settling is off for its project, a thread with its own row in the list
+ * never settles by itself, not even after a quiet run or when its pull request closes.
+ */
+export function maySettleByItself(
+  thread: Pick<ProjectionStore.ProjectionSettlementCandidate, "lineage" | "projectId">,
+  settings: import("@t3tools/contracts").ServerSettings,
+): boolean {
+  if (thread.lineage.relationshipToParent === "subagent") return true;
+  const project = resolveProjectSettings(settings, thread.projectId).settings;
+  return project.sidebarAutoSettleOnMerge || project.sidebarAutoSettleAfterDays !== null;
+}
+
 function autoSettlementSettingsKey(settings: import("@t3tools/contracts").ServerSettings): string {
   return JSON.stringify([
     settings.sidebarAutoSettleOnMerge,
@@ -416,7 +429,9 @@ export const make = Effect.gen(function* () {
     if (mergedPullRequest !== null) yield* pauseQuietReads();
     const settings = yield* settingsService.getSettings;
     const automaticSettlementEnabled = autoSettlementConfigured(settings);
-    const threads = yield* projections.getSettlementCandidates(threadId);
+    const threads = (yield* projections.getSettlementCandidates(threadId)).filter((thread) =>
+      maySettleByItself(thread, settings),
+    );
     if (threads.length === 0) return;
     let projectShells = threadId === undefined ? yield* projectStore.listShells() : [];
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);

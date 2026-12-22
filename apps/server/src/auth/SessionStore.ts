@@ -31,6 +31,8 @@ import type {
 } from "./EnvironmentAuth.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
+import { pairedOperatorScopes } from "../fork/pairedOperatorScopes.ts";
+import { renewedSessionExpiry } from "../fork/sessionRenewal.ts";
 import {
   REUSABLE_DEV_SESSION_EXPIRES_AT,
   REUSABLE_DEV_SESSION_PREFIX,
@@ -639,7 +641,7 @@ const make = Effect.gen(function* () {
       toAuthClientSession({
         sessionId: row.value.sessionId,
         subject: row.value.subject,
-        scopes: row.value.scopes,
+        scopes: pairedOperatorScopes(row.value.subject, row.value.scopes),
         method: row.value.method,
         client: toClientMetadata(row.value.client),
         issuedAt: row.value.issuedAt,
@@ -648,6 +650,22 @@ const make = Effect.gen(function* () {
         connected,
       }),
     );
+  });
+
+  // Fork: a socket connecting or closing is use, so a renewable session restarts its lifetime.
+  const renewInUse = Effect.fnUntraced(function* (sessionId: AuthSessionId) {
+    const row = yield* authSessions.getById({ sessionId });
+    if (Option.isNone(row) || row.value.revokedAt !== null) return Option.none<DateTime.Utc>();
+    const now = yield* DateTime.now;
+    const expiresAt = renewedSessionExpiry(row.value, now, DEFAULT_SESSION_TTL);
+    if (Option.isSome(expiresAt)) {
+      yield* authSessions.setExpiresAt({ sessionId, expiresAt: expiresAt.value });
+      return expiresAt;
+    }
+    // Another socket of this session may have renewed it already: its stored deadline still holds.
+    return row.value.expiresAt.epochMilliseconds > now.epochMilliseconds
+      ? Option.some(DateTime.toUtc(row.value.expiresAt))
+      : Option.none<DateTime.Utc>();
   });
 
   const markConnected: SessionStore["Service"]["markConnected"] = (sessionId) =>
@@ -666,6 +684,7 @@ const make = Effect.gen(function* () {
                   lastConnectedAt,
                 }),
               ),
+              Effect.andThen(renewInUse(sessionId)),
             )
           : Effect.void,
       ),
@@ -695,6 +714,15 @@ const make = Effect.gen(function* () {
       }
       return next;
     }).pipe(
+      Effect.flatMap(() =>
+        renewInUse(sessionId).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logError("Failed to renew a disconnected session.").pipe(
+              Effect.annotateLogs({ sessionId, cause }),
+            ),
+          ),
+        ),
+      ),
       Effect.flatMap(() => loadActiveSession(sessionId)),
       Effect.flatMap((session) =>
         Option.isSome(session) ? emitUpsert(session.value) : emitRemoved(sessionId),
@@ -862,7 +890,7 @@ const make = Effect.gen(function* () {
           client: toClientMetadata(row.value.client),
           expiresAt: row.value.expiresAt,
           subject: row.value.subject,
-          scopes: row.value.scopes,
+          scopes: pairedOperatorScopes(row.value.subject, row.value.scopes),
         } satisfies VerifiedSession;
       }
       const [encodedPayload, signature, extra] = token.split(".");
@@ -886,9 +914,16 @@ const make = Effect.gen(function* () {
           expirationClaim: claims.exp,
         });
       }
-      // A peer link's session renews while it is used and its token is never
-      // reissued, so the session row holds its deadline, not the token.
-      const rowHoldsDeadline = claims.plk === 1;
+      // Fork: the session row holds the deadline, because use renews it. A renewable
+      // (rnw) token still ends at its own expiry and is traded through `renew`.
+      const tokenHoldsDeadline = claims.rnw === 1;
+      if (tokenHoldsDeadline && claims.exp <= observedAt.epochMilliseconds) {
+        return yield* new SessionTokenExpiredError({
+          sessionId: claims.sid,
+          expiresAt: expiresAt.value,
+          observedAt,
+        });
+      }
 
       const row = yield* authSessions
         .getById({ sessionId: claims.sid })
@@ -906,13 +941,6 @@ const make = Effect.gen(function* () {
           revokedAt: row.value.revokedAt,
         });
       }
-      if (!rowHoldsDeadline && claims.exp <= observedAt.epochMilliseconds) {
-        return yield* new SessionTokenExpiredError({
-          sessionId: claims.sid,
-          expiresAt: expiresAt.value,
-          observedAt,
-        });
-      }
       if (row.value.expiresAt.epochMilliseconds <= observedAt.epochMilliseconds) {
         return yield* new SessionTokenExpiredError({
           sessionId: claims.sid,
@@ -926,9 +954,9 @@ const make = Effect.gen(function* () {
         token,
         method: claims.method,
         client: toClientMetadata(row.value.client),
-        expiresAt: rowHoldsDeadline ? row.value.expiresAt : expiresAt.value,
+        expiresAt: tokenHoldsDeadline ? expiresAt.value : row.value.expiresAt,
         subject: claims.sub,
-        scopes: row.value.scopes,
+        scopes: pairedOperatorScopes(claims.sub, row.value.scopes),
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
         ...(claims.rtc ? { runtimeModeCeiling: claims.rtc } : {}),
         ...(claims.plk === 1 ? { peerLink: true as const } : {}),
@@ -1177,7 +1205,7 @@ const make = Effect.gen(function* () {
       client: toClientMetadata(row.value.client),
       expiresAt: row.value.expiresAt,
       subject: row.value.subject,
-      scopes: row.value.scopes,
+      scopes: pairedOperatorScopes(row.value.subject, row.value.scopes),
       ...(claims.aud ? { audience: claims.aud } : {}),
       ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
     } satisfies VerifiedWebSocketTicket;
@@ -1196,7 +1224,7 @@ const make = Effect.gen(function* () {
         toAuthClientSession({
           sessionId: row.sessionId,
           subject: row.subject,
-          scopes: row.scopes,
+          scopes: pairedOperatorScopes(row.subject, row.scopes),
           method: row.method,
           client: toClientMetadata(row.client),
           issuedAt: row.issuedAt,
@@ -1345,6 +1373,16 @@ const make = Effect.gen(function* () {
             latest.value.expiresAt.epochMilliseconds > current.expiresAt.epochMilliseconds
           ) {
             current = latest.value;
+            continue;
+          }
+          // Fork: the live socket is use, so a renewable session renews instead of ending.
+          const renewed = yield* renewInUse(current.sessionId).pipe(
+            Effect.mapError(
+              (cause) =>
+                new SessionCredentialVerificationError({ sessionId: current.sessionId, cause }),
+            ),
+          );
+          if (Option.isSome(renewed)) {
             continue;
           }
           const successorId =
