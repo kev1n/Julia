@@ -55,7 +55,6 @@ import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import { useThreadHistoryBanner } from "../fork/threadHistory/useThreadHistoryBanner";
-import { useComposerAutoAccount } from "../fork/autoPlacement/useAutoAccount";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
@@ -2208,6 +2207,8 @@ export default function ChatView(props: ChatViewProps) {
     loadBalancing,
     refreshBeforeSend,
     onAutoEnvironmentStable,
+    autoEnvironmentLabel,
+    autoEnvironmentDetail,
     isEnvironmentChanging,
     readPendingEnvironmentChange,
     onEnvironmentChangeStable,
@@ -3540,29 +3541,6 @@ export default function ChatView(props: ChatViewProps) {
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
   });
-  // Fork: Auto picks the account too; see fork/autoPlacement.
-  const selectAutomaticModel = (instanceId: ProviderInstanceId, model: string) =>
-    onProviderModelSelectStable(instanceId, model, { focusComposer: false, automatic: true });
-  const selectAutomaticModelStable = useStableCallback(selectAutomaticModel);
-  const autoPlacement = useComposerAutoAccount({
-    composerDraftTarget,
-    draftId,
-    threadModelSelection: activeThread?.modelSelection,
-    automaticEnvironment,
-    autoEnvironmentId: draftThread?.loadBalancedEnvironmentId ?? null,
-    autoEnvironmentProviders: draftThread?.loadBalancedEnvironmentId
-      ? providersByEnvironment.get(draftThread.loadBalancedEnvironmentId)
-      : undefined,
-    environments: logicalProjectEnvironments,
-    placement: loadBalancing,
-    driver: selectedProvider,
-    currentInstanceId: activeProviderInstanceId,
-    limitedSwitchEnabled: !envLocked && clientSettingsHydrated,
-    providers: providerStatuses,
-    settings,
-    selectModel: selectAutomaticModelStable,
-  });
-  const autoEnvironmentLabel = autoPlacement?.chip;
   const { onResume, isResuming } = useComposerResume({
     environmentId,
     routeThreadKey,
@@ -4658,7 +4636,7 @@ export default function ChatView(props: ChatViewProps) {
                                     ? { onEnvironmentChange: onEnvironmentChangeStable }
                                     : {})}
                                   autoEnvironmentLabel={autoEnvironmentLabel}
-                                  autoEnvironmentDetail={autoPlacement?.detail}
+                                  autoEnvironmentDetail={autoEnvironmentDetail}
                                   onAutoEnvironment={
                                     draftId &&
                                     !envLocked &&

@@ -34,7 +34,6 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { AccountFlagBadges, accountFlags, type AccountFlag } from "../../fork/accountFlags";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -143,9 +142,7 @@ function ProviderLedger({
   used,
   reveal,
   clock,
-  flags,
 }: {
-  readonly flags: ReadonlyMap<string, AccountFlag>;
   readonly pool: LimitPool;
   readonly now: number;
   readonly wide: boolean;
@@ -326,12 +323,12 @@ function ProviderLedger({
             className="gap-2 border-t border-border py-3 active:opacity-60"
           >
             <View className="flex-row items-center gap-2">
-              <View className="min-w-0 flex-1 gap-1 py-1">
-                <Text numberOfLines={1} className="text-sm font-t3-bold text-foreground">
-                  {names.get(account.key)}
-                </Text>
-                <AccountFlagBadges flag={flags.get(account.key)} now={now} />
-              </View>
+              <Text
+                numberOfLines={1}
+                className="min-w-0 flex-1 text-sm font-t3-bold text-foreground"
+              >
+                {names.get(account.key)}
+              </Text>
               {row.ready && <View className="size-1.5 rounded-full bg-emerald-500" />}
               <Text
                 className={
@@ -425,10 +422,8 @@ export function UsageLimitsSection({
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
-  const accounts = collectLimitAccounts(selected);
-  const pools = collectLimitPools(accounts, now);
+  const pools = collectLimitPools(collectLimitAccounts(selected), now);
   const quotaSources = collectHttpQuotaSources(selected);
-  const flags = accountFlags(accounts, now); // Fork: Use now / Resets next
   const m = useMessages();
   const notices = collectLimitNotices(selected, m, reveal);
   const externalLinks = collectExternalUsageLinks(selected, m);
@@ -537,7 +532,6 @@ export function UsageLimitsSection({
           wide={wide}
           reveal={reveal}
           environmentIds={selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]}
-          flags={flags}
         />
       ))}
       {externalLinks.map((link) => (

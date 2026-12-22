@@ -3,6 +3,7 @@ import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
   collectLimitAccounts,
+  collectLimitPools,
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
@@ -21,8 +22,7 @@ import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
-import { AccountCardView } from "../../fork/usageByAccount/UsageLimitsByAccount";
-import { buildAccountCards } from "../../fork/usageByAccount/accountCards";
+import { UsageLimitLedger } from "./UsageLimitLedger";
 
 type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
 
@@ -64,11 +64,11 @@ export function UsageLimitsSection({
   const gt = useGT();
   const m = useMessages();
 
-  const cards = buildAccountCards(collectLimitAccounts(presentations), now);
+  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const quotaSources = collectHttpQuotaSources(presentations);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   const hasBalances =
-    cards.length > 0 ||
+    pools.length > 0 ||
     quotaSources.some((source) =>
       source.quotaAccounts?.some((account) => account.windows.length > 0),
     );
@@ -76,8 +76,13 @@ export function UsageLimitsSection({
   const notices = collectLimitNotices(presentations, m, false, prompts);
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      {cards.map((card) => (
-        <AccountCardView key={card.account.key} card={card} now={now} />
+      {pools.map((pool) => (
+        <UsageLimitLedger
+          key={pool.driver}
+          pool={pool}
+          now={now}
+          showMachine={presentations.size > 1}
+        />
       ))}
       {quotaSources.map((source) => (
         <section key={source.key} className="space-y-2">

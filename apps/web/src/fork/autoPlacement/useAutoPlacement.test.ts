@@ -48,6 +48,12 @@ describe("isAutoCandidate", () => {
     expect(candidate({ connected: false })).toBe(false);
   });
 
+  // A draft keeps its instance when Auto moves it, so another account there does not help.
+  it("needs the selected provider instance on the machine", () => {
+    expect(candidate({ instanceId })).toBe(true);
+    expect(candidate({ instanceId: ProviderInstanceId.make("claude_other") })).toBe(false);
+  });
+
   it("reads the machine's own Auto weight from its server settings", () => {
     const manualOnly = { ...DEFAULT_SERVER_SETTINGS, autoWeight: 0 };
     expect(candidate({ serverConfig: { settings: manualOnly } })).toBe(false);

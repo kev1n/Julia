@@ -1,5 +1,5 @@
 /**
- * Fork: the one rule for which account Auto uses (`chooseAutoAccount`). Skip accounts under
+ * Fork: which account takes over at a usage limit (`chooseAutoAccount`). Skip accounts under
  * 5% in any window, then most left in the tightest window, then most session, then most weekly
  * left. Accounts without usage rank after; ties keep the caller's order. An instance linked to
  * a usage limit source (`withLinkedUsage`) stands as the best of that source's accounts.
@@ -15,22 +15,20 @@ import {
 } from "@t3tools/contracts";
 
 /** Percent left in a window. A window whose reset time has passed is full again. */
-export function windowRemainingPercent(window: ServerProviderUsageWindow, now: number): number {
+function windowRemainingPercent(window: ServerProviderUsageWindow, now: number): number {
   const resetsAt = window.resetsAt === undefined ? Number.NaN : Date.parse(window.resetsAt);
   if (Number.isFinite(resetsAt) && resetsAt <= now) return 100;
   return Math.max(0, Math.min(100, 100 - window.usedPercent));
 }
 
 /** A window with less than this percent left counts as used up: too little for a turn. */
-export const LIMITED_BELOW_PERCENT = 5;
+const LIMITED_BELOW_PERCENT = 5;
 
-export interface AccountStanding {
+interface AccountStanding {
   /** Percent left in the session window; null when the account reports none. */
   readonly sessionLeft: number | null;
   /** Percent left in the tightest weekly window; null when the account reports none. */
   readonly weeklyLeft: number | null;
-  /** Percent left in the tightest monthly window; null when the account reports none. */
-  readonly monthlyLeft: number | null;
   /** Percent left in the account's tightest window of any kind; null when it reports none. */
   readonly tightestLeft: number | null;
   /** Some reported window has under `LIMITED_BELOW_PERCENT` left. */
@@ -40,18 +38,16 @@ export interface AccountStanding {
 const UNKNOWN_STANDING: AccountStanding = {
   sessionLeft: null,
   weeklyLeft: null,
-  monthlyLeft: null,
   tightestLeft: null,
   limited: false,
 };
 
-export function accountStanding(
-  limits: ServerProviderUsageLimits | undefined,
-  now: number,
-  model?: string,
-): AccountStanding {
-  if (limits?.pool) return poolStanding(limits, limits.pool.accounts, now, model);
-  const windows = (limits?.windows ?? []).filter((window) => {
+/** The windows that count for a model: the account-wide ones and those of its own family. */
+function windowsForModel(
+  windows: ReadonlyArray<ServerProviderUsageWindow>,
+  model: string | undefined,
+): ReadonlyArray<ServerProviderUsageWindow> {
+  return windows.filter((window) => {
     if (model === undefined) return true;
     // Older Claude snapshots predate modelScope. Never count their scoped
     // weekly bucket as a global quota while those snapshots are being refreshed.
@@ -62,6 +58,15 @@ export function accountStanding(
         : undefined);
     return scope === undefined || model === scope || model.startsWith(`${scope}-`);
   });
+}
+
+export function accountStanding(
+  limits: ServerProviderUsageLimits | undefined,
+  now: number,
+  model?: string,
+): AccountStanding {
+  if (limits?.pool) return poolStanding(limits, limits.pool.accounts, now, model);
+  const windows = windowsForModel(limits?.windows ?? [], model);
   const session = windows.find((window) => window.kind === "session");
   const tightest = (kind?: ServerProviderUsageWindow["kind"]) => {
     const left = windows
@@ -73,11 +78,12 @@ export function accountStanding(
   return {
     sessionLeft: session ? windowRemainingPercent(session, now) : null,
     weeklyLeft: tightest("weekly"),
-    monthlyLeft: tightest("monthly"),
     tightestLeft,
     limited: tightestLeft !== null && tightestLeft < LIMITED_BELOW_PERCENT,
   };
 }
+
+type PoolAccounts = NonNullable<ServerProviderUsageLimits["pool"]>["accounts"];
 
 /**
  * A linked instance stands as the source's best complete account (never a sum, average or
@@ -86,7 +92,7 @@ export function accountStanding(
  */
 function poolStanding(
   limits: ServerProviderUsageLimits,
-  accounts: NonNullable<ServerProviderUsageLimits["pool"]>["accounts"],
+  accounts: PoolAccounts,
   now: number,
   model: string | undefined,
 ): AccountStanding {
@@ -96,6 +102,27 @@ function poolStanding(
   const limitsOf = (account: typeof first) => ({ checkedAt: limits.checkedAt, ...account });
   const best = chooseAutoAccount(accounts, limitsOf, now, model);
   return best ? best.standing : accountStanding(limitsOf(first), now, model);
+}
+
+/**
+ * Once every account behind a linked instance is used up, the window whose reset brings the first
+ * one back. An account is back when the last of its used-up windows resets.
+ */
+export function usedUpPoolWindow(
+  accounts: PoolAccounts,
+  now: number,
+  model: string | undefined,
+): ServerProviderUsageWindow | undefined {
+  const resetTime = (window: ServerProviderUsageWindow) =>
+    window.resetsAt === undefined ? Infinity : Date.parse(window.resetsAt);
+  const blocking = accounts.map(
+    ({ windows }) =>
+      windowsForModel(windows, model)
+        .filter((window) => windowRemainingPercent(window, now) < LIMITED_BELOW_PERCENT)
+        .sort((left, right) => resetTime(right) - resetTime(left))[0],
+  );
+  if (!blocking.every((window) => window !== undefined)) return undefined;
+  return blocking.sort((left, right) => resetTime(left) - resetTime(right))[0];
 }
 
 /**
@@ -145,15 +172,12 @@ function compareLeft(left: number | null, right: number | null): number {
   return right - left;
 }
 
-export interface AccountChoice<T> {
+interface AccountChoice<T> {
   readonly account: T;
   readonly standing: AccountStanding;
 }
 
-/**
- * The account Auto would use right now, or null when every account is
- * limited (or there are none).
- */
+/** The account to use right now, or null when every account is limited (or there are none). */
 export function chooseAutoAccount<T>(
   accounts: ReadonlyArray<T>,
   limitsOf: (account: T) => ServerProviderUsageLimits | undefined,
@@ -193,7 +217,7 @@ export function usableInstances(
   );
 }
 
-/** The instance of `driver` Auto would use on one machine. */
+/** The instance of `driver` to use on one machine right now. */
 export function chooseAutoInstance(
   providers: ReadonlyArray<ServerProvider>,
   driver: string,
@@ -225,24 +249,4 @@ export function providerSupportsSelection(
       : descriptor?.type === "select" &&
           descriptor.options.some((item) => item.id === option.value);
   });
-}
-
-/**
- * The account whose session window resets soonest (still in the future), so
- * what it has left can be spent before the reset. Null when no account
- * reports a future session reset.
- */
-export function soonestSessionReset<T>(
-  accounts: ReadonlyArray<T>,
-  limitsOf: (account: T) => ServerProviderUsageLimits | undefined,
-  now: number,
-): { readonly account: T; readonly resetsAt: number } | null {
-  let soonest: { account: T; resetsAt: number } | null = null;
-  for (const account of accounts) {
-    const session = limitsOf(account)?.windows.find((window) => window.kind === "session");
-    const resetsAt = session?.resetsAt === undefined ? Number.NaN : Date.parse(session.resetsAt);
-    if (!Number.isFinite(resetsAt) || resetsAt <= now) continue;
-    if (soonest === null || resetsAt < soonest.resetsAt) soonest = { account, resetsAt };
-  }
-  return soonest;
 }

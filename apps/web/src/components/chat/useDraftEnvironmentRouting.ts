@@ -1,6 +1,7 @@
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
+import { autoPlacementLabel } from "../../fork/autoPlacement/autoPlacementLabel";
 import { isAutoCandidate, useAutoPlacement } from "../../fork/autoPlacement/useAutoPlacement";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import { useScratchProject } from "../../hooks/useScratchProject";
@@ -155,6 +156,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
               projectId: candidate.projectId,
               kind: candidate.machine,
               driver: selectedProvider,
+              instanceId: activeProviderInstanceId,
             }) &&
             referencedThreadContexts.every(
               (record) => record.environmentId === candidate.environmentId,
@@ -440,6 +442,13 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     });
   };
   const onAutoEnvironmentStable = useStableCallback(onAutoEnvironment);
+  const autoLabel = automaticEnvironment
+    ? autoPlacementLabel({
+        placement: loadBalancing,
+        environmentId: balancedId ?? null,
+        environments: logicalProjectEnvironments,
+      })
+    : undefined;
 
   const onEnvironmentChange = (nextEnvironmentId: EnvironmentId) => {
     if (envLocked || !draftId || sendInFlightRef.current) return;
@@ -623,6 +632,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     loadBalancing,
     refreshBeforeSend,
     onAutoEnvironmentStable,
+    autoEnvironmentLabel: autoLabel?.chip,
+    autoEnvironmentDetail: autoLabel?.detail,
     isEnvironmentChanging,
     readPendingEnvironmentChange,
     onEnvironmentChangeStable,

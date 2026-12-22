@@ -20,6 +20,7 @@ import {
 
 import * as DateTime from "effect/DateTime";
 
+import { usedUpPoolWindow } from "./accountChoice.ts";
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
@@ -29,6 +30,9 @@ export function exhaustedUsageWindow(
   now: number,
   model?: string,
 ) {
+  // Fork: an instance linked to a hub is out once every account behind the hub is.
+  const pool = provider?.usageLimits?.pool;
+  if (pool) return usedUpPoolWindow(pool.accounts, now, model);
   const windows = provider?.usageLimits?.windows ?? [];
   const exhausted = windows.filter(
     (window) =>

@@ -538,12 +538,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset wake recover continue")],
   },
   {
-    id: "keep-usage-windows-open",
-    title: msg("Keep session windows running"),
-    to: "/settings/threads",
-    searchTerms: [msg("usage quota rate limit 5-hour session window reset keep alive ping")],
-  },
-  {
     id: "sync-autofix-models",
     title: msg("Fork sync auto-fix models"),
     to: "/settings/threads",

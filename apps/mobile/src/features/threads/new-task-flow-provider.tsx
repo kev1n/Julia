@@ -9,8 +9,6 @@ import { useNowMinuteMs } from "../../lib/clock";
 import { m, type MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
 import React, { useEffect, useEffectEvent, useRef, useState } from "react";
-import { AsyncResult } from "effect/reactivity";
-import { mobilePreferencesAtom } from "../../state/preferences";
 
 import type {
   EnvironmentId,
@@ -93,7 +91,6 @@ import {
   type HomeProjectScope,
 } from "../home/homeThreadList";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
-import { withAutoAccount } from "../../fork/autoAccount";
 import {
   resolveNewTaskDraftWorkspace,
   resolveNewTaskBranchWorktreePath,
@@ -497,29 +494,12 @@ export function NewTaskFlowProvider(
     selectedProject?.id ?? null,
   );
 
-  const resolvedModel = resolveNewTaskModelSelection({
+  const selectedDefaultModel = resolveNewTaskModelSelection({
     draftSelection: draftModelSelection,
     projectDefaultSelection: projectDefaultModelSelection,
     stickySelection: stickyModelSelection,
     modelOptions,
   });
-  const preferences = useAtomValue(mobilePreferencesAtom);
-  const modelFavorites = AsyncResult.isSuccess(preferences)
-    ? preferences.value.modelFavorites
-    : undefined;
-  // Fork: the default runs on the account with the most usage left.
-  const selectedDefaultModel = (() => {
-    if (draftModelSelection) return resolvedModel;
-    const automatic = withAutoAccount(
-      resolvedModel,
-      selectedEnvironmentServerConfig?.providers ?? [],
-      undefined,
-      modelFavorites,
-    );
-    return automatic && automatic.model !== resolvedModel?.model
-      ? withRememberedModelOptions(automatic)
-      : automatic;
-  })();
   const selectedModel = resolveNewThreadModelSelection({
     defaultSelection: selectedDefaultModel,
     explicitSelection:

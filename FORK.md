@@ -15,26 +15,14 @@ Without them the features that need them are off, never broken.
 
 **Auto placement** (`apps/web/src/fork/autoPlacement/`, `packages/shared/src/machineChoice.ts`,
 `apps/server/src/fork/freeDisk.ts`). New threads default to Auto. Auto picks the machine
-(eligible: connected, has the project, provider usable, Auto preference not "Manual only"; laptops
-stay out until their preference is set) by most available memory, then fewest running threads,
-then most free disk. Each machine keeps its own preference in its server settings (`autoWeight`;
-Settings > Connections writes it on that machine), so the fleet hub reads the same value when it
-places agents' delegated tasks (Remote subagents, below); preferences saved per client before
-this are not carried over. It then picks
-the provider account whose tightest window (session, weekly or monthly) has the most left, then
-the most session left, skipping limited accounts (a window under 5% left; an account at 99% of
-its week is used up however fresh its session). The composer's existing machine chip shows the
-choice as machine, account and that tightest window's percent left (`studio-b · alice · 88%`),
-and its tooltip says why (`Auto chose studio-b: most free memory · Claude alice (Pro): 88% left`).
-With no eligible machine the chip says so and sending asks you to pick one.
-The account rule (`packages/shared/src/accountChoice.ts`) also runs in three places without the
-machine rule: a new chat on a machine picked by hand moves off an account with no limit left,
-once per draft (`useLimitedAccountSwitch`; picking that account again then sticks), a new task on
-the phone moves its default model to the account Auto would use
-(`apps/mobile/src/fork/autoAccount.ts`; a model picked in the draft stays), and a scheduled run
-that starts a new thread moves off its saved account when that account is limited or signed out
-(`apps/server/src/fork/accountWithLimitLeft.ts`). A scheduled task bound to a thread keeps the
-thread's account.
+(eligible: connected, has the project, the draft's provider instance usable there, Auto preference
+not "Manual only"; laptops stay out until their preference is set) by most available memory, then
+fewest running threads, then most free disk. Each machine keeps its own preference in its server
+settings (`autoWeight`; Settings > Connections writes it on that machine), so the fleet hub reads
+the same value when it places agents' delegated tasks (Remote subagents, below); preferences saved
+per client before this are not carried over. The composer's existing machine chip names the machine
+(`studio-b`), and its tooltip says why (`Auto chose studio-b: most free memory`). With no eligible
+machine the chip says so and sending asks you to pick one.
 
 **Codex default** (`apps/server/src/fork/codexDefaults.ts`). Codex's catalog marks GPT-6.2-Sol as
 its default model and High as that model's default reasoning, so a new Codex chat on any
@@ -45,37 +33,23 @@ Mac mini product pictures wherever T3 draws a laptop or Mac mini environment ico
 lists, icon picker, composer, sidebar), bundled in the app; environment lists draw them large
 enough to read.
 
-**Usage by account** (`apps/web/src/fork/usageByAccount/`, `apps/server/src/fork/claudePlanTier.ts`).
-Usage > Limits shows one card per subscription account (the same login seen through several
-machines is one card), titled by the login with the plan and tier (`Claude alice · Max 20x`),
-each with its own windows, remaining % and reset time. **Use now** marks the account Auto would
-pick for that provider (the same `chooseAutoAccount`). **Resets next** marks the account whose
-session window resets soonest, with the countdown: simply the soonest future session reset per
-provider, no threshold. Plans come from the providers' own data: Codex's `planType` (from the
-ChatGPT id token) as T3 already reads it, and for Claude the SDK's `Claude Max` plus the
-rate-limit tier (`default_claude_max_20x`) in Claude Code's own profile file `.claude.json` (no
-credentials). An unknown tier shows the plan without one.
+**Accounts behind a proxy** (`apps/server/src/usage/LinkedUsageProviderRegistry.ts`,
+`packages/shared/src/accountChoice.ts`). Several accounts per provider run through one instance on
+a CLIProxyAPI proxy (README.md, Pooling accounts), which picks the account for every request; T3
+Code picks none. An instance linked to the proxy's hub (`usageLimitSourceId`, **Usage from hub** on
+its settings page) reports the hub's accounts instead of its own login, and is used up once every
+account for its driver has a limit under 5% left (at 99% of a week the session may be fresh, but a
+turn needs more than 1%) or is cooling down; a hub that cannot be read leaves it unknown. Three
+things act on that: limited threads continue elsewhere (below), the sync's auto-fix chat skips the
+model, and new threads start on upstream's Fallback model (`fallbackModelSelection`, Settings >
+Threads) when their default model (`defaultModelSelection`) runs on that instance. The fallback
+replaces the default model only, so set both: without a default, a new thread keeps the model last
+used.
 
-The model pickers say the same per account (`accountLimitSummary`): each model row in the
-composer's picker ends with the account, plan and what is left
-(`alice · Max 20x · 88% session · 61% week`, plus `% month` where reported), as do the provider
-rail's tooltips and the composer model chip's tooltip. An account with no limit left says when it
-comes back instead (`Max 20x · no limit left · back 3:40 PM`) and its icon in the rail is dimmed.
-On the phone the model sheet puts that line on each provider's header and names the machine under
-its title (`Runs on studio-b`).
-
-Several accounts per provider are easiest to run through a CLIProxyAPI pool; see README.md for
-how a proxy-routed provider instance reports the pool's usage to Auto.
-
-**Keep session windows running** (`apps/server/src/fork/usageWindowKeepAlive.ts`). A 5-hour
-window starts with an account's first request, so an account idle past its reset loses those
-hours. With Settings > General > Keep session windows running on, the server checks every
-Claude and Codex account's session window from Usage > Limits and, when one has ended or none is
-open, sends that account one tiny prompt (the one-shot branch-name generation on the provider's
-default text model: Haiku, `gpt-6-luna`) and re-reads its limits. One prompt per login email, at
-most every 10 minutes; accounts with no session window (Codex Pro Lite) or out of quota are
-skipped. New logins are covered as soon as T3 sees them. Machine-local and off by default: turn it
-on in one environment, since each one with it on pings.
+**Claude plan tier** (`apps/server/src/fork/claudePlanTier.ts`). Claude Code reports every Max plan
+as `Claude Max`, so upstream's own labels never reach Ultra. The server adds the rate-limit tier
+(`default_claude_max_20x`) from Claude Code's profile file `.claude.json` (no credentials). An
+unknown tier keeps the plan as reported.
 
 **Codex and Claude Code update themselves** (`apps/server/src/fork/providerAutoUpdate.ts`). A new
 model can need a newer CLI, and upstream only offers an Update button per machine. When the
@@ -95,12 +69,12 @@ leaves it manual-only; the fork follows the shim with `asdf which`.
 turn stops on a usage limit, the server forks the thread into a new tab of the same chat (title
 unchanged) and sends it "continue where you left off" on the first model in Settings > General >
 Continue limited threads on another account whose provider has an account other than the limited
-one with usage left, on the account Auto would pick. The default list is Claude Opus 5.5, then
+one with usage left, on the one with the most left. The default list is Claude Opus 5.5, then
 GPT-6.1 Sol; on by default. Replacements must support the chosen model and options, and only
 global or matching model-family quota windows determine its capacity. App-owned subagents retry
-in their existing thread on a compatible account, bounded to three continuations within five
-minutes. Stop cancels recovery. Parents with outstanding delegate results stay in place and
-can receive those results on a compatible account, preserving task ownership.
+in their existing thread on a compatible account (`accountWithLimitLeft.ts`), bounded to three
+continuations within five minutes. Stop cancels recovery. Parents with outstanding delegate results
+stay in place and can receive those results on a compatible account, preserving task ownership.
 The source thread's limit recovery is set off for a forked run, which marks
 it handled and keeps auto-resume from also resuming it, and names the new tab (`continuedIn`), so
 every client shows the source as finished instead of Limited and drops its recovery banner. The
@@ -169,24 +143,12 @@ disconnect, and a connection still open at the deadline, restarts the 30 days. S
 Connect's 1-hour tokens, `t3 auth session issue --ttl`) keep their fixed deadline. A client whose
 pairing already ended pairs again with a new link through its environment's **Add route** in
 Settings > Connections, which replaces the credential without disconnecting the environment.
-
-**Providers on every machine** (`apps/web/src/components/settings/addProviderEverywhere.tsx`,
-`apps/server/src/fork/claudeAuth.ts`, `apps/server/src/fork/pairedOperatorScopes.ts`). Adding a
-provider in Settings > Providers (any built-in driver, or a ChatGPT account for Codex) also adds it
-to every other paired machine under the same instance ID; **Add to all machines** is on by default
-and the toast names machines skipped as offline, without permission, or already having that ID.
-ACP registry agents are prepared per machine and do not fan out. Only the entry is copied, so a
-normal login is still per machine. Claude and Cursor can instead share one sign-in: Claude's
-**Sign in** offers "Claude subscription, all machines", which runs `claude setup-token` in the
-in-app terminal (the server holds the flow open until the client confirms, so the printed token
-always reaches it) and the client saves the token as `CLAUDE_CODE_OAUTH_TOKEN` on every machine.
-The Claude token and Cursor API key fields on a provider save and clear on every machine. Codex
-cannot share: its refresh tokens are single use, so each machine signs in itself. Claude's
-per-machine option runs `claude auth login --claudeai` with the instance's `CLAUDE_CONFIG_DIR`,
-so no Claude account needs a shell either way. A client paired by link or QR
-with run access (`orchestration:operate`) also gets every standard permission at read time, so
-clients paired before `providers:manage` existed see the add and sign-in controls without pairing
-again; read-only pairings, agent MCP tokens and CLI-issued sessions keep exactly their grant.
+Upstream also never widens a stored grant, so a client paired before a permission existed would
+lose what needs it. On the fork a client paired by link or QR with run access
+(`orchestration:operate`) gets every standard permission at read time
+(`apps/server/src/fork/pairedOperatorScopes.ts`), such as the provider settings
+(`providers:manage`); read-only pairings, agent MCP tokens and CLI-issued sessions keep exactly
+their grant.
 
 **Fleet awareness** (`apps/server/src/fork/fleet/`). Agents can list, read and message the threads
 on the other machines, and delegate tasks to those machines. Each server rebuilds a snapshot of its
@@ -460,15 +422,12 @@ run completing or failing after creation brings the thread back.
 Nightly icon), installs beside the Play Store app and pairs with your servers like the official
 one. Where the phone has the matching screen it shows the fork: machine names (server side, so any
 app shows them after pairing), machine pictures wherever it draws an environment's machine glyph,
-Usage > Machines and the usage line in the new task Environment picker (above), and on Usage >
-Limits the **Use now** and **Resets next** marks per provider (the web fork's
-`buildAccountCards`, so phone and desktop always mark the same account) beside the plan tier the
-servers already report (`Claude Max 20x`). Fleet awareness is agent-side, so the phone sees it
-only in the agents' transcripts. Not on the phone, because it has no matching screen: the Auto
-chip (the phone's new-thread flow has no machine balancing at all), the large environment-list
-pictures (the phone's environment rows draw the glyph at 14 pt, and the picture keeps that
-height). No push notifications (the fork build has no Firebase project) and no T3 Connect (no
-Clerk keys); pairing is direct, for example over a tailnet.
+and Usage > Machines and the usage line in the new task Environment picker (above). Fleet awareness
+is agent-side, so the phone sees it only in the agents' transcripts. Not on the phone, because it
+has no matching screen: the Auto chip (the phone's new-thread flow has no machine balancing at all),
+the large environment-list pictures (the phone's environment rows draw the glyph at 14 pt, and the
+picture keeps that height). No push notifications (the fork build has no Firebase project) and no T3
+Connect (no Clerk keys); pairing is direct, for example over a tailnet.
 
 The phone stays current without reinstalling. The app is Expo with `expo-updates`, and its runtime
 version is the native fingerprint (`runtimeVersion.policy: fingerprint` in `app.config.ts`), so a
@@ -679,18 +638,15 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
 - `apps/server/src/environment/ServerEnvironment.ts`: the `environment-label` file wins over the computer name.
 - `packages/contracts/src/settings.ts`: Auto (`loadBalancingEnabled`) on by default.
 - `packages/contracts/src/settings.test.ts`: the test of that default.
-- `packages/contracts/src/settings.ts` (again): `keepUsageWindowsOpen`, off by default.
-- `apps/server/src/orchestration-v2/runtimeLayer.ts`: registers the session window keep-alive.
-- `apps/server/src/orchestration-v2/runtimeLayer.ts` (again): registers the CLI auto-update.
+- `apps/server/src/orchestration-v2/runtimeLayer.ts`: registers the CLI auto-update.
 - `packages/provider-core/src/server/maintenanceResolver.ts`: `followAsdfShim`, so an npm global
   behind an asdf shim gets an update command, and an exact-version install for Claude's native
   installer (`maintenanceResolver.test.ts`: their tests).
 - `apps/server/src/provider/providerMaintenanceRunner.ts`: `unrecommended`, so the server can
   install a version it picked without the manifest recommending it.
-- `apps/web/src/components/settings/SettingsPanels.tsx`, `settingsSearch.ts`: its toggle.
 - `packages/contracts/src/settings.ts` (again): `syncAutofixModelSelections`, the auto-fix chat's
   models in order (default Claude Opus, then GPT-6.1).
-- `apps/web/src/components/settings/SettingsPanels.tsx`, `settingsSearch.ts` (again): its row
+- `apps/web/src/components/settings/SettingsPanels.tsx`, `settingsSearch.ts`: its row
   (`ModelOrderSettings.tsx`) and restore entry.
 - `packages/contracts/src/settings.ts` (again): `continueLimitedThreadsElsewhere` (on by default) and
   `limitFailoverModelSelections` (default Claude Opus 5.5, then GPT-6.1 Sol).
@@ -705,8 +661,9 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
 - `packages/client-runtime/src/state/models.ts`: `limitContinuedElsewhere` presents such a run as
   completed; `apps/web/src/components/ChatView.tsx` hides its recovery banner;
   `apps/web/src/components/ThreadNotificationCoordinator.tsx` delays the limit alert.
-- `apps/web/src/components/ChatView.tsx`: Auto's candidates, rule and hook (replacing upstream's
-  weighted balance), the Auto account, the Auto chip text and tooltip.
+- `apps/web/src/components/chat/useDraftEnvironmentRouting.ts`: Auto's candidates, rule and hook
+  (replacing upstream's weighted balance), and the Auto chip's text and tooltip;
+  `apps/web/src/components/ChatView.tsx`: passes that tooltip on.
 - `apps/web/src/components/BranchToolbar.tsx`, `apps/web/src/components/BranchToolbarEnvironmentSelector.tsx`:
   an optional tooltip text for the Auto chip (`autoEnvironmentDetail`); each machine in their
   menus (the composer's combined Run on / Workspace menu and the machine-only select) shows its
@@ -726,7 +683,6 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
 - `apps/web/src/components/EnvironmentMachineIcon.tsx`: looks up a picture before T3's icon.
 - `apps/web/src/components/settings/EnvironmentRow.tsx`: environment lists draw the picture
   large enough to read.
-- `apps/web/src/components/usage/UsageLimits.tsx`: renders the by-account view.
 - `apps/web/src/components/usage/UsagePage.tsx`, `usageShortcuts.ts`, `usagePagePreferences.ts`: the
   Machines tab (an option without a shortcut; period and refresh disabled as for Limits).
 - `apps/web/src/components/settings/KeybindingsSettings.logic.ts`: skips a Usage option without a
@@ -773,33 +729,21 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
 - `apps/mobile/app.config.ts`: `withForkConfig(config)` (identity and update URL, only with `T3CODE_MOBILE_FORK=1`).
 - `apps/mobile/src/features/home/HomeRouteScreen.tsx`: the notice of a new app version above the thread list.
 - `apps/mobile/src/components/EnvironmentMachineSymbol.tsx`: looks up a machine picture before T3's glyph.
-- `apps/mobile/src/features/usage/UsageLimitsPooled.tsx`: the Use now / Resets next marks under each account.
 - `apps/mobile/src/features/usage/UsageRouteScreen.tsx`: the Machines tab (no pull to refresh; it is live).
 - `apps/mobile/src/features/threads/NewTaskContextPickerScreens.tsx`: the new task Environment
   picker's rows get the usage line as their subtitle.
-- `packages/shared/package.json`: exports `./accountChoice`, the account rule the web, the phone and
-  the server share.
-- `apps/mobile/src/features/threads/new-task-flow-provider.tsx`: the default model goes through
-  `withAutoAccount`.
-- `apps/server/src/scheduledTasks/ScheduledTaskService.ts`: a new-thread run goes through
-  `scheduledRunModelSelection`.
-- `apps/web/src/components/ChatView.tsx` (again): `useLimitedAccountSwitch` outside Auto.
+- `packages/shared/package.json`: exports `./accountChoice`, the account rule at a usage limit.
+- `packages/shared/src/usageLimits.ts`: `exhaustedUsageWindow` judges an instance linked to a hub by
+  the hub's accounts, and `providersWithLimits` leaves it out, since the hub lists them.
 - `apps/web/src/components/ChatView.tsx` (again): the unavailable-machine banner says whether this
   device's network or that server is at fault (`fork/outageCause/`): every machine unreachable
   means the network, another machine connected means the server.
-- `apps/web/src/components/chat/ModelPickerContent.tsx`, `ModelPickerSidebar.tsx`: dims limited
-  instances in the rail.
 - `apps/server/src/provider/CodexProvider.ts`: the Codex default model and effort from
   `fork/codexDefaults.ts`.
 - `apps/server/src/auth/SessionStore.ts`: session scopes go through `fork/pairedOperatorScopes.ts`.
 - `apps/server/src/auth/SessionStore.ts` (again): a session's deadline is its stored row, which
   `fork/sessionRenewal.ts` moves on connect, on disconnect and when a live socket reaches it.
 - `apps/server/src/persistence/AuthSessions.ts`: `setExpiresAt`, the write that renewal uses.
-- `apps/server/src/provider/Drivers/ClaudeDriver.ts`: the Claude instance gets `fork/claudeAuth.ts`
-  as its sign-in and advertises it.
-- `apps/web/src/components/settings/AddProviderInstanceDialog.tsx`, `AddCodexAccountDialog.tsx`:
-  the Add to all machines switch and the fan-out after a successful add.
-- `apps/web/src/components/settings/AddProviderInstanceDialog.environment.test.tsx`: mocks the fan-out.
 - `apps/server/src/orchestration-v2/ThreadManagementService.ts`: `ensureLegacyTranscript` also restores a
   settled thread's history (`fork/threadHistory`), given the command type when dispatching.
 - `apps/server/src/orchestration-v2/Orchestrator.ts`: the next run of a thread rebuilt from its kept
@@ -915,16 +859,12 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   end; tests in `ChatStrip.test.ts`.
 
 Commit series on the fork branch (oldest first), one series per feature so each can be dropped or
-proposed on its own: free disk + Auto (2 commits), pictures (1), Claude tier + Usage by account
-(2; Usage reuses Auto's `chooseAutoAccount`), machine names (1), fleet awareness (1), packaging
-(1), tooling (2), this file (1), then the phone app: its identity (1),
-pictures and account marks (1), sync and update serving (1), and its layout fix with this section (1),
-then Machines (1; adds total disk to the free disk commit's field and owner), then usage in the
-machine pickers (1), account limits in the model pickers (1), then Auto's account on the phone and
-in scheduled runs (1; moves the account rule to `packages/shared`), then limited accounts on
-desktop and the Codex default (1), then providers on every machine (1), then settled threads
-offloaded (1), then no telemetry (1), then thread triage (1), then upstream's move and Move to
-project for whole chats (1), then agents that know about chat tabs (1).
+proposed on its own: free disk + Auto (2 commits), pictures (1), Claude tier (1), machine names
+(1), fleet awareness (1), packaging (1), tooling (2), this file (1), then the phone app: its
+identity (1), pictures (1), sync and update serving (1), then Machines (1; adds total disk to the
+free disk commit's field and owner), then usage in the machine pickers (1), then the Codex default
+(1), then settled threads offloaded (1), then no telemetry (1), then thread triage (1), then
+upstream's move and Move to project for whole chats (1), then agents that know about chat tabs (1).
 
 ## Sync, build, deploy
 
@@ -1003,7 +943,7 @@ time in three in testing (broken pipe and TLS errors).
 **When the sync fails** (a rebase conflict, or a failed check, desktop build or phone build),
 `fork/scripts/autofix.sh` hands it to an agent chat in T3 Code on the build Mac (full access; the
 first model in Settings > General > "Fork sync auto-fix models" whose provider has an account with
-usage left, on the account Auto would pick; default Claude Opus, then GPT-6.1; see
+usage left, on the one with the most left; default Claude Opus, then GPT-6.1; see
 `apps/server/src/fork/autofixAccount.ts`), titled "Fork sync auto-fix: <upstream ref>", so it
 appears in the app under the fork's project on the build Mac. The chat works in the git worktree
 `~/t3-fork/autofix/<stamp>/worktree` (branch `autofix/<stamp>`, started at `origin/<fork_branch>`,
@@ -1161,14 +1101,12 @@ Each series is independent of the packaging and tooling commits.
   resources" with a use in the load-balancing view.
 - **Auto placement rule**: propose as an alternative load-balancing policy rather than a
   replacement: a setting "Balance by: free resources (current) / most free memory, then running
-  threads, then free disk", plus "pick the account with the most session usage left" for
-  providers with several instances. The rule functions are pure and tested; `useAutoPlacement`
+  threads, then free disk". The rule functions are pure and tested; `useAutoPlacement`
   mirrors `useLoadBalancedEnvironment`.
 - **Machine pictures**: upstream would want vector art, not Apple product photos (licensing).
   Propose the lookup hook (`machinePicture(kind)`) with optional user-supplied images per
   environment instead.
-- **Usage by account**: propose as a "Group by: window / account" toggle on Limits; the flags
-  reuse the account rule. The Claude tier label is a standalone fix ("show Max 5x/20x").
+- **Claude plan tier**: a standalone fix ("a 20x plan reads Ultra").
 - **Fleet awareness**: the record model and toolkit are generic; upstream would want the hub
   replaced by T3's own environment connections (each client already talks to every machine) rather
   than a fork-only shared secret.
@@ -1178,15 +1116,10 @@ Each series is independent of the packaging and tooling commits.
 
 ## Implementation notes
 
-- Accounts: Auto ranks the chosen machine's enabled, installed, signed-in instances of the
-  selected provider. Session = the window of kind `session`; weekly = the tightest window of kind
-  `weekly` (model-specific weeklies included); a window whose reset time has passed counts as
-  full; limited = any window under 5% left (Claude warns at 99% of a week while the session is
-  fresh, and a turn needs more than 1%). Accounts reporting no usage rank last.
-- Applying the account: when Auto resolves, the composer's model selection moves to the chosen
-  instance with the same model (T3's own model-select path), once per machine/driver/choice, so
-  picking another account by hand in the model picker sticks until Auto's answer changes. To
-  choose both machine and account by hand, pick the machine; Auto then stays out.
+- Accounts at a usage limit (`chooseAutoAccount`): among a provider's enabled, installed, signed-in
+  instances, the one whose tightest window has the most left. Session = the window of kind `session`;
+  weekly = the tightest window of kind `weekly`; a window for another model does not count, and one
+  whose reset time has passed counts as full. Accounts reporting no usage rank last.
 - Running threads per machine: thread shells in `preparing`, `starting` or `running`, from the
   shell stream every client already has.
 - Machines: memory used = total - T3's available memory (see Deviations); disk used = total - free
@@ -1243,9 +1176,8 @@ Each series is independent of the packaging and tooling commits.
   the same issue without stopping the release.
 - The phone app rides upstream's `preview` variant (Nightly icon and label) rather than a new
   variant, and overrides only name, package, scheme and update URL.
-- The phone's pictures and account marks import the desktop's files across apps
-  (`apps/web/src/fork/...`) rather than copying them, so there is one owner of each; the account
-  rule's files import only types.
+- The phone's pictures import the desktop's files across apps (`apps/web/src/fork/...`) rather than
+  copying them, so there is one owner of each.
 - Usage > Machines has no keyboard shortcut (Cost, Tokens and Limits have C, T, L): one would need
   a new keybinding command in contracts and shared defaults for a tab opened by clicking.
 - A machine's "last seen" is what this client saw since it started; a machine already offline when

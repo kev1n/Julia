@@ -4,10 +4,12 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderUsageWindow,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { withLinkedUsage } from "./accountChoice.ts";
 import { usageLimitLedger } from "./usageLimitLedger.ts";
 import {
   type LimitAccount,
@@ -106,6 +108,56 @@ describe("new thread model fallback", () => {
         providers: [limited, { ...available, ...overrides }],
       }).selection,
     ).toEqual(selection);
+  });
+  describe("when the default runs through a linked hub", () => {
+    const hubId = UsageLimitSourceId.make("hub");
+    const spent = (resetsAt: string, scope: Partial<ServerProviderUsageWindow> = {}) => ({
+      ...window,
+      usedPercent: 100,
+      resetsAt,
+      ...scope,
+    });
+    const resolve = (accounts: ReadonlyArray<ReadonlyArray<ServerProviderUsageWindow>>) =>
+      resolveNewThreadModelSelection({
+        ...defaults,
+        providers: withLinkedUsage(
+          [provider({}), available],
+          { [selection.instanceId]: { usageLimitSourceId: hubId } },
+          [
+            {
+              id: hubId,
+              kind: "cliproxy",
+              label: "Hub",
+              checkedAt: limited.checkedAt,
+              accounts: accounts.map((windows, index) => ({
+                id: `account-${index}`,
+                driver: limited.driver,
+                usageLimits: { checkedAt: limited.checkedAt, windows },
+              })),
+            },
+          ],
+        ),
+      });
+
+    it("uses the fallback once every account is used up, until the first is back", () => {
+      const resolved = resolve([
+        [spent("2026-09-03T14:00:00.000Z"), spent("2026-09-06T00:00:00.000Z", { id: "weekly" })],
+        [window, spent("2026-09-03T17:00:00.000Z", { id: "hub_cooldown:credential:all" })],
+      ]);
+      expect(resolved.selection).toEqual(fallback);
+      expect(resolved.fallback?.resetsAt).toBe("2026-09-03T17:00:00.000Z");
+    });
+
+    it.each([
+      ["one account has usage left", [[spent("2026-09-03T14:00:00.000Z")], [window]]],
+      ["an account's usage is unknown", [[spent("2026-09-03T14:00:00.000Z")], []]],
+      [
+        "only another model is used up",
+        [[window, spent("2026-09-03T14:00:00.000Z", { id: "x", modelScope: "gpt-6-astra" })]],
+      ],
+    ])("keeps the default while %s", (_name, accounts) => {
+      expect(resolve(accounts).selection).toEqual(selection);
+    });
   });
   it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(

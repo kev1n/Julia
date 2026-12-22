@@ -9,7 +9,6 @@ import type {
   EnvironmentId,
   ProviderAuthInteraction,
   ProviderAuthRespondInput,
-  ProviderAuthState,
   ProviderAuthResponse,
   ProviderInstanceId,
   ServerProvider,
@@ -31,29 +30,8 @@ import { SettingsRow } from "./settingsLayout";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { readProviderAuthCallbackMode } from "./providerSignInRouting";
-import { useShareProviderSecret } from "./addProviderEverywhere";
-import { ClaudeSignInEverywherePanel } from "./ClaudeSignInEverywhere";
-import { useEnvironments } from "../../state/environments";
-import { readClaudeSetupToken } from "./addProviderEverywhere.logic";
-import { toastManager } from "../ui/toast";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
-
-const EVERYWHERE_METHOD = {
-  id: "everywhere",
-  name: msg("Sign in on every machine"),
-  description: msg(
-    "Signs in separately on this machine and each connected machine, so each keeps its own login and shows the account's email, plan and usage. Opens one sign-in page per machine; paste each page's code back here. Replaces a shared login token.",
-  ),
-};
-
-/**
- * Claude only, and only with another machine to sign in on. Client-side: each
- * machine runs its ordinary "claudeai" login.
- */
-export function offersSignInEverywhere(provider: ServerProvider, environmentCount: number) {
-  return provider.driver === "claudeAgent" && environmentCount > 1;
-}
 
 export function ProviderAuthenticationSection({
   environmentId,
@@ -61,22 +39,16 @@ export function ProviderAuthenticationSection({
   instanceId,
   provider,
   readOnly,
-  everywhereOpen: everywhereOpenProp,
-  onEverywhereOpenChange,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
   readonly provider: ServerProvider;
   readonly readOnly: boolean;
-  /** Lets a parent such as the add-provider wizard open the every-machine panel. */
-  readonly everywhereOpen?: boolean;
-  readonly onEverywhereOpenChange?: (open: boolean) => void;
 }) {
   const gt = useGT();
-  const messages = useMessages();
   const target = { environmentId, input: { instanceId } };
-  const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), messages);
+  const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
   const commands = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, commands);
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, commands);
@@ -90,10 +62,6 @@ export function ProviderAuthenticationSection({
   const pendingRef = useRef(false);
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
   const terminalSending = useRef(false);
-  const [everywhereOpenState, setEverywhereOpenState] = useState(false);
-  const everywhereOpen = everywhereOpenProp ?? everywhereOpenState;
-  const setEverywhereOpen = onEverywhereOpenChange ?? setEverywhereOpenState;
-  const { environments } = useEnvironments();
   const auth = query.data;
   const interaction = auth?.interaction;
   const active =
@@ -115,46 +83,29 @@ export function ProviderAuthenticationSection({
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
-  const accountDescription = everywhereOpen
-    ? gt`Signing in on every machine.`
-    : active
-      ? auth?.phase === "starting"
-        ? (auth.message ?? (usesCredentials ? gt`Connecting…` : gt`Starting sign-in…`))
-        : auth?.phase === "verifying"
-          ? usesCredentials
-            ? gt`Checking credentials and loading models…`
-            : gt`Checking your account…`
-          : interaction?.type === "terminal"
-            ? gt`Complete sign-in in the terminal below.`
-            : interaction?.type === "credentials"
-              ? gt`Enter your credentials below.`
-              : gt`Finish signing in in your browser.`
-      : signedIn
-        ? gt`Signed in.`
-        : isDiscovering
-          ? gt`Discovering sign-in methods…`
-          : needsExternalSetup
-            ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
-            : usesCredentials
-              ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
-              : gt`Sign in on ${{ environment: environmentLabel }}.`;
+  const accountDescription = active
+    ? auth?.phase === "starting"
+      ? (auth.message ?? (usesCredentials ? gt`Connecting…` : gt`Starting sign-in…`))
+      : auth?.phase === "verifying"
+        ? usesCredentials
+          ? gt`Checking credentials and loading models…`
+          : gt`Checking your account…`
+        : interaction?.type === "terminal"
+          ? gt`Complete sign-in in the terminal below.`
+          : interaction?.type === "credentials"
+            ? gt`Enter your credentials below.`
+            : gt`Finish signing in in your browser.`
+    : signedIn
+      ? gt`Signed in.`
+      : isDiscovering
+        ? gt`Discovering sign-in methods…`
+        : needsExternalSetup
+          ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
+          : usesCredentials
+            ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
+            : gt`Sign in on ${{ environment: environmentLabel }}.`;
   const statusMessage = auth?.phase === "failed" ? auth.message : null;
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
-  // The default method whenever it is offered.
-  const everywhereMethod = offersSignInEverywhere(provider, environments.length)
-    ? {
-        ...EVERYWHERE_METHOD,
-        name: messages(EVERYWHERE_METHOD.name),
-        description: messages(EVERYWHERE_METHOD.description),
-      }
-    : undefined;
-  const defaultMethod =
-    everywhereMethod ??
-    (provider.driver === "claudeAgent"
-      ? auth?.methods?.find((method) => method.id === "claudeai")
-      : undefined);
-  const everywhereSelected = everywhereMethod !== undefined && methodId === "";
-  const selectedMethod = auth?.methods?.find((method) => method.id === methodId) ?? defaultMethod;
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
   const url =
@@ -221,15 +172,6 @@ export function ProviderAuthenticationSection({
     }
   }
 
-  // Claude's "all machines" sign-in prints a token for ShareClaudeToken to save.
-  const claudeToken =
-    provider.driver === "claudeAgent" &&
-    auth?.phase === "waiting" &&
-    interaction?.type === "terminal" &&
-    !readOnly
-      ? readClaudeSetupToken(interaction.output)
-      : null;
-
   function updateDraft(name: string, value: string) {
     setDraft({ id: draftId, values: { ...values, [name]: value } });
   }
@@ -265,33 +207,31 @@ export function ProviderAuthenticationSection({
       }
       control={
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {everywhereOpen ? null : !active &&
-            (auth?.methods?.length ?? 0) + (everywhereMethod ? 1 : 0) > 1 ? (
+          {!active && (auth?.methods?.length ?? 0) > 1 ? (
             <Select
               value={auth?.methods?.some((method) => method.id === methodId) ? methodId : ""}
               disabled={disabled}
               onValueChange={(value) => setMethodId(value ?? "")}
             >
-              <SelectTrigger
-                size="sm"
-                aria-label={gt`Sign-in method`}
-                className={provider.driver === "claudeAgent" ? "w-72 max-w-full" : "w-44"}
-              >
-                <SelectValue>{selectedMethod?.name ?? gt`Provider default`}</SelectValue>
+              <SelectTrigger size="sm" aria-label={gt`Sign-in method`} className="w-44">
+                <SelectValue>
+                  {auth?.methods?.find((method) => method.id === methodId)?.name ??
+                    gt`Provider default`}
+                </SelectValue>
               </SelectTrigger>
               <SelectPopup>
-                <SelectItem value="">{defaultMethod?.name ?? gt`Provider default`}</SelectItem>
-                {auth?.methods?.map((method) =>
-                  method.id !== defaultMethod?.id ? (
-                    <SelectItem key={method.id} value={method.id}>
-                      {method.name}
-                    </SelectItem>
-                  ) : null,
-                )}
+                <SelectItem value="">
+                  <T>Provider default</T>
+                </SelectItem>
+                {auth?.methods?.map((method) => (
+                  <SelectItem key={method.id} value={method.id}>
+                    {method.name}
+                  </SelectItem>
+                ))}
               </SelectPopup>
             </Select>
           ) : null}
-          {url && !everywhereOpen ? (
+          {url ? (
             <>
               <Button
                 size="sm"
@@ -338,107 +278,90 @@ export function ProviderAuthenticationSection({
               />
             </>
           ) : null}
-          {everywhereOpen ? null : (
-            <>
-              {needsExternalSetup && provider.setup?.documentationUrl ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  render={
-                    <a href={provider.setup.documentationUrl} target="_blank" rel="noreferrer" />
-                  }
-                >
-                  <T>Open docs</T>
-                </Button>
-              ) : active && auth?.flowId ? (
-                <Button
-                  size="sm"
-                  variant="ghost-muted"
-                  aria-label={gt`Cancel sign-in`}
-                  disabled={disabled}
-                  onClick={() =>
-                    void run(() =>
-                      cancel({ environmentId, input: { instanceId, flowId: auth.flowId! } }),
+          <>
+            {needsExternalSetup && provider.setup?.documentationUrl ? (
+              <Button
+                size="sm"
+                variant="outline"
+                render={
+                  <a href={provider.setup.documentationUrl} target="_blank" rel="noreferrer" />
+                }
+              >
+                <T>Open docs</T>
+              </Button>
+            ) : active && auth?.flowId ? (
+              <Button
+                size="sm"
+                variant="ghost-muted"
+                aria-label={gt`Cancel sign-in`}
+                disabled={disabled}
+                onClick={() =>
+                  void run(() =>
+                    cancel({ environmentId, input: { instanceId, flowId: auth.flowId! } }),
+                  )
+                }
+              >
+                <T>Cancel</T>
+              </Button>
+            ) : !active && !needsExternalSetup && provider.setup?.canAuthenticate !== false ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={disabled || !provider.enabled || !provider.installed || !auth}
+                onClick={() =>
+                  void run(() =>
+                    start({
+                      environmentId,
+                      input: {
+                        instanceId,
+                        callbackMode: readProviderAuthCallbackMode(environmentId),
+                        ...(methodId && auth?.methods?.some((method) => method.id === methodId)
+                          ? { methodId }
+                          : {}),
+                      },
+                    }),
+                  )
+                }
+              >
+                {signedIn
+                  ? gt`Change account`
+                  : auth?.phase === "failed" || auth?.phase === "cancelled"
+                    ? usesCredentials
+                      ? gt`Retry connection`
+                      : gt`Retry sign-in`
+                    : usesCredentials
+                      ? gt`Connect`
+                      : gt`Sign in`}
+              </Button>
+            ) : null}
+            {!active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={disabled || !auth}
+                onClick={() => {
+                  void ensureLocalApi()
+                    .dialogs.confirm(
+                      gt`Sign out of ${{ provider: provider.displayName ?? provider.driver }} on ${{ environment: environmentLabel }}? This stops running threads that share this sign-in. Thread history is kept.`,
                     )
-                  }
-                >
-                  <T>Cancel</T>
-                </Button>
-              ) : !active && !needsExternalSetup && provider.setup?.canAuthenticate !== false ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={disabled || !provider.enabled || !provider.installed || !auth}
-                  onClick={() =>
-                    everywhereSelected
-                      ? setEverywhereOpen(true)
-                      : void run(() =>
-                          start({
-                            environmentId,
-                            input: {
-                              instanceId,
-                              callbackMode: readProviderAuthCallbackMode(environmentId),
-                              ...(methodId &&
-                              auth?.methods?.some((method) => method.id === methodId)
-                                ? { methodId }
-                                : {}),
-                            },
-                          }),
-                        )
-                  }
-                >
-                  {signedIn
-                    ? gt`Change account`
-                    : auth?.phase === "failed" || auth?.phase === "cancelled"
-                      ? usesCredentials
-                        ? gt`Retry connection`
-                        : gt`Retry sign-in`
-                      : usesCredentials
-                        ? gt`Connect`
-                        : gt`Sign in`}
-                </Button>
-              ) : null}
-              {!active &&
-              signedIn &&
-              (provider.auth.canLogout ?? provider.setup?.canAuthenticate) ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={disabled || !auth}
-                  onClick={() => {
-                    void ensureLocalApi()
-                      .dialogs.confirm(
-                        gt`Sign out of ${{ provider: provider.displayName ?? provider.driver }} on ${{ environment: environmentLabel }}? This stops running threads that share this sign-in. Thread history is kept.`,
-                      )
-                      .then((confirmed) => {
-                        if (confirmed) void run(() => logout(target));
-                      });
-                  }}
-                >
-                  <T>Sign out</T>
-                </Button>
-              ) : null}
-            </>
-          )}
+                    .then((confirmed) => {
+                      if (confirmed) void run(() => logout(target));
+                    });
+                }}
+              >
+                <T>Sign out</T>
+              </Button>
+            ) : null}
+          </>
         </div>
       }
     >
-      {everywhereOpen ? (
-        <ClaudeSignInEverywherePanel
-          sourceEnvironmentId={environmentId}
-          instanceId={instanceId}
-          onClose={() => setEverywhereOpen(false)}
-        />
-      ) : !active && provider.driver === "claudeAgent" && selectedMethod?.description ? (
-        <p className="py-2 text-xs text-muted-foreground">{selectedMethod.description}</p>
-      ) : null}
-      {!everywhereOpen &&
-      (interaction?.type === "terminal" ||
-        interaction?.type === "credentials" ||
-        interaction?.type === "deviceCode" ||
-        (url && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction)) ||
-        error ||
-        query.error) ? (
+      {interaction?.type === "terminal" ||
+      interaction?.type === "credentials" ||
+      interaction?.type === "deviceCode" ||
+      (url && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction)) ||
+      error ||
+      query.error ? (
         <>
           {interaction?.type === "deviceCode" ? (
             <p className="py-2 text-sm text-muted-foreground">
@@ -450,15 +373,6 @@ export function ProviderAuthenticationSection({
                 in your browser.
               </T>
             </p>
-          ) : null}
-          {claudeToken && auth?.flowId ? (
-            <ShareClaudeToken
-              key={auth.flowId}
-              environmentId={environmentId}
-              instanceId={instanceId}
-              flowId={auth.flowId}
-              token={claudeToken}
-            />
           ) : null}
           {interaction?.type === "terminal" ? (
             <div className="py-2">
@@ -628,83 +542,5 @@ export function ProviderAuthCredentialsForm({
         {submitLabel ?? <T>Connect</T>}
       </Button>
     </form>
-  );
-}
-
-/**
- * Saves the token Claude's "all machines" sign-in printed on every machine.
- * The server holds the flow open until the user chooses to save the login.
- */
-function ShareClaudeToken(props: {
-  readonly environmentId: EnvironmentId;
-  readonly instanceId: ProviderInstanceId;
-  readonly flowId: NonNullable<ProviderAuthState["flowId"]>;
-  readonly token: string;
-}) {
-  const respond = useAtomCommand(serverEnvironment.respondProviderAuth, {
-    reportFailure: false,
-    reportDefect: false,
-  });
-  const shareProviderSecret = useShareProviderSecret(props.environmentId);
-  const gt = useGT();
-  const [pending, setPending] = useState(false);
-  const pendingRef = useRef(false);
-  const [error, setError] = useState<string | null>(null);
-  const { environmentId, instanceId, flowId, token } = props;
-  async function save() {
-    if (pendingRef.current) return;
-    pendingRef.current = true;
-    setPending(true);
-    setError(null);
-    try {
-      const confirmed = await respond({
-        environmentId,
-        input: {
-          instanceId,
-          flowId,
-          interactionId: "terminal",
-          response: { type: "terminal", data: "" },
-        },
-      });
-      if (confirmed._tag !== "Success")
-        throw new Error(gt`Could not finish token sign-in. Try again.`);
-      const result = await shareProviderSecret({
-        instanceId,
-        name: "CLAUDE_CODE_OAUTH_TOKEN",
-        value: token,
-        includeSource: true,
-      });
-      if (result?.description)
-        toastManager.add({
-          type: result.failed.length > 0 ? "error" : "success",
-          title: gt`Claude login sharing`,
-          description: result.description,
-        });
-    } catch {
-      const message = gt`Could not save the Claude login. Retry sign-in or save the token in provider settings.`;
-      setError(message);
-      toastManager.add({ type: "error", title: gt`Claude login sharing`, description: message });
-    } finally {
-      pendingRef.current = false;
-      setPending(false);
-    }
-  }
-  return (
-    <div className="grid gap-2 py-2">
-      <p className="text-xs text-muted-foreground">
-        <T>
-          Your login token is ready. Save it on this machine and other connected machines. Offline
-          machines are skipped; this does not set up automatic sync.
-        </T>
-      </p>
-      <Button size="sm" variant="outline" disabled={pending} onClick={() => void save()}>
-        {pending ? gt`Saving login…` : gt`Save login to connected machines`}
-      </Button>
-      {error ? (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      ) : null}
-    </div>
   );
 }

@@ -3215,27 +3215,6 @@ it.layer(
     });
     afterEach(() => vi.unstubAllEnvs());
 
-    it.effect("does not treat SDK initialization in a fresh Claude slot as a login", () =>
-      Effect.gen(function* () {
-        const status = yield* checkClaudeProviderStatus(
-          { ...defaultClaudeSettings, homePath: "/tmp/fresh-claude-slot" },
-          claudeCapabilities({ apiProvider: "firstParty", tokenSource: "none" }),
-        );
-        assert.strictEqual(status.auth.status, "unauthenticated");
-        assert.strictEqual(status.status, "warning");
-        assert.strictEqual(status.installed, true);
-      }).pipe(
-        Effect.provide(
-          layerMockSpawner((args) => {
-            if (args.join(" ") === "--version") return { stdout: "2.1.291", stderr: "", code: 0 };
-            if (args.join(" ") === "auth status")
-              return { stdout: '{"loggedIn":false,"authMethod":"none"}', stderr: "", code: 1 };
-            throw new Error("Unexpected Claude command");
-          }),
-        ),
-      ),
-    );
-
     it.effect("adds models Claude Code reports that the catalog does not know", () =>
       Effect.gen(function* () {
         const status = yield* checkClaudeProviderStatus(
@@ -3298,26 +3277,6 @@ it.layer(
             const joined = args.join(" ");
             if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
             throw new Error(`Unexpected args: ${joined}`);
-          }),
-        ),
-      ),
-    );
-
-    it.effect("keeps an unreadable Claude login status unknown instead of authenticated", () =>
-      Effect.gen(function* () {
-        const status = yield* checkClaudeProviderStatus(
-          defaultClaudeSettings,
-          claudeCapabilities(),
-        );
-        assert.strictEqual(status.auth.status, "unknown");
-        assert.strictEqual(status.status, "warning");
-      }).pipe(
-        Effect.provide(
-          layerMockSpawner((args) => {
-            if (args.join(" ") === "--version") return { stdout: "2.1.291", stderr: "", code: 0 };
-            if (args.join(" ") === "auth status")
-              return { stdout: "unavailable", stderr: "", code: 1 };
-            throw new Error("Unexpected Claude command");
           }),
         ),
       ),

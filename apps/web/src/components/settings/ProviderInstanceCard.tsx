@@ -79,7 +79,6 @@ import {
   settleCustomModelSave,
 } from "./customModelSaves.logic";
 import { getProviderRestartNotice } from "../ProviderUpdateLaunchNotification.logic";
-import { useShareProviderSecret } from "./addProviderEverywhere";
 import {
   getProviderReinstallCommand,
   getProviderVersionAdvisoryPresentation,
@@ -1054,24 +1053,8 @@ export function ProviderInstanceCard({
     );
     updateEnvironment([...dedicatedEnvironment, ...environment]);
   };
-  const shareProviderSecret = useShareProviderSecret(environmentId);
-  // Shared sign-ins (Claude token, Cursor key) follow this provider to every machine.
-  const shareEnvironmentField = (field: ProviderEnvironmentField, value: string) => {
-    if (!field.sharedAcrossMachines) return;
-    void shareProviderSecret({ instanceId, name: field.name, value, includeSource: false }).then(
-      (result) => {
-        if (result?.description)
-          toastManager.add({
-            type: result.failed.length > 0 ? "error" : "success",
-            title: field.label,
-            description: result.description,
-          });
-      },
-    );
-  };
   const updateEnvironmentField = (field: ProviderEnvironmentField, value: string) => {
     updateEnvironment(nextProviderEnvironmentWithFieldValue(instance.environment, field, value));
-    shareEnvironmentField(field, value);
   };
   const updateEnvironmentFieldSecret = (
     field: ProviderEnvironmentField,
@@ -1081,7 +1064,6 @@ export function ProviderInstanceCard({
   };
   const removeEnvironmentField = (field: ProviderEnvironmentField) => {
     updateEnvironment(providerEnvironmentWithoutNames(instance.environment, new Set([field.name])));
-    shareEnvironmentField(field, "");
   };
 
   const titleIconNode = (

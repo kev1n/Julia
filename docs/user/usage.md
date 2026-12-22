@@ -53,8 +53,7 @@ Open **Settings → Providers → Usage providers → Add hub**, choose the envi
 To send agent requests through the hub, point a provider instance at it: for Claude, set `ANTHROPIC_BASE_URL` to the hub's address and `ANTHROPIC_AUTH_TOKEN` to its client key in the instance's environment variables; for Codex, add a `cliproxy` model provider with `base_url="<hub>/v1"` in its launch arguments ([example](../../README.md#pooling-accounts)). Then choose the hub under **Usage from hub** in that instance's settings. T3 Code offers the link when the instance's base URL matches a hub, but links nothing until you choose it. A linked instance:
 
 - reports the hub's accounts for its provider instead of this machine's login;
-- ranks in Auto account choice by the hub's best account, judged by its tightest window (90% session / 10% week counts as 10%);
-- counts as out of usage when every hub account for that provider is used up, or the hub lists none;
+- counts as out of usage when every hub account for that provider has less than 5% left in one of its limits or is cooling down. New threads whose default model runs on it then start on your **Fallback model** (**Settings → Threads**), if you set one;
 - counts as unknown while the hub cannot be read.
 
 ## Connect an HTTP quota source

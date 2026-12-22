@@ -58,7 +58,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
-import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
@@ -437,32 +436,19 @@ function ThreadSettingsSessionProvider(
     const currentSettings = currentConfig?.settings;
     if (!currentSettings) return;
     const providers = serverConfigForCwd(currentConfig, props.cwd)?.providers ?? [];
+    const row = { provider: option.selection.instanceId, model: option.slug };
     const favorites = resolveModelPreferences(currentSettings, {
       favorites: legacyFavorites,
     }).favorites;
-    // Fork: a favorite covers every account that offers the same model.
-    const compatible = providerGroups
-      .flatMap((group) => group.models)
-      .filter(
-        (model) =>
-          model.providerDriver === option.providerDriver &&
-          model.slug === option.slug &&
-          (option.providerDriver !== "acpRegistry" || model.providerKey === option.providerKey),
-      );
-    const rows = (
-      compatible.some((model) => model.key === option.key) ? compatible : [...compatible, option]
-    ).map((target) => ({ provider: target.selection.instanceId, model: target.slug }));
     const key = JSON.stringify([environmentId, option.selection.instanceId, option.slug]);
     const previous = pendingFavorites.current.get(key);
     const previousFavorite =
       previous && (previous.pending || previous.settings.favorites === currentSettings.favorites)
         ? previous.favorite
-        : favorites.some((favorite) =>
-            rows.some(
-              (row) =>
-                favorite.provider === row.provider &&
-                resolveModelFavoriteSlug(providers, favorite) === row.model,
-            ),
+        : favorites.some(
+            (favorite) =>
+              favorite.provider === row.provider &&
+              resolveModelFavoriteSlug(providers, favorite) === row.model,
           );
     const pending = { favorite: !previousFavorite, settings: currentSettings, pending: true };
     pendingFavorites.current.set(key, pending);
@@ -472,9 +458,7 @@ function ThreadSettingsSessionProvider(
       environmentId: environmentId,
       input: {
         patch: {
-          setModelFavorites: rows.flatMap((row) =>
-            modelFavoriteChanges(providers, favorites, row, pending.favorite),
-          ),
+          setModelFavorites: modelFavoriteChanges(providers, favorites, row, pending.favorite),
           ...(currentSettings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
         },
       },
@@ -1147,12 +1131,6 @@ function ThreadSettingsMainContent(props: {
             {item.group?.providerLabel ??
               gt({ context: "section heading for favorite models" })`Favorites`}
           </Text>
-          {/* Fork (Owner): the provider's plan and limits left. */}
-          {item.group?.providerDetail ? (
-            <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">
-              {item.group.providerDetail}
-            </Text>
-          ) : null}
         </View>
       );
     }
@@ -1253,12 +1231,6 @@ const ThreadSettingsPickerStack = createNativeStackNavigator<{ ThreadSettingsMod
 function ThreadSettingsModelsScreen() {
   const gt = useGT();
   const session = useThreadSettingsSession();
-  // Fork: the machine this thread runs on, under the sheet title.
-  const { savedConnectionsById } = useSavedRemoteConnections();
-  const machineLabel = session.environmentId
-    ? savedConnectionsById[session.environmentId]?.environmentLabel
-    : undefined;
-  const machineSubtitle = machineLabel ? gt`Runs on ${{ machine: machineLabel }}` : undefined;
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const overlap = useBarOverlap();
@@ -1275,7 +1247,6 @@ function ThreadSettingsModelsScreen() {
     <>
       <AppBar
         title=""
-        subtitle={machineSubtitle}
         onBack={() => navigation.goBack()}
         search={search}
         hideBarWithBottomSearch

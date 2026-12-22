@@ -8,6 +8,7 @@ import {
   type ServerProvider,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
+import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -108,6 +109,16 @@ it.effect("server-side choosers read a linked instance's hub usage, not its logi
     const listed = yield* registry.getProviders;
     // The hub's only account is used up, so the proxy instance is limited and work moves.
     expect(accountWithLimitLeft(PROXY, listed, NOW).instanceId).toBe("direct");
+    // New threads read the same answer: they start on the fallback model.
+    const fallback = { ...PROXY, instanceId: ProviderInstanceId.make("direct") };
+    expect(
+      resolveNewThreadModelSelection({
+        defaultSelection: PROXY,
+        fallbackSelection: fallback,
+        providers: listed,
+        now: NOW,
+      }).selection,
+    ).toEqual(fallback);
     expect(listed[1]).toBe(providers[1]);
   }),
 );

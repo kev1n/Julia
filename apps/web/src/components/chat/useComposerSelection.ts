@@ -135,7 +135,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const onProviderModelSelect = (
     instanceId: ProviderInstanceId,
     model: string,
-    options?: { focusComposer?: boolean; automatic?: boolean },
+    options?: { focusComposer?: boolean },
   ) => {
     if (!activeThread) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
@@ -240,10 +240,10 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       return;
     }
     setComposerDraftModelSelection(composerDraftTarget, nextModelSelection, {
-      explicit: options?.automatic !== true,
+      explicit: true,
       replaceOptions: true,
     });
-    if (!options?.automatic) setStickyComposerModelSelection(nextModelSelection);
+    setStickyComposerModelSelection(nextModelSelection);
     if (!isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
     if (options?.focusComposer !== false) scheduleComposerFocus();
   };

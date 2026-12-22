@@ -33,7 +33,7 @@ export function claudeTierMultiplier(rateLimitTier: unknown): string | null {
   return /_(\d+)x$/i.exec(rateLimitTier.trim())?.[1] ?? null;
 }
 
-/** A Max plan + tier `20` → `max20`, which the provider already labels "Max 20x". */
+/** A Max plan + tier `20` → `max20`, which the provider already labels "Ultra". */
 export function withClaudeTier(
   subscriptionType: string | undefined,
   multiplier: string | null,
