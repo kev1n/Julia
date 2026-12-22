@@ -679,6 +679,13 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   says the machine keeps its own preference.
 - `packages/contracts/src/settings.ts` (again): `autoWeight`, null by default (the machine kind's
   default: laptops 0, others 50).
+- `packages/contracts/src/settings.ts` (again): automatic settling is off by default
+  (`sidebarAutoSettleAfterDays` null, `sidebarAutoSettleOnMerge` false);
+  `apps/server/integration/wireTransferBenchmark.integration.test.ts` turns it on for its settings edit.
+- `apps/server/src/orchestration-v2/ThreadSettlementService.ts`: `maySettleByItself` drops the
+  threads that must not settle while it is off (Deviations); test in `ThreadSettlementService.test.ts`.
+  `Orchestrator.ts`: `thread.auto-settle` also waits for a usage-limited subagent's reserved retry;
+  test in `DelegatedCompletionDelivery.test.ts`.
 - `apps/web/src/components/EnvironmentMachineIcon.tsx`: looks up a picture before T3's icon.
 - `apps/web/src/components/settings/EnvironmentRow.tsx`: environment lists draw the picture
   large enough to read.
@@ -1143,6 +1150,12 @@ Each series is independent of the packaging and tooling commits.
   sit under project headers, where group headings do not fit. `apps/web/src/components/sidebar/SidebarThreadGroup.tsx`
   and its sidebar test are removed; the phone, the server and the contracts keep groups, and
   `docs/user/thread-sidebar.md` describes them as phone-only.
+- No thread with a row of its own settles by itself (owner decision, 2026-10-11). Automatic
+  settling after days of inactivity or when a pull request merges is upstream's, off by default;
+  Settings > Threads turns it on, for one project too. Upstream settles two more kinds of thread
+  whatever those settings say, a thread whose run ended without a reply (a scheduled check that
+  found nothing) and a finished task delegated from a linked environment; on the fork both follow
+  the settings. Finished subagents, which only ever nest under a parent, still settle.
 - Limit failover names its tab on the source before sending the tab's first message. A crash between the two would leave a named tab that never starts, so the usage-limit
   sweep keeps such a source as a candidate until the tab's `<tab id>:continue` message exists,
   bounded like every failover by the limit's reset. That branch ignores the source's settled or

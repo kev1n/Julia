@@ -3519,8 +3519,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ...(threadKey === routeThreadKey
                 ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
                 : {}),
+              // Row menus leave Auto-settle to the thread title's menu, as upstream's do.
+              autoSettleEnabled: true,
               supports: {
                 settlement: configLoaded,
+                autoSettleOptOut: false,
                 snooze: configLoaded,
                 pinning: configLoaded,
                 titleRegeneration: configLoaded,

@@ -622,6 +622,28 @@ it.layer(
       }),
   );
 
+  it.effect(
+    "automatic settling waits for the pending retry, which would skip a settled child",
+    () =>
+      Effect.gen(function* () {
+        const child = yield* seed("capacity-auto-settle");
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const childThread = orchestrator
+          .getThreadProjection(child.childThreadId)
+          .pipe(Effect.map(({ thread }) => thread));
+        const refused = yield* orchestrator
+          .dispatch({
+            type: "thread.auto-settle",
+            commandId: CommandId.make("capacity-auto-settle"),
+            threadId: child.childThreadId,
+            snapshotAt: (yield* childThread).updatedAt,
+          })
+          .pipe(Effect.flip);
+        assert.equal(refused._tag, "OrchestratorDispatchError");
+        assert.isNull((yield* childThread).settledOverride);
+      }),
+  );
+
   it.effect("Stop cancels the pending retry and a stale continuation cannot start work", () =>
     Effect.gen(function* () {
       const child = yield* seed("capacity-stop");

@@ -408,10 +408,12 @@ export function SettingsThreadRowsRouteScreen() {
                   onArchiveThread={noop}
                   onPinThread={noop}
                   onUnpinThread={noop}
+                  onSetThreadAutoSettle={noop}
                   settlementSupported={false}
                   snoozeSupported={false}
                   snoozePresets={undefined}
                   pinningSupported={false}
+                  autoSettleOptOutSupported={false}
                   titleRegenerationSupported={false}
                   canOperateThread={false}
                   triageOnly={false}

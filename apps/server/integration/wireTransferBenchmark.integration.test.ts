@@ -1815,15 +1815,15 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
 
       // Single-field settings edit + subscribed client settingsPatched broadcast.
       const updatedSettings = yield* wsConfig.client[WS_METHODS.serverUpdateSettings]({
-        patch: { continueThreadsAfterServerUpdate: false },
+        patch: { sidebarAutoSettleOnMerge: true },
         sparseResult: true,
         settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
       }).pipe(Effect.orDie);
-      assert.isFalse(updatedSettings.continueThreadsAfterServerUpdate);
+      assert.isTrue(updatedSettings.sidebarAutoSettleOnMerge);
       const settingsEvent = yield* collectUntil(
         configQueue,
         (event) =>
-          event.type === "settingsPatched" && event.payload.set.continueThreadsAfterServerUpdate === false,
+          event.type === "settingsPatched" && event.payload.set.sidebarAutoSettleOnMerge === true,
       );
       assert.isAbove(settingsEvent.length, 0);
       yield* wsConfig.recorder.awaitFlushed;

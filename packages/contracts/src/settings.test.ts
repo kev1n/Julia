@@ -76,14 +76,6 @@ describe("storage cleanup settings", () => {
   });
 });
 
-describe("ServerSettings retired auto-settle keys", () => {
-  it("ignores them in old settings files and patches", () => {
-    const retired = { sidebarAutoSettleAfterDays: 3, sidebarAutoSettleOnMerge: true };
-    expect(decodeServerSettings(retired)).not.toHaveProperty("sidebarAutoSettleAfterDays");
-    expect(decodeServerSettingsPatch(retired)).not.toHaveProperty("sidebarAutoSettleOnMerge");
-  });
-});
-
 describe("ServerSettings secret providers", () => {
   it("stores a provider environment secret reference in a layout older builds still decode", () => {
     const providerInstances = (secret: unknown) => ({

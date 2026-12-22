@@ -53,6 +53,7 @@ import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orc
 import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
+  readEnvironmentSupportsAutoSettleOptOut,
   readThreadShell,
   readThreadShells,
   useProjects,
@@ -110,6 +111,7 @@ export function useThreadActionMenu(input: {
     unsnoozeThread,
     pinThread,
     confirmAndUnpinThread,
+    setThreadAutoSettle,
     archiveThread,
     deleteThread,
     markThreadUnread,
@@ -148,6 +150,7 @@ export function useThreadActionMenu(input: {
     const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
     const supports = {
       settlement: configLoaded,
+      autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
       snooze: configLoaded,
       pinning: configLoaded,
       titleRegeneration: configLoaded,
@@ -176,6 +179,7 @@ export function useThreadActionMenu(input: {
       isSettled: stripState
         ? stripState.isSettled
         : supports.settlement && thread.settledOverride === "settled",
+      autoSettleEnabled: thread.autoSettleDisabledAt == null,
       isSnoozed: stripState
         ? stripState.isSnoozed
         : supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
@@ -318,6 +322,12 @@ export function useThreadActionMenu(input: {
           );
           return;
         }
+        case "auto-settle:enabled":
+        case "auto-settle:disabled":
+          await reportFailure(m(msg("Failed to update auto-settle")), () =>
+            setThreadAutoSettle(threadRef, action === "auto-settle:enabled"),
+          );
+          return;
         case "rename":
           onStartRename?.();
           return;

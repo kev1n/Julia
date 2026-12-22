@@ -3,6 +3,9 @@ import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtim
 import {
   AuthSettingsWriteScope,
   BranchNamingMode,
+  DEFAULT_SERVER_SETTINGS,
+  MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type EnvironmentId,
   type ProjectScopedServerSettingKey,
@@ -13,7 +16,7 @@ import {
   type ThreadEnvMode,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
-import { msg, type Msg } from "gt-i18n";
+import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -25,8 +28,11 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { prompt } from "../../ui/uikit.ts";
 import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
@@ -34,7 +40,9 @@ import {
   useSettingsScopeFilter,
 } from "./EnvironmentPicker.tsx";
 import {
+  clampAutoSettleDays,
   managedSettingReason,
+  planAutoSettleSettingsSync,
   planMobileScopedSettingsClear,
   planServerSettingsWrites,
   resolveMobileSettingsTargets,
@@ -56,6 +64,8 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
     "defaultRuntimeMode",
     "responseStreamingMode",
     "enableAgentBrowserAccess",
+    "sidebarAutoSettleOnMerge",
+    "sidebarAutoSettleAfterDays",
   ],
   "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
   worktrees: [
@@ -168,9 +178,82 @@ const BRANCH_NAMING_MODES: Readonly<
   },
 };
 
+const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
+
 type BooleanSettingKey = {
   [K in keyof ServerSettings]-?: ServerSettings[K] extends boolean ? K : never;
 }[keyof ServerSettings];
+
+function AutoSettleDaysField(props: {
+  readonly value: number;
+  readonly disabled: boolean;
+  readonly onValueChange: (value: number) => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const canDecrease = !props.disabled && props.value > MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
+  const canIncrease = !props.disabled && props.value < MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
+  const label = m(
+    msg`${plural(
+      { count: props.value },
+      {
+        one: part`${{ count: props.value }} day`,
+        other: part`${{ count: props.value }} days`,
+      },
+    )}`,
+  );
+  const enterDays = async () => {
+    if (props.disabled) return;
+    const raw = await prompt({
+      title: m(msg("Days before auto-settle")),
+      initialValue: String(props.value),
+      confirmText: m(msg("Save")),
+    });
+    if (raw === undefined) return;
+    const parsed = Number(raw.trim());
+    if (!Number.isFinite(parsed)) return;
+    const clamped = clampAutoSettleDays(parsed);
+    if (clamped !== props.value) props.onValueChange(clamped);
+  };
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <Pressable
+        onPress={() => {
+          if (canDecrease) props.onValueChange(clampAutoSettleDays(props.value - 1));
+        }}
+        layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
+        style={{ background: theme.subtle, cornerRadius: 16, opacity: canDecrease ? 1 : 0.4 }}
+      >
+        <Icon name="minus" size={14} color={theme.foreground} />
+      </Pressable>
+      <Pressable
+        onPress={() => void enterDays()}
+        layout={{
+          minWidth: 72,
+          height: 32,
+          paddingLeft: 10,
+          paddingRight: 10,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+        style={{ background: theme.subtle, cornerRadius: 10, opacity: props.disabled ? 0.5 : 1 }}
+      >
+        <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
+          {label}
+        </Text>
+      </Pressable>
+      <Pressable
+        onPress={() => {
+          if (canIncrease) props.onValueChange(clampAutoSettleDays(props.value + 1));
+        }}
+        layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
+        style={{ background: theme.subtle, cornerRadius: 16, opacity: canIncrease ? 1 : 0.4 }}
+      >
+        <Icon name="plus" size={14} color={theme.foreground} />
+      </Pressable>
+    </View>
+  );
+}
 
 function BranchNamingSettings(props: {
   readonly mode: BranchNamingMode | null;
@@ -502,11 +585,27 @@ export function ServerSettingsScreen() {
       PAGE_PROJECT_KEYS[page].some((key) => target.sources[key] === "project"),
     );
 
-  const syncRef =
-    resolveMobileSettingsTargets(
-      selectedTargets.filter(supportsSharedSettingsSync),
-      projectMembers,
-    )[0] ?? null;
+  const autoSettleTargets = resolveMobileSettingsTargets(
+    selectedTargets.filter(supportsSharedSettingsSync),
+    projectMembers,
+  );
+  const autoSettleRef = autoSettleTargets[0] ?? null;
+  const autoSettleSync =
+    autoSettleRef === null
+      ? null
+      : planAutoSettleSettingsSync(
+          {
+            environmentId: autoSettleRef.environment.environmentId,
+            projectId: autoSettleRef.projectId,
+            settings: autoSettleRef.settings,
+          },
+          autoSettleTargets.map((target) => ({
+            environmentId: target.environment.environmentId,
+            projectId: target.projectId,
+            label: target.environment.label,
+            settings: target.settings,
+          })),
+        );
 
   const choices = <K extends keyof ServerSettings>(
     key: K,
@@ -555,6 +654,7 @@ export function ServerSettingsScreen() {
   };
 
   const firstTarget = selectedTargets[0] ?? null;
+  const afterDays = autoSettleRef?.settings.sidebarAutoSettleAfterDays ?? null;
 
   return (
     <View layout={{ flex: 1 }}>
@@ -615,7 +715,7 @@ export function ServerSettingsScreen() {
                 m(msg("Allow agents to use the in-app preview browser.")),
               )}
             </GroupedSection>
-            {!projectSelected && syncRef !== null ? (
+            {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
                 {toggle(
                   "autoResumeLimitedThreads",
@@ -635,6 +735,68 @@ export function ServerSettingsScreen() {
                     ),
                   ),
                 )}
+              </GroupedSection>
+            ) : null}
+            {autoSettleRef !== null ? (
+              <GroupedSection title={m(msg("Auto-settle"))}>
+                <ToggleRow
+                  title={m(msg("Auto-settle merged threads"))}
+                  value={autoSettleRef.settings.sidebarAutoSettleOnMerge}
+                  disabled={disabledFor("sidebarAutoSettleOnMerge")}
+                  onChange={(value) => write({ sidebarAutoSettleOnMerge: value })}
+                />
+                <ToggleRow
+                  title={m(msg("Auto-settle inactive threads"))}
+                  value={afterDays !== null}
+                  disabled={disabledFor("sidebarAutoSettleAfterDays")}
+                  onChange={(value) =>
+                    write({ sidebarAutoSettleAfterDays: value ? AUTO_SETTLE_DEFAULT_DAYS : null })
+                  }
+                />
+                {afterDays !== null ? (
+                  <View
+                    layout={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 12,
+                      minHeight: 52,
+                      paddingLeft: 18,
+                      paddingRight: 18,
+                      paddingTop: 8,
+                      paddingBottom: 8,
+                    }}
+                  >
+                    <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
+                      {m(msg("Inactive days"))}
+                    </Text>
+                    <AutoSettleDaysField
+                      value={afterDays}
+                      disabled={disabledFor("sidebarAutoSettleAfterDays")}
+                      onValueChange={(value) => write({ sidebarAutoSettleAfterDays: value })}
+                    />
+                  </View>
+                ) : null}
+              </GroupedSection>
+            ) : null}
+            {!pending && autoSettleSync !== null && autoSettleSync.mismatches.length > 0 ? (
+              <GroupedSection title={m(msg("Across environments"))}>
+                <View layout={{ gap: 10, padding: 18 }}>
+                  <Text fontSize={16} color={theme.foreground}>
+                    {m(msg("Auto-settle defaults differ"))}
+                  </Text>
+                  <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+                    {autoSettleSync.mismatches.map((mismatch) => mismatch.label).join(", ")}
+                  </Text>
+                  <Button
+                    label={m(msg("Apply auto-settle defaults"))}
+                    tone="secondary"
+                    disabled={
+                      disabledFor("sidebarAutoSettleOnMerge") ||
+                      disabledFor("sidebarAutoSettleAfterDays")
+                    }
+                    onPress={() => write(autoSettleSync.patch)}
+                  />
+                </View>
               </GroupedSection>
             ) : null}
           </>

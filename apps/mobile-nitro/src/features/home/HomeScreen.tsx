@@ -1110,6 +1110,8 @@ function ChatsContent() {
         snoozeSupported: snoozeEnvironmentIds.has(environmentId),
         snoozePresets: listEnvironments.snoozePresetsByEnvironmentId.get(environmentId),
         pinningSupported: listEnvironments.pinningEnvironmentIds.has(environmentId),
+        autoSettleOptOutSupported:
+          listEnvironments.autoSettleOptOutEnvironmentIds.has(environmentId),
         titleRegenerationSupported:
           listEnvironments.titleRegenerationEnvironmentIds.has(environmentId),
         reorderSupported: pinned
