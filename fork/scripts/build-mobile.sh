@@ -14,6 +14,8 @@
 #   android/<runtime>/updates/<update id>/...         an exported bundle and its assets
 #   android/<runtime>/manifest.json                   the newest update for that binary
 #   <apk>.apk                                         the newest APK (the install link)
+#   latest.json                                       the newest runtime and its APK's address, for
+#                                                     an installed app that updates no longer reach
 set -euo pipefail
 # mobile_package, mobile_scheme, mobile_apk_name, mobile_keystore, mobile_keystore_pass
 . "$(dirname "$0")/fork.env"
@@ -119,7 +121,7 @@ PY
 }
 
 publish() {
-  local stage published rv id dst
+  local stage published rv id dst apk
   stage=$(stage_dir "$1")
   published=$2
   rv=$(cat "$stage/runtime-version")
@@ -135,6 +137,10 @@ publish() {
   cp "$stage/manifest.json" "$dst/manifest.json.partial"
   mv -f "$dst/manifest.json.partial" "$dst/manifest.json"
   echo "mobile: published update $id for $rv"
+  apk=$(ls -1t "$dst"/*.apk | head -1)
+  printf '{"runtimeVersion": "%s", "apk": "%s"}\n' "$rv" "$artifacts_url/mobile/${apk#"$published"/}" \
+    > "$published/latest.json.partial"
+  mv -f "$published/latest.json.partial" "$published/latest.json"
   # Keep this update and the one before it, and the two newest binaries, as sync.sh
   # keeps the two newest server builds.
   ls -1dt "$dst/updates"/*/ | tail -n +3 | xargs rm -rf

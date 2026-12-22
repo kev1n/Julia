@@ -54,6 +54,7 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
+import { NewAppNotice } from "../../fork/NewAppNotice";
 
 export function HomeRouteScreen() {
   const gt = useGT();
@@ -228,6 +229,8 @@ export function HomeRouteScreen() {
           ),
         }}
       />
+
+      <NewAppNotice />
 
       <HomeScreen
         bulkActions={threadListActions}

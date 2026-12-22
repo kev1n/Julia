@@ -483,10 +483,13 @@ sync.sh ─▶ build-mobile.sh build: runtime = fingerprint of apps/mobile (expo
            always ─▶ expo export (Hermes bundle + assets) + manifest.json (id = hash of the files)
         ─▶ build-mobile.sh publish ─▶ ~/t3-fork/out/mobile/android/<runtime>/
                                        updates/<id>/..., manifest.json (written last), *.apk
+                                      ~/t3-fork/out/mobile/latest.json (newest runtime, its APK)
 phone, every launch ── GET /mobile/manifest  (expo-platform, expo-runtime-version headers) ──▶
         artifacts-server.py: that runtime's manifest.json, or 204 = no update
         newer id ─▶ download in the background; T3's own update flow applies it at the next
         backgrounding (or asks, if the app stays in front)
+phone, every launch and return to the front ── GET /mobile/latest.json ──▶
+        another runtime than its own ─▶ the notice with Install
 ```
 
 The app's package, scheme and update URL are passed to `app.config.ts` by `build-mobile.sh`
@@ -494,10 +497,13 @@ The app's package, scheme and update URL are passed to `app.config.ts` by `build
 `T3CODE_MOBILE_UPDATES_URL`, applied by `withForkConfig`); they are part of the native
 fingerprint, so changing one needs a new APK. When an upstream release changes native code
 the fingerprint changes: the sync builds a new APK (Gradle took 7 minutes cold and 3m20s with its
-cache on one build Mac; a JavaScript-only update is an export of about a minute), the installed app keeps its
-last update, and the sync opens (or comments on) the issue **"Install the new phone app build"**
-on your fork's repository with the link. Install it once on the phone; the APK is signed with the
-same key, so it installs over the old one and keeps the pairings.
+cache on one build Mac; a JavaScript-only update is an export of about a minute), and no update
+reaches the installed app any more. The app says so itself: above the phone's thread list (not in a
+tablet's two columns) it shows **A new version of Julia is ready.** with **Install**, which opens
+the APK's address. Dismissing it lasts until the next start, and without a connection to the build
+Mac there is no notice. The sync also opens (or comments on) the issue **"Install the new phone app
+build"** on your fork's repository with the link. Install it once on the phone; the APK is signed
+with the same key, so it installs over the old one and keeps the pairings.
 
 - Install link: `<artifacts_url>/mobile/<mobile_apk_name>.apk` (Android asks once to allow
   installs from the browser). Pair: on a Mac, `t3 pair` (or `t3 pair --tailscale`), then in the
@@ -765,6 +771,7 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `machine:"auto"`, light work in native subagents, and a named machine only when the user names
   one or the task needs it.
 - `apps/mobile/app.config.ts`: `withForkConfig(config)` (identity and update URL, only with `T3CODE_MOBILE_FORK=1`).
+- `apps/mobile/src/features/home/HomeRouteScreen.tsx`: the notice of a new app version above the thread list.
 - `apps/mobile/src/components/EnvironmentMachineSymbol.tsx`: looks up a machine picture before T3's glyph.
 - `apps/mobile/src/features/usage/UsageLimitsPooled.tsx`: the Use now / Resets next marks under each account.
 - `apps/mobile/src/features/usage/UsageRouteScreen.tsx`: the Machines tab (no pull to refresh; it is live).
