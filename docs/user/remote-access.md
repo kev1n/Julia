@@ -62,17 +62,6 @@ On web and desktop with 2+ connected machines, enable **Settings → Environment
 
 T3 Code learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. While another machine is connected or connecting, mobile loads without waiting for it and does not report it as failing to connect. Load balancing picks it only when no other machine can take the thread, also while it is online. There is no setting.
 
-### Move an existing thread to another machine
-
-After the current turn finishes, choose another machine under **Run on** in the
-composer or thread details. On mobile, open **Thread settings → Run on**. The
-other machine must be connected and have the same project and model available.
-
-The move carries the branch, uncommitted files and recent conversation into a
-new thread on the destination, and closes the source thread. Provider-native
-session state and attachments do not move. To move back, use **Run on** in the
-new thread after its turn finishes.
-
 ## Desktop-managed SSH
 
 In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). T3 Code downloads its runtime to `~/.t3/runtime` on the Linux or Apple Silicon macOS host, starts or reuses a server, and manages port forwarding automatically.
@@ -119,7 +108,7 @@ Open a delegated task or thread link on a linked machine to follow it live (read
 
 ### Continue a thread on another machine
 
-A thread can move to a linked machine with its conversation and its code: commits you have not pushed, uncommitted edits and new files. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.
+A thread can move to a linked machine with its conversation and its code: commits you have not pushed, uncommitted edits and new files. On web and desktop, pick the machine under **Run on** in the thread details. On mobile, choose **Continue on another machine** from the thread's long-press menu or the command palette, then pick the machine. The thread has to be idle.
 
 You can also tell the agent to move it, for example "I need to wrap up, move this to my VPS". The agent can only ask: a card in the thread lets you pick the machine and confirm, or decline. Once you accept, the agent finishes its reply, then the thread moves and picks up where it said it would. Sending a message before then cancels the move.
 

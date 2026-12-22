@@ -50,7 +50,6 @@ import {
   ThreadHandoffRow,
   ThreadModelSwitchDivider,
 } from "./thread-handoff-row";
-import { isMoveMessage, MovedThreadDivider } from "../../fork/MovedThreadDivider";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
 import { LinkRequestCard } from "./LinkRequestCard";
@@ -2538,17 +2537,6 @@ function renderFeedEntry(
           icon="arrow.down.right.and.arrow.up.left"
           iconColor={iconSubtleColor}
           active={active}
-        />
-      );
-    }
-    if (isUser && isMoveMessage(message.text)) {
-      const rowId = `moved:${message.id}`;
-      return (
-        <MovedThreadDivider
-          text={message.text}
-          iconColor={iconSubtleColor}
-          expanded={props.expandedWorkRows[rowId] ?? false}
-          onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
         />
       );
     }

@@ -5414,7 +5414,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         workspaceRoot: SCRATCH_ROOT,
       });
     }
-    const createThread = (suffix: string, worktreePath: string) =>
+    const createThread = (suffix: string, worktreePath: string, chatGroupId?: ThreadId) =>
       orchestrator
         .dispatch({
           type: "thread.create",
@@ -5429,6 +5429,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
           interactionMode: "default",
           branch: null,
           worktreePath,
+          ...(chatGroupId === undefined ? {} : { chatGroupId }),
         })
         .pipe(Effect.as(ThreadId.make(`promotion-${name}-${suffix}`)));
     return { folder, createThread };
@@ -5546,6 +5547,93 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
 
       const error = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
       assert.match(error.message, /Finish or stop/);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("moves a thread's chat tabs together, so one settle settles them all", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const createProject = Effect.fn(function* (name: string) {
+        const projectId = ProjectId.make(`move-tabs-${name}`);
+        yield* projects.create({
+          commandId: CommandId.make(`move-tabs-${name}-create`),
+          projectId,
+          title: name,
+          workspaceRoot: yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-move-tabs-" }),
+        });
+        return projectId;
+      });
+      const projectId = yield* createProject("destination");
+      const otherProjectId = yield* createProject("other");
+      const { folder, createThread } = yield* setup("move-tabs");
+      const first = yield* createThread("first", folder);
+      const second = yield* createThread("second", folder, first);
+      const { task } = yield* tasks.upsert({
+        id: ScheduledTaskId.make("move-tabs-bound"),
+        title: "Bound",
+        prompt: "Check in",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: SCRATCH_PROJECT_ID,
+        threadId: second,
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      yield* workspace.moveWorkspace({ threadId: first, target: { type: "project", projectId } });
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("move-tabs-settle"),
+        threadId: first,
+      });
+      for (const id of [first, second]) {
+        const shell = yield* shellOf(id);
+        assert.equal(shell?.projectId, projectId);
+        assert.isNull(shell?.worktreePath);
+        assert.equal(shell?.settledOverride, "settled");
+      }
+      const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
+      assert.equal(saved?.projectId, projectId);
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("move-tabs-send"),
+        threadId: second,
+        messageId: MessageId.make("move-tabs-send"),
+        text: "Keep working.",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      // No project makes a folder for the thread, so its refusal has to come before that.
+      const early = yield* workspace
+        .moveWorkspace({ threadId: first, target: { type: "scratch" } })
+        .pipe(Effect.flip);
+      assert.equal(early.message, `"move-tabs second" is still working. Finish or stop it first.`);
+      const locked = yield* orchestrator
+        .dispatch({
+          type: "thread.workspace.move",
+          commandId: CommandId.make("move-tabs-busy"),
+          threadId: first,
+          projectId: otherProjectId,
+          worktreePath: null,
+          expectedProjectId: projectId,
+          expectedWorktreePath: null,
+        })
+        .pipe(Effect.flip);
+      assert.include(String(locked.cause), `Tab "move-tabs second": Finish or stop`);
+      assert.equal((yield* shellOf(first))?.projectId, projectId);
+      assert.equal((yield* shellOf(second))?.projectId, projectId);
     }).pipe(Effect.scoped),
   );
 

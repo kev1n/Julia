@@ -54,7 +54,6 @@ import {
 import { Button, InlineButton } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
-import { isMoveMessage, MovedThreadDivider } from "../../fork/moveThread/MovedThreadDivider";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -345,8 +344,6 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
         fromEnvironmentId={row.message.linkedSender?.environmentId ?? null}
         toEnvironmentId={ctx.activeThreadEnvironmentId}
       />
-    ) : isMoveMessage(row.message.text) ? (
-      <MovedThreadDivider text={row.message.text} />
     ) : null;
   return (
     <>

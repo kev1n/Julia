@@ -323,6 +323,24 @@ const make = Effect.gen(function* () {
         }
         return { projectId, cwd: repaired.workspaceRoot };
       }
+      // Fork: a move to a project takes the thread's other chat tabs along, in the same command. A
+      // busy one refuses it here, before a No project folder is made for it.
+      const siblingIds =
+        target.type === "project" || projectId !== thread.projectId
+          ? yield* threads
+              .liveStripSiblingsForThread(threadId)
+              .pipe(Effect.mapError(fail("Could not read the thread's tabs.")))
+          : [];
+      for (const siblingId of siblingIds) {
+        const sibling = yield* threads
+          .getThreadShell(siblingId)
+          .pipe(Effect.mapError(fail("Could not read the thread's tabs.")));
+        if (sibling !== null && sibling.activeRunId !== null) {
+          return yield* new ThreadWorkspaceError({
+            reason: `"${sibling.title}" is still working. Finish or stop it first.`,
+          });
+        }
+      }
       let worktreePath: string | null = null;
       if (directoryTarget?.type === "directory") {
         worktreePath = yield* fileSystem
@@ -376,7 +394,7 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.mapError(workspaceFailure("Could not change the thread's workspace.")));
           yield* scheduledTasks
-            .moveThreadTasks({ threadIds: [threadId], projectId })
+            .moveThreadTasks({ threadIds: [threadId, ...siblingIds], projectId })
             .pipe(
               Effect.mapError(
                 fail(

@@ -568,6 +568,10 @@ export interface OrchestratorV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
+  /** Fork: the other live chat tabs of a thread, which its strip commands take along. */
+  readonly liveStripSiblingsForThread: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorProjectionError>;
   readonly awaitActiveSteerDelivery: (threadId: ThreadId) => Effect.Effect<void>;
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
@@ -5068,7 +5072,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-    origin: "direct" | "side-chat" | "auto-settle" = "direct",
+    origin: "direct" | "side-chat" | "auto-settle" | "chat-tab" = "direct",
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -5419,7 +5423,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     let workspaceChanged = false;
     if (command.type === "thread.workspace.move") {
-      yield* refuseMovedThread(command, thread.handoff);
+      // Fork: the read-only copy of a tab that went to another machine still follows its strip.
+      if (origin !== "chat-tab" || thread.handoff?.state !== "departed") {
+        yield* refuseMovedThread(command, thread.handoff);
+      }
       const reject = (cause: string) =>
         new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -18767,6 +18774,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         break;
       }
+      case "thread.workspace.move": {
+        yield* dispatchThreadMutation(command, events, effects);
+        for (const siblingId of stripSiblingIds) {
+          const sibling = yield* findThread(siblingId);
+          if (sibling === null || sibling.deletedAt !== null || sibling.archivedAt !== null) {
+            continue;
+          }
+          yield* dispatchThreadMutation(
+            {
+              ...command,
+              commandId: CommandId.make(`${command.commandId}:tab:${siblingId}`),
+              threadId: siblingId,
+              expectedProjectId: sibling.projectId,
+              expectedWorktreePath: sibling.worktreePath,
+            },
+            events,
+            effects,
+            "chat-tab",
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: `Tab "${sibling.title}": ${userFacingDispatchErrorMessage(cause) ?? cause.message}`,
+                }),
+            ),
+          );
+        }
+        break;
+      }
       case "thread.tag.set":
       case "thread.group.set":
       case "thread.tool-overrides.set":
@@ -18779,7 +18817,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pull-request.watch":
       case "thread.pull-request.sync":
       case "thread.title.regeneration.complete":
-      case "thread.workspace.move":
       case "thread.runtime-mode.set":
       case "thread.interaction-mode.set":
       case "thread.model-selection.set":
@@ -19640,7 +19677,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.pin" ||
       command.type === "thread.unpin" ||
       command.type === "thread.pin.reorder" ||
-      command.type === "thread.active.reorder"
+      command.type === "thread.active.reorder" ||
+      // Moving to a project takes the whole strip; picking a folder is about the one tab.
+      (command.type === "thread.workspace.move" &&
+        (command.projectId !== command.expectedProjectId ||
+          (command.worktreePath === null && command.expectedWorktreePath !== null)))
     ) {
       const siblingIds = yield* liveStripSiblingsForThread(command.threadId);
       return yield* withSortedThreadLocks(
@@ -20532,6 +20573,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
     getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture,
+    liveStripSiblingsForThread,
     awaitActiveSteerDelivery,
     listAppOwnedChildThreadIds: Effect.fn("OrchestratorV2.listAppOwnedChildThreadIds")(
       function (threadId) {

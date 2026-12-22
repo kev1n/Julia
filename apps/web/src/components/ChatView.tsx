@@ -55,7 +55,6 @@ import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import { useThreadHistoryBanner } from "../fork/threadHistory/useThreadHistoryBanner";
-import { useMovedThreadSendBlockReason } from "../fork/moveThread/movedThreads";
 import { useComposerAutoAccount } from "../fork/autoPlacement/useAutoAccount";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
@@ -1642,12 +1641,8 @@ export default function ChatView(props: ChatViewProps) {
     activeEnvironmentUnavailable,
     activeEnvironmentUnavailableState,
     activeThreadEnvironmentId: activeThread?.environmentId ?? null,
-    movedThreadRef: isServerThread ? activeThreadRef : null,
   });
   const threadHistoryBanner = useThreadHistoryBanner(isServerThread ? activeThreadRef : null);
-  const movedThreadSendBlockReason = useMovedThreadSendBlockReason(
-    isServerThread ? activeThreadRef : null,
-  );
   const systemComposerBannerItems = threadHistoryBanner
     ? [...machineComposerBannerItems, threadHistoryBanner]
     : machineComposerBannerItems;
@@ -4486,8 +4481,7 @@ export default function ChatView(props: ChatViewProps) {
                                 sendDisabledReason={
                                   !canOperateThread
                                     ? gt`This connection cannot change threads.`
-                                    : (movedThreadSendBlockReason ??
-                                      (missingWorkspace && !queuedRunEdit.isEditing
+                                    : ((missingWorkspace && !queuedRunEdit.isEditing
                                         ? gt`Workspace folder missing`
                                         : null) ??
                                       threadHandoffSendBlockReason(activeThreadShell, messages) ??

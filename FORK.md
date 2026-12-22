@@ -131,43 +131,30 @@ same tab on its Usage screen, drawn from the same `machineCards.ts`.
 
 Wherever a machine is picked, each machine also shows those numbers on one line
 (`CPU 8% · Mem 9.6/16 GB · Disk 107/245 GB`, `machineSummary` in `machineCards.ts`): the
-composer's machine menu (under each machine; the Auto option keeps its own text), Move to another
-machine in the command palette, and the phone's new task Environment picker, each polled every 5
+composer's machine menu, for a new thread and for a started one (under each machine; the Auto
+option keeps its own text), and the phone's new task Environment picker, each polled every 5
 seconds only while that menu or screen is open (`MachineUsageLine.tsx`, `useMachineSummaries`).
-The thread title menu is a native menu that cannot change once shown, so its Move items carry the
-line as read when the menu opens (asked again unless the client holds a snapshot from the last
-5 seconds).
 
-**Move to another machine** (`apps/web/src/fork/moveThread/`, `apps/server/src/fork/moveThread.ts`).
-Existing threads can change machine from **Run on** in the composer or thread details,
-or **Thread settings → Run on** on the phone. The thread title menu and command palette
-keep their move actions. Destinations need the same repository and subdirectory and the
-current provider/model; sidebar grouping does not affect eligibility. Active turns must
-finish or be stopped first. The transfer and handoff are shared in
-`packages/client-runtime/src/threadMove.ts`. The
-branch travels machine to machine over the fleet channel (below), never through GitHub or any
-other git remote, in every direction, laptops included:
+**Move to another machine** (`apps/web/src/fork/machines/useMoveMachines.ts`). The move is
+upstream's (`apps/server/src/peer/handoff/`): over a link between the two machines, with the
+conversation, the branch and uncommitted changes, leaving a read-only copy behind. The fork only
+chooses where it starts (owner decision, 2026-12-21), which on web and desktop is two places:
 
-```
-client ── fork.moveReceive (WS RPC) ──▶ target server
-target ── POST <source>/fork/fleet/move/pack  {worktree, branch, the target's ref tips} ──▶ source
-source: git add -A; commit "WIP: move to <machine>" (--no-verify) if anything is uncommitted;
-        answer with `git bundle` of the branch minus every commit the target already has
-target: git bundle unbundle into the project checkout (no ref changes); branch name = the
-        source's, or <branch>-2, -3... when the target already has that branch
-client: start a thread on the target in a new worktree on that branch from the moved commit
-```
+- the machine picker (**Run on**) in the thread details and under the message box. In a started
+  thread it lists the other connected machines, and choosing one opens upstream's dialog with that
+  machine picked. The one under the message box shows in started threads only while Settings >
+  Appearance > Composer context is on.
+- asking the agent, which shows upstream's card (`t3_thread_handoff`).
 
-The new thread runs on the same model and the account Auto would use there.
-Its first message carries the conversation: the original request plus the most recent messages
-within T3's portable-handoff budget (16,000 bytes, `T3CODE_CONTEXT_HANDOFF_TOKEN_CAP`'s
-default). The app opens the new thread once the target's thread list has it (a thread route
-whose thread is unknown redirects to an empty new draft). The source thread is renamed
-`Moved to <machine> · <title>`, settled, and shows a
-banner with **Open**. Threads that are working, or that run in the project checkout instead of
-their own worktree branch, are refused (the source server checks too), so a shared branch such as
-main is never committed to. A move needs the fleet hub's index to find the source machine's URL;
-the uncommitted work arrives on the target committed, as the latest commit.
+The title menu, the sidebar's right-click menu and the command palette leave upstream's entry out;
+the phone keeps it. The dialog and the server say what stands in the way (no link, no project, a
+running turn).
+
+**Move to project moves the whole chat.** Upstream's Move to project changes one thread, which
+would leave a chat's other tabs behind in the old project, where settling the chat no longer
+reaches them. On the fork every tab goes in one command, under the locks and with the sibling
+search that settling uses, and a tab that is still working refuses the move by its title before
+anything changes. Choosing a folder inside the thread's project is still about the one tab.
 
 **Machine names** (`apps/server/src/fork/environmentLabel.ts`). A one-line file
 `~/.t3/userdata/environment-label` names the environment for every client (`laptop`, `studio-a`,
@@ -637,7 +624,7 @@ branch and the rest of the message are still checked.
 ### Per-machine server files (`~/.t3/userdata/`)
 
 - `environment-label`: one line, the machine's short name for every client (Machine names).
-- `fork-fleet.json` (mode 600): fleet awareness, moves and remote subagents.
+- `fork-fleet.json` (mode 600): fleet awareness and remote subagents.
   `{"hubUrl", "selfUrl", "secret", "hub": true only on the hub}`.
   `hubUrl` and `secret` are the same on every machine; `selfUrl` is the machine's own URL as the
   others reach it. Generate the secret once (`openssl rand -hex 32`). Without the file the fleet is
@@ -693,11 +680,15 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   completed; `apps/web/src/components/ChatView.tsx` hides its recovery banner;
   `apps/web/src/components/ThreadNotificationCoordinator.tsx` delays the limit alert.
 - `apps/web/src/components/ChatView.tsx`: Auto's candidates, rule and hook (replacing upstream's
-  weighted balance), the Auto account, the Auto chip text and tooltip; the moved-thread banner.
+  weighted balance), the Auto account, the Auto chip text and tooltip.
 - `apps/web/src/components/BranchToolbar.tsx`, `apps/web/src/components/BranchToolbarEnvironmentSelector.tsx`:
   an optional tooltip text for the Auto chip (`autoEnvironmentDetail`); each machine in their
   menus (the composer's combined Run on / Workspace menu and the machine-only select) shows its
-  usage line (`MachineUsageLine`).
+  usage line (`MachineUsageLine`). `BranchToolbar.tsx`: under the message box a started thread
+  picks among `useMoveMachines`, and a pick opens upstream's move dialog.
+- `apps/web/src/components/chat/threadOverlayRetention.ts`, `ThreadHandoffDialog.tsx`: the dialog
+  opens with the picked machine, says when that machine has no link yet, and never picks another
+  one in its place.
 - `apps/web/src/components/settings/LoadBalancingSettings.tsx`: laptops show as Manual only by
   default; describes the fork rule; each machine's preference is read from and written to its own
   server settings (`autoWeight`) instead of the client's `loadBalancingWeights`, which the fork no
@@ -714,14 +705,15 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   Machines tab (an option without a shortcut; period and refresh disabled as for Limits).
 - `apps/web/src/components/settings/KeybindingsSettings.logic.ts`: skips a Usage option without a
   shortcut when ordering Usage bindings.
-- `apps/web/src/hooks/useThreadActionMenu.ts`: adds the Move items to the thread menu (awaited,
-  since they read each machine's usage as the menu opens).
-- `packages/contracts/src/rpc.ts`, `packages/contracts/src/index.ts`: the `fork.moveReceive` RPC
-  (schemas in `packages/contracts/src/forkMoveThread.ts`).
-- `apps/server/src/auth/RpcAuthorization.ts`: `fork.moveReceive` needs the orchestration operate scope.
-- `apps/server/src/ws.ts`: the `fork.moveReceive` handler (calls `fork/moveThread.ts`).
-- `apps/web/src/components/CommandPalette.tsx`: the same Move choices in the command palette, each
-  with its usage line as the description.
+- `apps/web/src/hooks/useThreadActionMenu.ts` (the title menu and the command palette),
+  `Sidebar.tsx`: leave out upstream's Continue on another machine;
+  `scripts/scenarios/handoff-picks-project-on-linked-machine.e2e.ts` starts the move from the
+  machine picker instead.
+- `apps/server/src/orchestration-v2/Orchestrator.ts`: `thread.workspace.move` to a project takes
+  the thread's other chat tabs along, and names the tab that refuses;
+  `apps/server/src/project/ThreadWorkspaceService.ts`: checks the tabs before it makes a folder,
+  and moves their scheduled tasks (`liveStripSiblingsForThread`, through
+  `ThreadManagementService.ts`); test in `runtimeLayer.test.ts`.
 - `apps/desktop/src/main.ts`: imports `fork/keychain.ts` first (see Keychain).
 - `apps/desktop/src/app/DesktopStatePaths.ts`: the fork app's state directory.
 - `apps/desktop/src/app/DesktopUserData.ts`: the fork app's Electron profile directory.
@@ -885,16 +877,15 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
 
 Commit series on the fork branch (oldest first), one series per feature so each can be dropped or
 proposed on its own: free disk + Auto (2 commits), pictures (1), Claude tier + Usage by account
-(2; Usage reuses Auto's `chooseAutoAccount`), move to another machine (1; reuses Auto's rules),
-machine names (1), fleet awareness (1), packaging (1), tooling (2), this file (1), then move over
-the fleet instead of GitHub (1; the move feature now depends on fleet awareness), opening the
-moved thread once the client knows it (1), then the phone app: its identity (1),
+(2; Usage reuses Auto's `chooseAutoAccount`), machine names (1), fleet awareness (1), packaging
+(1), tooling (2), this file (1), then the phone app: its identity (1),
 pictures and account marks (1), sync and update serving (1), and its layout fix with this section (1),
 then Machines (1; adds total disk to the free disk commit's field and owner), then usage in the
 machine pickers (1), account limits in the model pickers (1), then Auto's account on the phone and
 in scheduled runs (1; moves the account rule to `packages/shared`), then limited accounts on
 desktop and the Codex default (1), then providers on every machine (1), then settled threads
-offloaded (1), then no telemetry (1), then thread triage (1).
+offloaded (1), then no telemetry (1), then thread triage (1), then upstream's move and Move to
+project for whole chats (1).
 
 ## Sync, build, deploy
 
@@ -1139,11 +1130,6 @@ Each series is independent of the packaging and tooling commits.
   environment instead.
 - **Usage by account**: propose as a "Group by: window / account" toggle on Limits; the flags
   reuse the account rule. The Claude tier label is a standalone fix ("show Max 5x/20x").
-- **Move to another machine**: upstream tracks this as an open request (discussion #6874). The
-  git half needs a server-to-server channel (the fork uses the fleet secret); upstream would want
-  it over its own environment connections. Also missing is a server-to-server way to carry
-  history: propose `thread.export` / `thread.import` so the target server runs its own portable
-  handoff instead of the client-built first message.
 - **Fleet awareness**: the record model and toolkit are generic; upstream would want the hub
   replaced by T3's own environment connections (each client already talks to every machine) rather
   than a fork-only shared secret.
@@ -1198,9 +1184,9 @@ Each series is independent of the packaging and tooling commits.
 - Auto for delegated tasks shares a machine's available memory among the children reserved there
   (memory divided by reservations plus one) rather than subtracting a per-child memory figure:
   T3 measures no such figure while a machine is calm, and inventing one would be a guess.
-- Auto's code transfer asks with `POST` and a JSON body of ref tips rather than a query string,
-  as `move/pack` does: a checkout's tips can outgrow a URL. The sender buffers the bundle (at most
-  the 50 MiB handoff cap) and the receiver streams it to disk.
+- Auto's code transfer asks with `POST` and a JSON body of ref tips rather than a query string: a
+  checkout's tips can outgrow a URL. The sender buffers the bundle (at most the 50 MiB handoff
+  cap) and the receiver streams it to disk.
 - "Laptops excluded unless enabled" is implemented as "laptops default to Manual only", since the
   environment's machine kind (`laptop`) is what T3 knows about a laptop.
 - Available memory is T3's own `server.getHostResources` figure (free + inactive + speculative
@@ -1221,16 +1207,10 @@ Each series is independent of the packaging and tooling commits.
 - The phone's pictures and account marks import the desktop's files across apps
   (`apps/web/src/fork/...`) rather than copying them, so there is one owner of each; the account
   rule's files import only types.
-- Moving a thread carries the conversation as the new thread's first message, built by the client
-  from the messages it has loaded, because T3's portable handoff runs on the server that owns the
-  history and the target server has none of it. Reasoning, tool-call state and attachments do not
-  move (as with T3's own handoffs); the work itself moves through git.
 - Usage > Machines has no keyboard shortcut (Cost, Tokens and Limits have C, T, L): one would need
   a new keybinding command in contracts and shared defaults for a tab opened by clicking.
 - A machine's "last seen" is what this client saw since it started; a machine already offline when
   the app opens shows `not seen since the app opened`. No server keeps a history to ask.
-- The moved-thread banner is remembered by the client that did the move; other clients see the
-  source thread's "Moved to ..." title.
 - Fleet lifecycle changes are noticed through the domain event stream only as a trigger to
   rebuild from projections; T3 has no lifecycle-only subscription, so the fork filters the event
   types itself. A Claude read-only (Supervised) thread does not pre-approve the fleet tools; T3's
@@ -1238,10 +1218,7 @@ Each series is independent of the packaging and tooling commits.
 - Usage in the machine pickers ("show the usage details when deciding what machine to put the
   code on") was read as: wherever a machine is picked for a thread, each
   machine shows its live CPU, memory and disk from the Machines tab's own data and formatting.
-  The Auto option keeps its "why" text and gets no line of its own. The thread title menu is
-  native (Electron), so its Move items show the reading taken as it opens instead of a live one;
-  opening it waits for that reading (a fresh sample takes the server about 200 ms of CPU
-  measuring, at most the existing 5-second query timeout for a server that does not answer).
+  The Auto option keeps its "why" text and gets no line of its own.
 - No telemetry cuts product analytics where the server provides the service rather than inside
   `AnalyticsService.ts`, so upstream's delivery tests still describe upstream's code unchanged;
   the fork never builds that layer. `docs/user/telemetry.md` stays upstream's; this file's No

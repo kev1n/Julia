@@ -21,7 +21,6 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as OrchestratorMcpService from "../../mcp/OrchestratorMcpService.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ForkDrain from "../drain.ts";
-import { MoveFailure, packBranch } from "../moveThread.ts";
 import {
   CODE_HEAD_HEADER,
   CodeTransferFailure,
@@ -47,13 +46,6 @@ const PeerSend = Schema.Struct({
     mode: Schema.Literals(["auto", "queue", "steer"]),
     clientRequestId: Schema.String,
   }),
-});
-
-const MovePack = Schema.Struct({
-  worktreePath: Schema.String,
-  branch: Schema.String,
-  commitMessage: Schema.String,
-  haves: Schema.Array(Schema.String),
 });
 
 const decodeDrain = Schema.decodeUnknownEffect(
@@ -106,8 +98,6 @@ const codeReply = (repo: string, ref: string, haves: ReadonlyArray<string>) =>
       ),
     ),
   );
-const decodeMovePack = Schema.decodeUnknownEffect(MovePack);
-const isMoveFailure = Schema.is(MoveFailure);
 const decodePeerRead = Schema.decodeUnknownEffect(PeerRead);
 const decodePeerSend = Schema.decodeUnknownEffect(PeerSend);
 const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
@@ -211,29 +201,6 @@ const handle = Effect.fn("routes.handle")(
         return HttpServerResponse.text(`Thread ${threadId} has no checkout here.`, { status: 404 });
       }
       return yield* codeReply(shell.worktreePath, resultRef(threadId), haves);
-    }
-    if (path === "move/pack" && request.method === "POST") {
-      const decoded = yield* decodeMovePack(yield* request.json).pipe(Effect.result);
-      if (decoded._tag === "Failure") return json({ error: "invalid request" }, 400);
-      const packed = yield* Effect.tryPromise({
-        try: () => packBranch(decoded.success),
-        catch: (cause) => new FleetOperationError({ cause }),
-      }).pipe(Effect.result);
-      if (packed._tag === "Failure") {
-        const cause = packed.failure.cause;
-        return HttpServerResponse.text(
-          isMoveFailure(cause) ? cause.message : `move failed: ${String(cause)}`,
-          { status: isMoveFailure(cause) ? 409 : 500 },
-        );
-      }
-      const { branch, head, bundle } = packed.success;
-      const headers = { "x-fork-move-head": head, "x-fork-move-branch": branch };
-      return bundle === null
-        ? HttpServerResponse.empty({ status: 204, headers })
-        : HttpServerResponse.uint8Array(bundle, {
-            headers,
-            contentType: "application/x-git-bundle",
-          });
     }
     const remoteTask = remoteTasks.get(path);
     if (remoteTask !== undefined && request.method === "POST") {

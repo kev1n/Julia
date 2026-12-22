@@ -24,14 +24,12 @@ export function offlineText(
   const ago = now - lastSeenAt;
   return ago < 60_000
     ? resolve(msg`Offline · last seen just now`)
-    : resolve(
-        msg`Offline · last seen ${{ duration: formatDuration(ago, resolve) }} ago`,
-      );
+    : resolve(msg`Offline · last seen ${{ duration: formatDuration(ago, resolve) }} ago`);
 }
 
 /**
  * One machine on one line, for the places a machine is picked (the composer's
- * machine menu, Move to another machine, the phone's environment picker):
+ * machine menu, the phone's environment picker):
  * `CPU 8% · Mem 9.6/16 GB · Disk 107/245 GB`. A reading the server does not
  * report is `-`, as on the Machines cards.
  */
