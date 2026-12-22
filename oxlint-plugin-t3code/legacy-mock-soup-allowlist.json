@@ -257,7 +257,6 @@
   "apps/server/src/orchestration-v2/ProjectionControlReads.test.ts",
   "apps/server/src/orchestration-v2/ProviderAdapterRegistry.test.ts",
   "apps/server/src/orchestration-v2/ProviderContinuationService.fork.test.ts",
-  "apps/server/src/orchestration-v2/ProviderEventIngestor.test.ts",
   "apps/server/src/orchestration-v2/PullRequestSyncReactor.test.ts",
   "apps/server/src/orchestration-v2/RestartContinuation.test.ts",
   "apps/server/src/orchestration-v2/RunExecutionService.test.ts",

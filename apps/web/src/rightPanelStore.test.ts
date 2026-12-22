@@ -216,32 +216,6 @@ describe("rightPanelStore", () => {
     },
   );
 
-  it.each([
-    { surface: linkedPullRequest },
-    { surface: { id: "pull-requests", kind: "pull-requests" } as const },
-  ])("keeps a closed $surface.kind tab closed on revisit and reload", async ({ surface }) => {
-    const store = useRightPanelStore.getState();
-    const offer = () =>
-      store.openProactive(refA, surface, store.getUserActionRevision(refA), {
-        offerKey: "links-1",
-      });
-    expect(offer()).toBe(true);
-
-    store.closeSurface(refA, surface.id);
-    expect(offer()).toBe(false);
-    await reloadRightPanelStore();
-    expect(offer()).toBe(false);
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
-    ).toEqual([]);
-
-    expect(
-      store.openProactive(refA, surface, store.getUserActionRevision(refA), {
-        offerKey: "links-2",
-      }),
-    ).toBe(true);
-  });
-
   it("offers each completed diff once across dismissal, panel changes, and reload", async () => {
     const store = useRightPanelStore.getState();
     expect(store.openProactive(refA, completedDiff, store.getUserActionRevision(refA))).toBe(true);

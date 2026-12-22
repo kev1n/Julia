@@ -204,8 +204,7 @@ interface RightPanelStoreState {
       | { kind: "subagents"; key: string }
       | { kind: "diff"; turnId: RunId },
     expectedUserActionRevision: number,
-    /** `offerKey` names the linked change requests; each key is offered once per thread. */
-    options?: { readonly activateExisting?: boolean; readonly offerKey?: string | undefined },
+    activateExisting?: boolean,
   ) => boolean;
   open: (
     ref: ScopedThreadRef,
@@ -1015,8 +1014,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         }));
         return revision;
       },
-      openProactive: (ref, request, expectedUserActionRevision, options = {}) => {
-        const { activateExisting = false, offerKey } = options;
+      openProactive: (ref, request, expectedUserActionRevision, activateExisting = false) => {
         let opened = false;
         set((state) => {
           const threadKey = scopedThreadKey(ref);
@@ -1062,12 +1060,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             }));
           }
           const current = selectThreadRightPanelState(state.byThreadKey, ref);
-          const pullRequestsOfferKey =
-            offerKey ??
-            (request.kind === "pull-requests" ? (request.key ?? request.id) : request.id);
-          if (!activateExisting && current.proactivePullRequestsKey === pullRequestsOfferKey) {
-            return state;
-          }
+          const offerKey =
+            request.kind === "pull-requests" ? (request.key ?? request.id) : request.id;
+          if (!activateExisting && current.proactivePullRequestsKey === offerKey) return state;
           // Keep an existing PR tab where the user left it when revisiting a thread.
           opened =
             (state.userActionRevisionByThreadKey[threadKey] ?? 0) === expectedUserActionRevision &&
@@ -1077,7 +1072,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           // Record the offer even when refused, so a revisit does not reopen a closed tab.
           return automaticUpdate(state, threadKey, (thread) => ({
             ...(opened ? upsertSurface(thread, surface) : thread),
-            proactivePullRequestsKey: pullRequestsOfferKey,
+            proactivePullRequestsKey: offerKey,
           }));
         });
         return opened;
