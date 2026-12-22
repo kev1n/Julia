@@ -4,14 +4,28 @@ import { workspaceChatTabs } from "@t3tools/client-runtime/state/workspace-chat-
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
+import { useEffect } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useThreadShells } from "../../state/entities";
+import { threadFamilies } from "../../state/threads";
 
 export function useVisibleChatStripTabs(
-  thread: Pick<EnvironmentThreadShell, "environmentId" | "id" | "chatGroupId" | "lineage"> | null,
+  thread: Pick<
+    EnvironmentThreadShell,
+    "environmentId" | "id" | "chatGroupId" | "lineage" | "settledOverride"
+  > | null,
 ): ReadonlyArray<EnvironmentThreadShell> {
   const shells = useThreadShells();
+  const settled = thread?.settledOverride === "settled" ? thread : null;
+  const environmentId = settled?.environmentId;
+  const threadId = settled?.id;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the list leaves older settled threads out, so the open one keeps its strip in the thread family registry
+  useEffect(() => {
+    if (environmentId === undefined || threadId === undefined) return;
+    return threadFamilies.mount(appAtomRegistry, environmentId, threadId);
+  }, [environmentId, threadId]);
   if (!thread || !isChatStripTab(thread)) return [];
   const tabs = workspaceChatTabs(shells, thread);
   return tabs.filter((chat) => chat.id === thread.id || chat.tabClosedAt == null);

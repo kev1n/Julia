@@ -3873,6 +3873,7 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
   readonly instanceId: ProviderInstanceId;
   readonly parentThreadId?: ThreadId | null;
   readonly rootThreadId?: ThreadId;
+  readonly chatGroupId?: ThreadId;
   readonly worktreePath?: string | null;
   readonly archived?: boolean;
   readonly deleted?: boolean;
@@ -3888,6 +3889,7 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
     modelSelection: { instanceId: input.instanceId, model: "gpt-5.4" },
     runtimeMode: "full-access",
     worktreePath: input.worktreePath ?? null,
+    ...(input.chatGroupId === undefined ? {} : { chatGroupId: input.chatGroupId }),
     lineage: {
       parentThreadId,
       relationshipToParent: parentThreadId === null ? null : "subagent",
@@ -4050,6 +4052,38 @@ it.effect(
         compactDecoded.threads.map((thread) => thread.id).toSorted(),
         [activeChildId, rootId].toSorted(),
       );
+    }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
+);
+
+it.effect(
+  "getThreadFamily brings in the thread's other chat tabs, which have their own lineage",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:family-tabs");
+      const instanceId = ProviderInstanceId.make("codex-family-tabs");
+      const seed = (
+        id: string,
+        extra: { chatGroupId?: ThreadId; archived?: boolean; deleted?: boolean } = {},
+      ) => seedOmittableShellThread({ id: ThreadId.make(id), projectId, instanceId, ...extra });
+      const firstTab = ThreadId.make("thread:tab-1");
+      const secondTab = ThreadId.make("thread:tab-2");
+      yield* seed(firstTab, { chatGroupId: firstTab });
+      yield* seed(secondTab, { chatGroupId: firstTab });
+      yield* seed("thread:archived-tab", { chatGroupId: firstTab, archived: true });
+      // A strip keeps the name of its first tab, and a new tab asks for it by that name.
+      const deletedTab = ThreadId.make("thread:deleted-tab");
+      yield* seed(deletedTab, { chatGroupId: deletedTab, deleted: true });
+      yield* seed("thread:tab-left", { chatGroupId: deletedTab });
+
+      const call = yield* makeOmittableShellWireCaller();
+      const familyOf = Effect.fn("test.familyOf")(function* (threadId: ThreadId) {
+        const wire = yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, { threadId });
+        const family = yield* decodeWireThreadFamily(wire as Record<string, unknown>);
+        return family.threads.map((thread) => thread.id).toSorted();
+      });
+      assert.deepEqual(yield* familyOf(firstTab), [firstTab, secondTab]);
+      assert.deepEqual(yield* familyOf(secondTab), [firstTab, secondTab]);
+      assert.deepEqual(yield* familyOf(deletedTab), [ThreadId.make("thread:tab-left")]);
     }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
 );
 

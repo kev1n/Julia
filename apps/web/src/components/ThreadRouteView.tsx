@@ -11,6 +11,7 @@ import {
   visibilityParentKey,
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import { isChatTabDraft } from "@t3tools/shared/chatStrip";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
@@ -168,7 +169,18 @@ export function ThreadRouteView({
     unlistedThreadRef?.environmentId ?? null,
     unlistedThreadRef?.threadId ?? null,
   );
-  useOpenThreadFamily(serverThreadRef, bootstrapComplete && unlistedThreadRef !== null);
+  // Fork: the list leaves older settled threads out, and with them tabs of a settled strip whose
+  // open tab is listed, so a settled thread and a new tab of a strip bring in the whole strip.
+  useOpenThreadFamily(
+    serverThreadRef,
+    bootstrapComplete &&
+      (unlistedThreadRef !== null || serverThreadShell?.settledOverride === "settled"),
+  );
+  const draftStripRef =
+    draftSession?.chatGroupId !== undefined && isChatTabDraft(draftSession)
+      ? scopeThreadRef(draftSession.environmentId, draftSession.chatGroupId)
+      : null;
+  useOpenThreadFamily(draftStripRef, draftStripRef !== null);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const unlistedThread = Option.getOrNull(Option.map(unlistedThreadDetail.data, (p) => p.thread));
   const unlistedParentKey =
