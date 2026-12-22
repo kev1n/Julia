@@ -727,6 +727,14 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `apps/server/src/project/ThreadWorkspaceService.ts`: checks the tabs before it makes a folder,
   and moves their scheduled tasks (`liveStripSiblingsForThread`, through
   `ThreadManagementService.ts`); test in `runtimeLayer.test.ts`.
+- `apps/server/src/ws.ts`: `getThreadFamily` also returns the thread's other chat tabs
+  (`getChatTabs`). The list leaves out settled threads older than the 25 newest, and upstream's
+  family is a lineage, which a tab opened with + does not share, so an old thread opened without
+  its other tabs. `apps/web/src/components/ThreadRouteView.tsx` reads the family of every open
+  settled thread and of the strip a new tab belongs to, not only of a thread missing from the
+  list; `apps/mobile/src/features/threads/ThreadChatTabsBar.tsx` likewise. Tests in `ws.test.ts`
+  and `ThreadRouteView.browser.test.tsx`. Not covered: an open thread whose other tab was settled
+  alone long ago still opens without that tab.
 - `apps/desktop/src/main.ts`: imports `fork/keychain.ts` first (see Keychain).
 - `apps/desktop/src/app/DesktopStatePaths.ts`: the fork app's state directory.
 - `apps/desktop/src/app/DesktopUserData.ts`: the fork app's Electron profile directory.

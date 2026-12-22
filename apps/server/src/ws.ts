@@ -3015,12 +3015,33 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
         return { snapshotSequence, threads: [...threads.threads, ...threads.archivedThreads] };
       },
     );
+    // Fork: a thread's other chat tabs belong to its family. A tab opened with + has a lineage of
+    // its own, so the lineage read misses it.
+    const readThreadFamily = Effect.fn("ws.orchestrationV2.readThreadFamily")(function* (
+      threadId: ThreadId,
+    ) {
+      const message = "Failed to load the thread family";
+      const family = yield* readOmittableShellRows(
+        { location: "active", familyOf: threadId },
+        message,
+      );
+      const tabs = yield* threadManagement
+        .getChatTabs({
+          id: threadId,
+          projectId: family.threads.find((candidate) => candidate.id === threadId)?.projectId,
+        })
+        .pipe(
+          Effect.mapError((cause) => new OrchestrationV2GetShellSnapshotError({ message, cause })),
+        );
+      const known = new Set(family.threads.map((candidate) => candidate.id));
+      return {
+        ...family,
+        threads: [...family.threads, ...tabs.filter((tab) => !known.has(tab.id))],
+      };
+    });
     return OrchestrationReadWsRpcGroup.of({
       [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input) =>
-        readOmittableShellRows(
-          { location: "active", familyOf: input.threadId },
-          "Failed to load the thread family",
-        ).pipe(
+        readThreadFamily(input.threadId).pipe(
           Effect.map((family) => ({
             ...family,
             ...(input.compactShell === true ? { compactShell: true as const } : {}),

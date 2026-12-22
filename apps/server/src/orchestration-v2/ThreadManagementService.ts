@@ -50,7 +50,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
-import { multiTabStrips } from "@t3tools/shared/chatStrip";
+import { chatStripTabs } from "@t3tools/shared/chatStrip";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
@@ -543,10 +543,14 @@ export interface ThreadManagementServiceShape {
     readonly includeSubagents: boolean;
     readonly liveCandidatesOnly?: boolean;
   }) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ThreadManagementError>;
-  /** Fork: every chat tab of a thread that has several, closed ones too, last used first. */
-  readonly getChatTabs: (
-    thread: Pick<OrchestrationV2ThreadShell, "id" | "projectId">,
-  ) => Effect.Effect<ReadonlyArray<OrchestrationV2ThreadShell>, Orchestrator.OrchestratorV2Error>;
+  /**
+   * Fork: every chat tab of a thread that has others, closed ones too, last used first. An
+   * archived or deleted first tab still names its strip; without its project, all are searched.
+   */
+  readonly getChatTabs: (thread: {
+    readonly id: ThreadId;
+    readonly projectId: ProjectId | undefined;
+  }) => Effect.Effect<ReadonlyArray<OrchestrationV2ThreadShell>, Orchestrator.OrchestratorV2Error>;
   readonly sendToThread: (
     input: ThreadManagementSendInput,
   ) => Effect.Effect<ThreadManagementSendResult, ThreadManagementFailure>;
@@ -1023,10 +1027,8 @@ const make = Effect.gen(function* () {
   const getChatTabs: ThreadManagementServiceShape["getChatTabs"] = Effect.fn(
     "ThreadManagementService.getChatTabs",
   )(function* (thread) {
-    const strip = multiTabStrips(yield* orchestrator.listActiveThreads(thread.projectId)).find(
-      (tabs) => tabs.some((tab) => tab.id === thread.id),
-    );
-    if (strip === undefined) return [];
+    const strip = chatStripTabs(yield* orchestrator.listActiveThreads(thread.projectId), thread.id);
+    if (strip.every((tab) => tab.id === thread.id)) return [];
     const { threads } = yield* orchestrator.getShellSnapshot({
       location: "active",
       threadIds: strip.map((tab) => tab.id),

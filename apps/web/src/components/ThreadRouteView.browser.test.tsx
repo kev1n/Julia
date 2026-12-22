@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
   threads: [] as Thread[],
   search: {} as { startDraft?: false },
   navigate: vi.fn<(input: Navigation) => Promise<void>>(),
+  mountedFamilies: [] as ThreadId[],
   startDraft:
     vi.fn<(ref: ScopedProjectRef) => Promise<{ draftId: DraftId; threadId: ThreadId } | null>>(),
 }));
@@ -72,6 +73,19 @@ vi.mock(import("../state/shell"), async (original) => ({
   ...(await original()),
   useEnvironmentShellStatus: () => "live",
 }));
+vi.mock(import("../state/threads"), async (original) => {
+  const threads = await original();
+  return {
+    ...threads,
+    threadFamilies: {
+      ...threads.threadFamilies,
+      mount: (_registry, _environmentId, threadId) => {
+        state.mountedFamilies.push(threadId);
+        return () => {};
+      },
+    },
+  };
+});
 vi.mock(import("../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironments: (() => ({ environments: [], isReady: true })) as never,
@@ -128,6 +142,7 @@ async function setup() {
     .mockResolvedValue({ draftId, threadId: ThreadId.make("thread:t3-fork-draft") });
   state.search = {};
   state.threads = [];
+  state.mountedFamilies = [];
   state.projects = ["t3-fork", "catalog"].map((id) => ({
     environmentId,
     id: ProjectId.make(id),
@@ -251,4 +266,31 @@ it("still starts a draft on a normal home-screen visit", async () => {
     scopeProjectRef(environmentId, ProjectId.make("t3-fork")),
     { replace: true },
   );
+});
+
+it("brings in every tab of a listed settled thread, and nothing for an open one", async () => {
+  await setup();
+  const thread = (id: string, settled: boolean) =>
+    makeThreadFixture({
+      environmentId,
+      projectId: catalog.projectId,
+      id: ThreadId.make(id),
+      settledOverride: settled ? "settled" : null,
+    });
+  state.threads = [thread("open", false), thread("settled", true)];
+  for (const { id } of state.threads) {
+    const threadRef = scopeThreadRef(environmentId, id);
+    await using _screen = await render(<Harness initialTarget={{ kind: "server", threadRef }} />);
+  }
+  expect(state.mountedFamilies).toEqual(["settled"]);
+});
+
+it("brings in every tab of the strip a new tab is opened in", async () => {
+  await setup();
+  const firstTab = ThreadId.make("first-tab");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(catalog, draftId, { chatGroupId: firstTab });
+  await using _screen = await render(<Harness initialTarget={{ kind: "draft", draftId }} />);
+  expect(state.mountedFamilies).toEqual([firstTab]);
 });
