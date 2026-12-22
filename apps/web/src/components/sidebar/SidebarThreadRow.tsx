@@ -97,7 +97,7 @@ import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { TriageMarker } from "../../fork/threadTriage/TriageMarker";
-import { ASK_ROW_CLASS_NAME, AskLine } from "../../fork/threadTriage/AskLine";
+import { ASK_ROW_CLASS_NAME, AskLine, AskList } from "../../fork/threadTriage/AskLine";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
@@ -369,6 +369,7 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
+        <AskList triage={thread.triage} />
         {projectDisplayName ? (
           <div className="flex min-w-0 items-center gap-2">
             {project ? (

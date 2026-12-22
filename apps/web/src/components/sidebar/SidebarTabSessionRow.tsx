@@ -44,7 +44,7 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { useEnvironmentScope } from "../../state/session";
 import { useSidebarSortableRow } from "./SidebarThreadRow";
 import { TriageMarker } from "../../fork/threadTriage/TriageMarker";
-import { ASK_ROW_CLASS_NAME, AskLine } from "../../fork/threadTriage/AskLine";
+import { ASK_ROW_CLASS_NAME, AskLine, AskList } from "../../fork/threadTriage/AskLine";
 
 type SidebarTabSessionRowProps = {
   session: WorkspaceChatSession;
@@ -336,6 +336,7 @@ export function SidebarTabSessionRow(props: SidebarTabSessionRowProps) {
               <T>
                 <Var>{session.title}</Var> · <Var>{session.chats.length}</Var> chat tabs
               </T>
+              <AskList triage={props.triage} />
             </TooltipPopup>
           </Tooltip>
         )}

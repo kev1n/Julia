@@ -529,6 +529,9 @@ subagent, a background task, an awaited command, Monitor or pull request watch),
 still open. Any other stage, urgency and importance stay the agent's; uncataloged, archived, settled
 and snoozed threads are left alone, as are the runs of T3's own idle compaction.
 
+When the next run is already live, as when a wake-up follows at once, an end leaves the stage to
+that run. It only stores what its closing line asks, if the user has typed nothing since it ended.
+
 The asks are stored with the catalog (`needs`, each a kind and a sentence, both plain text) and stay
 until the user writes: a prompt the user typed (as `threadLength.ts` counts them) clears them when
 it starts a run, or at the end of the run it was sent into. A run started by a wake-up, a helper's
@@ -539,8 +542,8 @@ replaces them, `t3_thread_triage` clears them, and settling and archiving keep t
 A move rides `thread.metadata.update` as `triageStageMove` (from stages, to stage, and the asks when
 they change), which the orchestrator applies only while the stage is still one it moves from,
 keeping the agent's levels, so a catalog the agent records meanwhile wins. Each move is keyed to its
-run and edge, so a replayed event changes nothing, and a late update of a run that a later one
-followed is ignored.
+run and edge, so a replayed event changes nothing, and an end is ignored if the thread's latest run
+has ended after it.
 The catalog rides the existing `thread.metadata.update` command and `thread.metadata-updated`
 event, stored in the thread's JSON (no migration) without counting as activity, and shows in
 `t3_thread_list` and `t3_thread_read`. When a completed run leaves a thread the user started in the
@@ -550,11 +553,11 @@ message asking the agent to catalog it, once per thread.
 
 Long threads go wrong more often, so at every 25th prompt the user typed in one the server queues a
 message asking the agent to split it into a new thread per open outcome (`threadLength.ts`). It
-counts prompts from the web, desktop and phone apps, not scheduled ones, `/compact` or Resume, and
-asks when a run that answered one completes, whoever created the thread; never in a subagent, delegated
-or side thread, one a scheduled task started, or one that is settled, archived or snoozed. The
-message's id carries the multiple of 25, so each is asked once, and a thread already past several
-gets one message.
+numbers the prompts from the web, desktop and phone apps, not scheduled ones, `/compact` or Resume,
+and asks when the run that answered a multiple of 25 completes, whoever created the thread; never in
+a subagent, delegated or side thread, one a scheduled task started, or one that is settled, archived
+or snoozed. A thread that is long already is asked at its next multiple. The message's id carries
+the multiple, so each is asked once.
 
 The open threads (not Pins, Working, Snoozed or Settled) list by stage, Waiting on you, Doing,
 Shipping, Done, Uncataloged, then Waiting (below Uncataloged: owner decision, 2026-12-18), each
@@ -576,8 +579,9 @@ height is the urgency, colored by it (red, amber, grey), the second one's is the
 screen readers hear both ("High urgency, low importance"). Uncataloged rows show none.
 Under Waiting on you, and nowhere else, a row whose thread asked something shows the first ask on a
 muted line under its title, cut to one line, with `+1` or more when there are others (web, desktop
-and phone; a chat with several tabs shows the tab its stage comes from). Such a thread leaves the
-Working shelf even while work it started goes on, as one with an open question does.
+and phone; a chat with several tabs shows the tab its stage comes from). On the web and desktop the
+hover card of a row shows every ask in full, first under the title. Such a thread leaves the Working
+shelf even while work it started goes on, as one with an open question does.
 
 **Agents know about chat tabs** (`packages/shared/src/chatStrip.ts`). For agents every chat tab is a
 thread of its own. When a thread has several, `t3_thread_read` (and `t3_fleet_thread_read`, which
@@ -901,9 +905,10 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `Sidebar.tsx` also hides a collapsed stage group's rows and toggles it, and hands each row its
   catalog; `sidebar/SidebarThreadRow.tsx` and `sidebar/SidebarTabSessionRow.tsx` (a row of several
   chat tabs, marked by its most pressing tab): draw `fork/threadTriage/TriageMarker.tsx` on the row;
-  `Sidebar.browser.test.tsx`: the tabbed row's marker. The same two rows draw
-  `fork/threadTriage/AskLine.tsx` under the title; `Sidebar.tsx` decides which rows ask, and
-  `Sidebar.logic.ts` keeps it on the list item, since the row is a line taller.
+  `Sidebar.browser.test.tsx`: the tabbed row's marker. The same two rows draw the first ask under
+  the title and all of them in their hover card (`fork/threadTriage/AskLine.tsx`); `Sidebar.tsx`
+  decides which rows ask, and `Sidebar.logic.ts` keeps it on the list item, since the row is a line
+  taller.
 - `apps/mobile/src/features/threads/threadList.ts`: stage order and `list-stage` headings;
   `useThreadList.ts`, `apps/mobile/src/features/home/useThreadListActions.ts`: moves within one
   rank; `threadSidebarGroups.ts`: stage headings inside each project; `ThreadNavigationSidebar.tsx`,

@@ -36,31 +36,34 @@ export const isTypedPrompt = (sql: SqlClient.SqlClient) => sql`(
   AND trim(json_extract(payload_json, '$.text')) NOT LIKE ${`${IDLE_COMPACTION_TEXT}%`}
 )`;
 
-/** The prompts the user typed in the thread, whether `runId` answered one, and whether a scheduled task started it. */
-const countTypedPrompts = Effect.fn("fork.threadTriage.countTypedPrompts")(function* (
+/**
+ * The first and the last of the prompts that `runId` answered, numbered over all the user typed in
+ * the thread, and whether a scheduled task started it.
+ */
+const answeredPrompts = Effect.fn("fork.threadTriage.answeredPrompts")(function* (
   threadId: ThreadId,
   runId: RunId,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const [counted] = yield* sql<{
-    readonly prompts: number;
-    readonly answered: number | null;
+  const [answered] = yield* sql<{
+    readonly first: number | null;
+    readonly last: number | null;
     readonly scheduled: number | null;
   }>`
-    WITH prompt AS (
-      SELECT run_id, created_at, message_id,
-        json_extract(payload_json, '$.scheduledTaskId') IS NOT NULL AS scheduled,
-        ${isTypedPrompt(sql)} AS typed
+    WITH typed AS (
+      SELECT run_id, row_number() OVER (ORDER BY created_at, message_id) AS number
+      FROM orchestration_v2_projection_messages
+      WHERE thread_id = ${threadId} AND ${isTypedPrompt(sql)}
+    )
+    SELECT min(number) AS first, max(number) AS last, (
+      SELECT json_extract(payload_json, '$.scheduledTaskId') IS NOT NULL
       FROM orchestration_v2_projection_messages
       WHERE thread_id = ${threadId} AND role = 'user'
-    )
-    SELECT
-      count(*) FILTER (WHERE typed) AS prompts,
-      max(run_id = ${runId}) FILTER (WHERE typed) AS answered,
-      (SELECT scheduled FROM prompt ORDER BY created_at, message_id LIMIT 1) AS scheduled
-    FROM prompt
+      ORDER BY created_at, message_id LIMIT 1
+    ) AS scheduled
+    FROM typed WHERE run_id = ${runId}
   `;
-  return counted;
+  return answered;
 });
 
 export const askToSplit = Effect.fn("fork.threadTriage.askToSplit")(function* (
@@ -74,18 +77,19 @@ export const askToSplit = Effect.fn("fork.threadTriage.askToSplit")(function* (
   const { thread } = yield* threads.getProjectThreadRecords({ projectId, threadId }, []);
   if (!isListedThreadLineage(thread.lineage) || isDelegatedAppThread(thread)) return;
   if (!isOpenThread(thread)) return;
-  const counted = yield* countTypedPrompts(threadId, runId);
-  if (!counted?.answered || counted.scheduled) return;
-  const reached = counted.prompts - (counted.prompts % PROMPTS_PER_SPLIT);
-  if (reached === 0) return;
-  // The ids carry the multiple, so a replay or a later run is answered by the first receipt.
+  const answered = yield* answeredPrompts(threadId, runId);
+  if (!answered?.first || !answered.last || answered.scheduled) return;
+  // Only the run that reaches a multiple asks, so a thread long past one is asked at its next.
+  const reached = answered.last - (answered.last % PROMPTS_PER_SPLIT);
+  if (reached < answered.first) return;
+  // The ids carry the multiple, so a replay is answered by the first receipt.
   const id = `fork:thread-length:${threadId}:${reached}`;
   yield* threads.sendToThread({
     projectId,
     commandId: CommandId.make(id),
     threadId,
     messageId: MessageId.make(id),
-    text: splitRequest(counted.prompts),
+    text: splitRequest(reached),
     attachments: [],
     mode: "queue",
     createdBy: "user",

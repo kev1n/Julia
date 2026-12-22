@@ -1,4 +1,5 @@
 import type { ThreadTriage } from "@t3tools/contracts";
+import { waitingAsks } from "@t3tools/client-runtime/state/thread-triage-order";
 
 import { textDirection } from "../../textDirection";
 
@@ -22,4 +23,18 @@ export function AskLine({ asks }: { asks: ThreadTriage["needs"] }) {
       {asks.length > 1 ? <span className="shrink-0">+{asks.length - 1}</span> : null}
     </span>
   );
+}
+
+/** Fork: all a thread in "Waiting on you" asks, each sentence in full, for a row's hover card. */
+export function AskList({ triage }: { triage: ThreadTriage | null | undefined }) {
+  return waitingAsks(triage)?.map((ask, index) => (
+    <p
+      // oxlint-disable-next-line react/no-array-index-key -- asks never reorder, two may read alike
+      key={index}
+      className="mt-1 wrap-break-word text-foreground/75"
+      dir={textDirection(ask.text)}
+    >
+      {ask.text}
+    </p>
+  ));
 }

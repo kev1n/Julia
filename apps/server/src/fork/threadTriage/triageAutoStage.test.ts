@@ -151,8 +151,20 @@ describe("autoStageMove", () => {
     );
   });
 
-  it("keeps doing when the next run is already live", () => {
-    assert.isNull(toStage(shellWith({ activityRunStatus: "starting" }), "end"));
+  it("only stores what the run asked when the next one is already live", () => {
+    const asks = [{ kind: "money", text: "Approve it?" }];
+    const live = shellWith({
+      triage: { ...catalog("doing"), needs: [{ kind: "taste", text: "Blue or green?" }] },
+      activityRunStatus: "starting",
+    });
+    assert.deepEqual(autoStageMove(live, "end", asks), {
+      from: ["doing"],
+      to: "doing",
+      needs: asks,
+    });
+    assert.isNull(autoStageMove(live, "end", asks, true));
+    assert.isNull(autoStageMove(live, "end", []));
+    assert.isNull(autoStageMove(live, "end", null, true));
   });
 
   it("leaves done, waiting and shipping the agent set during the run", () => {
@@ -171,7 +183,6 @@ describe("autoStageMove", () => {
       assert.deepEqual([move?.to, move?.needs], ["waiting_on_user", asks]);
       assert.isTrue(move?.from.includes(stage));
     }
-    assert.isNull(autoStageMove(shellWith({ activityRunStatus: "running" }), "end", asks));
 
     // So does one that is still open. Once it is answered, that work keeps the thread in Doing.
     const open = shellWith({
@@ -292,14 +303,24 @@ it.layer(layerTest)("automatic triage stage", (it) => {
         ],
       });
     });
-  /** A run stored as its events leave it: a minute after the one before, it answered `reply`. */
-  const endedRun = (
-    threadId: ThreadId,
-    id: string,
-    reply: string,
-    sender = user,
-    status: OrchestrationV2Run["status"] = "completed",
-  ) =>
+  const storeRun = (run: OrchestrationV2Run) =>
+    Effect.gen(function* () {
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make(`${run.status}:${run.id}`),
+            type: "run.updated",
+            threadId: run.threadId,
+            runId: run.id,
+            occurredAt: yield* DateTime.now,
+            payload: run,
+          },
+        ],
+      });
+      return run;
+    });
+  /** A run that `id` started, a minute after the one before, stored as its events leave it. */
+  const liveRun = (threadId: ThreadId, id: string, sender = user) =>
     Effect.gen(function* () {
       yield* TestClock.adjust("1 minute");
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -316,30 +337,33 @@ it.layer(layerTest)("automatic triage stage", (it) => {
         ...sender,
       });
       const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
-      const live = runs.find((candidate) => candidate.userMessageId === messageId)!;
-      const now = yield* DateTime.now;
-      const run = { ...live, status, startedAt: now, completedAt: now };
-      yield* storeMessage(threadId, {
+      const run = runs.find((candidate) => candidate.userMessageId === messageId)!;
+      return yield* storeRun({ ...run, status: "running", startedAt: run.requestedAt });
+    });
+  /** The run a second later, when it has answered `reply`. */
+  const endRun = (
+    run: OrchestrationV2Run,
+    reply: string,
+    status: OrchestrationV2Run["status"] = "completed",
+  ) =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust("1 second");
+      yield* storeMessage(run.threadId, {
         id: MessageId.make(`reply:${run.id}`),
         runId: run.id,
         role: "assistant",
         text: reply,
         ...wakeUp,
       });
-      yield* (yield* EventSink.EventSinkV2).write({
-        events: [
-          {
-            id: EventId.make(`ended:${run.id}`),
-            type: "run.updated",
-            threadId,
-            runId: run.id,
-            occurredAt: now,
-            payload: run,
-          },
-        ],
-      });
-      return run;
+      return yield* storeRun({ ...run, status, completedAt: yield* DateTime.now });
     });
+  const endedRun = (
+    threadId: ThreadId,
+    id: string,
+    reply: string,
+    sender = user,
+    status?: OrchestrationV2Run["status"],
+  ) => liveRun(threadId, id, sender).pipe(Effect.flatMap((run) => endRun(run, reply, status)));
   const ask = { kind: "money", text: "Approve $20 for the new plan?" };
   const askingReply = `Ready.\n\nNeeds you (${ask.kind}): ${ask.text}`;
 
@@ -389,6 +413,31 @@ it.layer(layerTest)("automatic triage stage", (it) => {
     }),
   );
 
+  it.effect("an ask is kept when the next run is already live as its own ends", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("auto-stage-next-live");
+      yield* createThread(threadId, catalog("doing"));
+      const asking = yield* endedRun(threadId, "asks", askingReply);
+      const woken = yield* liveRun(threadId, "wake-up", wakeUp);
+      yield* applyAutoTriage(asking, "end");
+      yield* applyAutoTriage(woken, "start");
+      assert.deepEqual((yield* readShell(threadId))?.triage, { ...catalog("doing"), needs: [ask] });
+      yield* applyAutoTriage(yield* endRun(woken, "Still running."), "end");
+      assert.deepEqual((yield* readShell(threadId))?.triage, {
+        ...catalog("waiting_on_user"),
+        needs: [ask],
+      });
+
+      // The user has written since the run ended.
+      const answered = ThreadId.make("auto-stage-next-typed");
+      yield* createThread(answered, catalog("doing"));
+      const answeredRun = yield* endedRun(answered, "asks", askingReply);
+      yield* liveRun(answered, "answer");
+      yield* applyAutoTriage(answeredRun, "end");
+      assert.deepEqual((yield* readShell(answered))?.triage, catalog("doing"));
+    }),
+  );
+
   it.effect("the user's own message clears what the thread asked", () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("auto-stage-answered");
@@ -399,11 +448,11 @@ it.layer(layerTest)("automatic triage stage", (it) => {
 
       // Typed while a run the user did not start is going, it clears the ask once that run ends.
       yield* applyAutoTriage(yield* endedRun(threadId, "asks-again", askingReply), "end");
-      const woken = yield* endedRun(threadId, "wake-up", "Still running.", wakeUp);
+      const woken = yield* liveRun(threadId, "wake-up", wakeUp);
+      yield* storeMessage(threadId, { id: MessageId.make("steer"), text: "Approved.", ...user });
       yield* applyAutoTriage(woken, "start");
       assert.deepEqual((yield* readShell(threadId))?.triage?.needs, [ask]);
-      yield* storeMessage(threadId, { id: MessageId.make("steer"), text: "Approved.", ...user });
-      yield* applyAutoTriage(woken, "end");
+      yield* applyAutoTriage(yield* endRun(woken, "Still running."), "end");
       assert.deepEqual((yield* readShell(threadId))?.triage, {
         ...catalog("waiting_on_user"),
         needs: [],

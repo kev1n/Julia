@@ -93,13 +93,15 @@ export function autoStageMove(
     shell.archivedAt !== null ||
     shell.deletedAt !== null ||
     shell.settledOverride === "settled" ||
-    shell.snoozedUntil != null ||
-    // The next run is already live.
-    (edge === "end" && shell.activityRunStatus != null)
+    shell.snoozedUntil != null
   ) {
     return null;
   }
   const { stage } = triage;
+  if (edge === "end" && shell.activityRunStatus != null) {
+    // The next run is already live, and its end decides the stage. This one only adds what it asks.
+    return closing?.length && !answered ? { from: [stage], to: stage, needs: closing } : null;
+  }
   const before = triage.needs ?? [];
   // An ask stays until the user writes or a reply says how things stand.
   const after = closing ?? (answered ? [] : before);
@@ -142,16 +144,16 @@ const readNeeds = Effect.fn("fork.threadTriage.readNeeds")(function* (
   return closingNeeds(subagentResultForRun({ ...records, providerTurns: [] }, run).text);
 });
 
-/** Whether the user typed the prompt that started the run or, at its end, any since it started. */
-const userWrote = Effect.fn("fork.threadTriage.userWrote")(function* (
+/** Whether the user typed the run's own prompt or, given a time, any in the thread since then. */
+const userTyped = Effect.fn("fork.threadTriage.userTyped")(function* (
   run: OrchestrationV2Run,
-  edge: RunEdge,
+  since: DateTime.Utc | null,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const written =
-    edge === "start"
+    since === null
       ? sql`message_id = ${run.userMessageId}`
-      : sql`thread_id = ${run.threadId} AND created_at >= ${run.startedAt && DateTime.formatIso(run.startedAt)}`;
+      : sql`thread_id = ${run.threadId} AND created_at >= ${DateTime.formatIso(since)}`;
   const typed = yield* sql`
     SELECT 1 FROM orchestration_v2_projection_messages
     WHERE ${written} AND ${isTypedPrompt(sql)}
@@ -168,18 +170,20 @@ export const applyAutoTriage = Effect.fn("fork.threadTriage.autoStage")(function
   const shell = yield* threads.getThreadShell(run.threadId);
   if (shell?.triage == null) return;
   // An ended run is updated again, as when a task it delegated reports. Once a later run has
-  // started, what its reply says is past.
+  // ended, what its reply says is past.
   if (
     edge === "end" &&
     run.completedAt != null &&
-    shell.latestRunStartedAt != null &&
-    DateTime.isGreaterThan(shell.latestRunStartedAt, run.completedAt)
+    shell.latestRunCompletedAt != null &&
+    DateTime.isGreaterThan(shell.latestRunCompletedAt, run.completedAt)
   ) {
     return;
   }
   const closing =
     edge === "end" && run.status === "completed" ? yield* readNeeds(shell.projectId, run) : null;
-  const answered = shell.triage.needs?.length ? yield* userWrote(run, edge) : false;
+  // What this run asks dates from its end. An ask that was open before is older than its start.
+  const since = edge === "start" ? null : closing?.length ? run.completedAt : run.startedAt;
+  const answered = (closing ?? shell.triage.needs)?.length ? yield* userTyped(run, since) : false;
   const move = autoStageMove(shell, edge, closing, answered);
   if (move === null) return;
   // T3's own idle compaction is no work of the agent's, starting or ending.

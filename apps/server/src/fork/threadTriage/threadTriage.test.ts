@@ -294,40 +294,53 @@ it.layer(layerTest)("thread triage", (it) => {
       } as Extract<OrchestrationV2DomainEvent, { readonly type: "run.updated" }>);
       const { messages } = yield* readThread(threadId);
       return messages.flatMap((message) =>
-        message.creationSource === "server" ? [message.text] : [],
+        message.id.startsWith("fork:thread-length:") ? [message.text] : [],
       );
     });
 
-  it.effect("asks to split a thread once at every 25th prompt the user typed", () =>
+  it.effect("asks once to split a thread, after the run that reaches the user's 25th prompt", () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("triage-length");
       yield* createThread(threadId);
       yield* prompts(threadId, upTo(24));
-      yield* prompts(threadId, [101], {
+      // What the user did not type has no number.
+      yield* prompts(threadId, [1.1], {
         creationSource: "mobile",
         text: " /compact keep the plan",
       });
-      yield* prompts(threadId, [102], { scheduledTaskId: ScheduledTaskId.make("task") });
-      yield* prompts(threadId, [103], { createdBy: "agent" });
+      yield* prompts(threadId, [1.2], { scheduledTaskId: ScheduledTaskId.make("task") });
+      yield* prompts(threadId, [1.3], { createdBy: "agent" });
+      yield* prompts(threadId, [1.4], { creationSource: "server" });
       // Resume sends an empty message in the user's name.
-      yield* prompts(threadId, [104], {
+      yield* prompts(threadId, [1.5], {
         text: "",
         notification: { source: { kind: "system" }, outcome: "updated", summary: "Resumed thread" },
       });
       assert.deepEqual(yield* splitsAfter(threadId, 24), []);
 
-      yield* prompts(threadId, [25], { creationSource: "mobile" });
-      // Only the end of a run that answered such a prompt asks.
-      assert.deepEqual(yield* splitsAfter(threadId, 102), []);
-      assert.deepEqual(yield* splitsAfter(threadId, 25), [splitRequest(25)]);
-      yield* prompts(threadId, [26]);
-      yield* splitsAfter(threadId, 25);
-      assert.deepEqual(yield* splitsAfter(threadId, 26), [splitRequest(25)]);
+      // The 26th waits already when the runs before it end.
+      yield* prompts(threadId, [25, 26], { creationSource: "mobile" });
+      assert.deepEqual(yield* splitsAfter(threadId, 24), []);
+      for (const id of [25, 25, 26]) {
+        assert.deepEqual(yield* splitsAfter(threadId, id), [splitRequest(25)]);
+      }
 
-      // Past several multiples at once: one message, for the highest.
-      yield* prompts(threadId, upTo(80, 27));
-      assert.deepEqual(yield* splitsAfter(threadId, 80), [splitRequest(25), splitRequest(80)]);
-      assert.lengthOf(yield* splitsAfter(threadId, 80), 2);
+      const steered = ThreadId.make("triage-length-steered");
+      yield* createThread(steered);
+      yield* prompts(steered, upTo(24));
+      yield* prompts(steered, [25, 26], { runId: RunId.make(`${steered}:run:24`) });
+      assert.deepEqual(yield* splitsAfter(steered, 24), [splitRequest(25)]);
+    }),
+  );
+
+  it.effect("asks to split a thread that is long already at its next 25th prompt", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("triage-length-long");
+      yield* createThread(threadId);
+      yield* prompts(threadId, upTo(80));
+      assert.deepEqual(yield* splitsAfter(threadId, 80), []);
+      yield* prompts(threadId, upTo(100, 81));
+      assert.deepEqual(yield* splitsAfter(threadId, 100), [splitRequest(100)]);
     }),
   );
 
