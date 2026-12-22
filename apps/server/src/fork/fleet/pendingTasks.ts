@@ -7,7 +7,12 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { ModelSelection, ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts";
+import type {
+  ModelSelection,
+  ProviderInteractionMode,
+  RunId,
+  RuntimeMode,
+} from "@t3tools/contracts";
 
 import type { PeerSource } from "./peer.ts";
 
@@ -24,7 +29,7 @@ export interface PendingStart {
   readonly interactionMode: ProviderInteractionMode;
 }
 
-/** The child's work, fixed once its first run ended. */
+/** The child's work, fixed once the task ended. */
 export interface PendingResult {
   /** The repository the result ref is held in. */
   readonly repo: string;
@@ -43,6 +48,8 @@ export interface PendingDelivery {
   readonly start?: PendingStart;
   /** Why the child could not start; delivered to the parent as a failed task. */
   readonly startError?: string;
+  /** The run the task ended with; set once, so later turns of the child do not change its result. */
+  readonly resultRunId?: RunId;
   readonly result?: PendingResult;
 }
 

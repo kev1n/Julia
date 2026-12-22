@@ -263,12 +263,17 @@ which threads work on the same code. Archived threads and subagents are not in i
   this database).
   Model and modes inherit as for a local child, and the instance must exist there (instance ids
   match across the machines). Its task id is `fleet:<environmentId>:<threadId>`, which
-  `task_status` and `task_cancel` route to the owning machine. When its first run ends, the
+  `task_status` and `task_cancel` route to the owning machine. The task ends by T3's own rule for a
+  local child (`delegatedTaskProgress`): not with its first run, which an agent ends while a
+  command it started still runs, but with the run that leaves nothing running or awaited. Then the
   child's machine posts the result to the parent's (`peer/task-result`), which wakes the parent
   thread like a local child's result, within the parent's own modes. Undelivered results wait in
   `~/.t3/userdata/fork-remote-tasks.json` and are retried every 30 s, so a restart or an offline
   parent only delays them; a parent that reads a terminal result with `task_status` or
-  `mode: "wait"` acknowledges it instead. `orchestrator_capabilities` takes the same `machine` and
+  `mode: "wait"` acknowledges it instead. A task still at work after 7 days is no longer followed,
+  and its parent is told so. A subagent can use another machine too, but its call always waits for
+  the result: its own parent sees no record of that child, so ending the turn would hand it an
+  unfinished report. `orchestrator_capabilities` takes the same `machine` and
   lists that machine's providers and models (`peer/providers`) with the caller's own inheritance.
 - Auto for delegated tasks (`placement.ts`, `codeTransfer.ts`, `load.ts`): `machine: "auto"`
   lets the hub place the child and starts it from the parent's exact code. T3's own agent

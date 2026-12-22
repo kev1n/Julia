@@ -10,17 +10,28 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
+import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import type { McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import * as OrchestratorMcpService from "../../mcp/OrchestratorMcpService.ts";
+import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
+import { fleetConfigFor, servePeer, tempRoot, write } from "./codeTransfer.testkit.ts";
+import { captureGitServices, type GitServices } from "./gitServices.ts";
 import type { FleetSnapshot } from "./model.ts";
+import { readPending, updatePending, type PendingStart } from "./pendingTasks.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
-import { makePeerHandlers, remoteChildrenToSettle } from "./remoteTasks.ts";
+import {
+  makeDelivery,
+  makePeerHandlers,
+  remoteChildrenToSettle,
+  repoKeyOf,
+} from "./remoteTasks.ts";
 
 const REPO = "github.com/example/t3code";
 const source = {
@@ -32,8 +43,23 @@ const source = {
 } as const;
 const parentModelSelection = { instanceId: "claudeAgent", model: "claude-opus-5-5" };
 
-/** The child machine (office): one unrelated project, one checkout of REPO. */
-function machine(runs: ReadonlyArray<{ id: string; ordinal: number; status: string }>) {
+const message = (runId: string, text: string) => ({
+  id: `message-${runId}`,
+  runId,
+  role: "assistant",
+  text,
+  createdAt: DateTime.makeUnsafe(0),
+  updatedAt: DateTime.makeUnsafe(0),
+});
+
+/**
+ * The child machine (office): one unrelated project, one checkout of REPO. `awaited` is the
+ * command its child started and waits for (`t3_background_wait`), if any.
+ */
+function machine(
+  runs: ReadonlyArray<{ id: string; ordinal: number; status: string }>,
+  child: { awaited: string | null } = { awaited: null },
+) {
   const launches: ThreadLaunch.ThreadLaunchInput[] = [];
   const sends: { scope: McpInvocationScope; input: OrchestratorMcpThreadSendInput }[] = [];
   const at = DateTime.makeUnsafe(0);
@@ -59,6 +85,7 @@ function machine(runs: ReadonlyArray<{ id: string; ordinal: number; status: stri
         Effect.succeed({
           id: threadId,
           title: "Review the parser",
+          worktreePath: null,
           deletedAt: null,
           archivedAt: null,
           settledOverride: "settled",
@@ -72,12 +99,24 @@ function machine(runs: ReadonlyArray<{ id: string; ordinal: number; status: stri
         Effect.succeed({
           runs,
           messages: [
-            { runId: "run-1", role: "assistant", text: "Found two bugs.", updatedAt: at, id: "m" },
+            message("run-1", "Found two bugs."),
+            message("run-2", "The tests pass."),
+            message("run-3", "Glad to help."),
           ],
           turnItems: [],
           providerTurns: [],
           runtimeRequests: [],
+          subagents: [],
+          providerThreads: [
+            {
+              pendingBackgroundTasks:
+                child.awaited === null
+                  ? []
+                  : [{ taskId: child.awaited, kind: "command", awaited: true }],
+            },
+          ],
         } as never),
+      delegatedTaskResultPending: () => Effect.succeed(false),
     }),
     Layer.mock(ThreadLaunch.ThreadLaunchService)({
       launch: (input) => {
@@ -200,22 +239,32 @@ describe("delegated tasks on another machine", () => {
     }).pipe(Effect.provide(child.layer));
   });
 
-  it.effect("report the first run's final message once it ends", () => {
-    const child = machine([
-      { id: "run-1", ordinal: 1, status: "completed" },
-      { id: "run-2", ordinal: 2, status: "running" },
-    ]);
+  it.effect("are still running while the child waits for a command it started", () => {
+    const child = machine([{ id: "run-1", ordinal: 1, status: "completed" }], { awaited: "tests" });
     return Effect.gen(function* () {
       const read = (yield* makePeerHandlers).get("peer/task")!;
       const result = yield* read({ source, threadId: "child-thread" as ThreadId });
       expect(result).toMatchObject({
-        status: "completed",
-        workState: "result_available",
-        summary: "Found two bugs.",
-        hasPendingChildRuns: true,
+        status: "running",
+        workState: "waiting_for_children",
+        summary: null,
+        latestTerminalSummary: "Found two bugs.",
       });
     }).pipe(Effect.provide(child.layer));
   });
+
+  it.effect("can come from a subagent, which the published list leaves out", () =>
+    Effect.gen(function* () {
+      captureGitServices({
+        repositories: {
+          resolve: (cwd: string) =>
+            Effect.succeed(cwd === "/src/worktree" ? ({ canonicalKey: REPO } as never) : null),
+        },
+      } as unknown as GitServices);
+      const repository = yield* repoKeyOf({ worktreePath: "/src/worktree", projectId: "t3code" });
+      expect(repository).toBe(REPO);
+    }),
+  );
 
   it.effect("wake the parent thread with a result, within the parent's own modes", () => {
     const parent = machine([]);
@@ -242,6 +291,123 @@ describe("delegated tasks on another machine", () => {
       expect(send!.input.message).toContain("Found two bugs.");
     }).pipe(Effect.provide(parent.layer));
   });
+});
+
+describe("a remote task's result", () => {
+  /** The child machine's delivery; one real HTTP peer is both its hub and the parent's machine. */
+  const delivering = Effect.fn(function* (
+    child: ReturnType<typeof machine>,
+    createdAt: number,
+    start?: PendingStart,
+  ) {
+    const userdata = yield* tempRoot;
+    const parent = { online: true, baseUrl: "", told: [] as Array<Record<string, unknown>> };
+    const peer = yield* servePeer((route, body) => {
+      if (route === "peer/task-result") parent.told.push(body);
+      const laptop = { ...source, baseUrl: parent.baseUrl, threads: [] };
+      return {
+        json:
+          route === "hub/index"
+            ? { asOf: 0, environments: parent.online ? [{ receivedAt: 0, snapshot: laptop }] : [] }
+            : { ok: true, result: {} },
+      };
+    });
+    parent.baseUrl = peer.baseUrl;
+    write(`${userdata}/fork-fleet.json`, JSON.stringify(fleetConfigFor(userdata, peer.baseUrl)));
+    updatePending(userdata, (pending) => {
+      pending["child-thread"] = { source, createdAt, ...(start === undefined ? {} : { start }) };
+    });
+    const sweep = yield* makeDelivery.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          child.layer,
+          Layer.mock(ServerConfig.ServerConfig)({
+            environmentIdPath: `${userdata}/environment-id`,
+          } as ServerConfig.ServerConfig["Service"]),
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getShellSnapshot: () => Effect.succeed({ threads: [] } as never),
+            streamDomainEvents: Stream.never,
+          }),
+        ),
+      ),
+    );
+    return { parent, sweep: sweep!, pending: () => readPending(userdata) };
+  });
+
+  it.effect("is the run that ends the work, not the first one or a later one", () =>
+    Effect.gen(function* () {
+      const runs = [{ id: "run-1", ordinal: 1, status: "completed" }];
+      const waits: { awaited: string | null } = { awaited: "tests" };
+      const { parent, sweep, pending } = yield* delivering(
+        machine(runs, waits),
+        Number.MAX_SAFE_INTEGER,
+      );
+      yield* sweep;
+      expect(parent.told).toEqual([]);
+
+      // The command ends and wakes the child, which reports while the parent's machine is away.
+      waits.awaited = null;
+      runs.push({ id: "run-2", ordinal: 2, status: "completed" });
+      parent.online = false;
+      yield* sweep;
+      runs.push({ id: "run-3", ordinal: 3, status: "completed" });
+      parent.online = true;
+      yield* sweep;
+      expect(parent.told).toEqual([
+        expect.objectContaining({
+          parentThreadId: "parent-thread",
+          status: "completed",
+          summary: "The tests pass.",
+          key: "fleet-task-result:env-office:child-thread:run-2",
+        }),
+      ]);
+      expect(pending()).toEqual({});
+    }),
+  );
+
+  it.effect("is announced as missing when the child still works after a week", () =>
+    Effect.gen(function* () {
+      const { parent, sweep, pending } = yield* delivering(
+        machine([{ id: "run-1", ordinal: 1, status: "completed" }], { awaited: "tests" }),
+        0,
+      );
+      yield* sweep;
+      expect(parent.told).toEqual([
+        expect.objectContaining({
+          parentThreadId: "parent-thread",
+          status: "still working after 7 days",
+          key: "fleet-task-overdue:env-office:child-thread",
+        }),
+      ]);
+      expect(pending()).toEqual({});
+    }),
+  );
+
+  it.effect("keeps an expired start failure until the parent can receive it", () =>
+    Effect.gen(function* () {
+      const { parent, sweep, pending } = yield* delivering(machine([]), 0, {
+        snapshotId: "snapshot",
+        sha: "test-sha",
+        projectId: "project",
+        title: "Review the parser",
+        text: "Review the parser",
+        commandId: "delegate",
+        modelSelection: parentModelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      } as PendingStart);
+      parent.online = false;
+      yield* sweep;
+      expect(parent.told).toEqual([]);
+      expect(pending()["child-thread"]?.startError).toContain("expired");
+      parent.online = true;
+      yield* sweep;
+      expect(parent.told).toEqual([
+        expect.objectContaining({ status: "failed", summary: expect.stringContaining("expired") }),
+      ]);
+      expect(pending()).toEqual({});
+    }),
+  );
 });
 
 describe("remote subagents follow their parent", () => {
