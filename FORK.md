@@ -1000,9 +1000,11 @@ The LaunchAgent `com.t3tools.t3code.service` stays exactly as `t3 service instal
 it runs the **stock** runtime's `t3 __service-launcher`, which starts
 `~/.t3/runtime/versions/<activeVersion>/t3 serve`. `install-runtime.sh` unpacks the fork
 runtime beside the stock one, sets `activeVersion` in `~/.t3/runtime/service-state.json`,
-restarts the agent, and waits for `/.well-known/t3/environment` to report the new version
-(rolling back to the previous version if it does not within the launcher's own 120 s). Same
-data dir, label, port 3773 and Tailscale Serve. Because the launcher binary does not change,
+restarts the agent, and waits for `/.well-known/t3/environment` to report the new version: up to
+an hour while the same new server process keeps working, because it may be upgrading the database
+(73 s for 7 GB on 2026-12-21), two minutes otherwise. A version that does not come up is switched
+back to the previous one, except when it has already upgraded the database, which an older version
+cannot read. Same data dir, label, port 3773 and Tailscale Serve. Because the launcher binary does not change,
 its Full Disk Access grant keeps applying. It keeps the stock runtime and the previous fork
 runtime on disk.
 
@@ -1146,6 +1148,12 @@ Each feature is independent of the packaging and the scripts.
   whatever those settings say, a thread whose run ended without a reply (a scheduled check that
   found nothing) and a finished task delegated from a linked environment; on the fork both follow
   the settings. Finished subagents, which only ever nest under a parent, still settle.
+- A scheduled task that writes into one thread goes on after a failed run. Upstream holds
+  everything queued in a thread when its run fails or is stopped, or when the server restarts,
+  until a person resumes it, and skips a task while a copy of its own is held, so one failure
+  stopped a repeating check for good. When the task is due again, `ScheduledTaskService.ts` starts
+  that copy (`queued-run.start` with `unattended`), unless a turn runs or a usage limit holds the
+  thread. What a person queued stays held.
 - Limit failover names its tab on the source before sending the tab's first message. A crash between the two would leave a named tab that never starts, so the usage-limit
   sweep keeps such a source as a candidate until the tab's `<tab id>:continue` message exists,
   bounded like every failover by the limit's reset. That branch ignores the source's settled or

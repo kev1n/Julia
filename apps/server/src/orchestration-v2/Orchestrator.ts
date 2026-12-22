@@ -19905,7 +19905,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   (run) => run.id !== selectedRun.id && !isAutomaticCompletionRun(projection, run),
                 ),
               ];
+        const onlySelected = command.type === "queued-run.start" && command.unattended === true;
         for (const run of queued) {
+          if (onlySelected && run !== selectedRun) continue;
           const position = messageOrder.indexOf(run);
           yield* emit(
             events,
