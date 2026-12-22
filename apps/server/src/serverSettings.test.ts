@@ -1,6 +1,21 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { DEFAULT_SERVER_SETTINGS, type ManagedPolicyDocument, ModelSelection, ProjectId, ProjectScript, ProviderDriverKind, ProviderInstanceId, SecretProviderId, ServerSettings, ServerSettingsPatch, UsageLimitSourceConfig, UsageLimitSourceId, type SettingsSecretValue, type SimlockDeviceHostConfig } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ManagedPolicyDocument,
+  ModelSelection,
+  ProjectId,
+  ProjectScript,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  SecretProviderId,
+  ServerSettings,
+  ServerSettingsPatch,
+  UsageLimitSourceConfig,
+  UsageLimitSourceId,
+  type SettingsSecretValue,
+  type SimlockDeviceHostConfig,
+} from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -221,27 +236,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         yield* fs.readFileString(linkedSettingsPath),
       );
       assert.equal(persisted.responseStreamingMode, "paragraph");
-    }).pipe(Effect.provide(layerServerSettings())),
-  );
-
-  it.effect("loads a settings file that still holds retired auto-settle keys", () =>
-    Effect.gen(function* () {
-      const serverConfig = yield* ServerConfig.ServerConfig;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      yield* fileSystem.writeFileString(
-        serverConfig.settingsPath,
-        JSON.stringify({
-          addProjectBaseDirectory: "~/Development",
-          sidebarAutoSettleAfterDays: 3,
-          sidebarAutoSettleOnMerge: true,
-        }),
-      );
-
-      const settings = yield* serverSettings.getSettings;
-
-      assert.equal(settings.addProjectBaseDirectory, "~/Development");
-      assert.notProperty(settings, "sidebarAutoSettleAfterDays");
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

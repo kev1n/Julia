@@ -70,11 +70,7 @@
         "graphql.config.ts",
       ],
       // The generated operations export every selection's class.
-      "ignoreIssues": {
-        "**/*.graphql.ts": ["exports", "types", "namespaceMembers"],
-        // Fork: upstream's ThreadSettlementService, their other caller, is removed by the fork.
-        "src/orchestration-v2/PullRequestSyncReactor.ts": ["exports"],
-      },
+      "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
       // Keep the transitive Effect runtime pinned for standalone npm installs.
       // The Vite+ web build prerequisite.
       // Native and disk-loaded provider packages stay external to the bundle; the
@@ -204,10 +200,6 @@
       // graphqlgen reads its config; the generated operations export every selection's class.
       "entry": ["graphql.config.ts"],
       "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
-    },
-    "packages/shared": {
-      // Fork: upstream's ThreadSettlementService, its other caller, is removed by the fork.
-      "ignoreIssues": { "src/orchestrationV2PendingBackgroundWork.ts": ["exports"] },
     },
     "packages/source-control-github": {
       // graphqlgen reads its config; the generated operations export every selection's class.

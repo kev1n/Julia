@@ -25,6 +25,7 @@ import {
 } from "../components/settings/settingsScopeNavigation";
 import {
   getSettingsSearchTargetScope,
+  getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
 } from "../components/settings/settingsSearch";
 
@@ -72,7 +73,11 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
           ),
       }
     : null;
-  const targetAvailability = agentFeedbackAvailability;
+  const targetAvailability =
+    agentFeedbackAvailability ??
+    (searchTarget?.requiresThreadAutoSettlement
+      ? getThreadAutoSettlementSearchAvailability(environments, scope)
+      : null);
   if (
     scope.kind !== "unavailable" &&
     searchTarget &&

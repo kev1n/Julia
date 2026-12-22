@@ -608,6 +608,39 @@ export async function unpinThread(input: Thread) {
   return true;
 }
 
+export async function setThreadAutoSettle(input: Thread, enabled: boolean) {
+  const thread = liveThread(input);
+  const title = m(msg("Could not update auto-settle"));
+  const capabilities = appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId)
+    ?.environment.capabilities;
+  if (capabilities?.threadAutoSettleOptOut !== true) {
+    alert(
+      title,
+      m(
+        msg(
+          "This environment's server does not support turning auto-settle off per thread yet. Update the server to use it.",
+        ),
+      ),
+    );
+    return false;
+  }
+  impactHaptic();
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.setAutoSettle,
+    { environmentId: thread.environmentId, input: { threadId: thread.id, enabled } },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure") {
+    alert(
+      title,
+      failureText(result.cause, m(msg("The auto-settle setting could not be changed."))),
+    );
+    return false;
+  }
+  return true;
+}
+
 const titleRegenerationsInFlight = new Set<string>();
 
 export async function regenerateThreadTitle(input: Thread) {
