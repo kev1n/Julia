@@ -51,6 +51,8 @@ gh() {
 curl() {
   case "$*" in
     *--output*)
+      # A total time limit makes a slow connection start over for ever.
+      case "$*" in *--max-time*) return 28 ;; esac
       local args=("$@") i
       for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" = --output ] && local to="${args[i + 1]}"; done
       cp "$STUB_SERVED/${args[${#args[@]} - 1]#https://build.example:8444/}" "$to"
