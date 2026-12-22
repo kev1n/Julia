@@ -25,4 +25,20 @@ done
 tests=($(printf '%s\n' "${tests[@]}" | sort -u))
 # macOS's TMPDIR is a symlink (/var -> /private/var); upstream tests that compare
 # temp paths fail on it even on a pristine upstream checkout, so use the real path.
-TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)/" vp test run "${tests[@]}"
+results="$(git rev-parse --absolute-git-dir)/fork-checks-tests.json"
+run_tests() {
+  : > "$results"
+  TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)/" vp test run --reporter=default --reporter=json \
+    --outputFile="$results" "$@"
+}
+run_tests "${tests[@]}" && exit 0
+# A test browser that meets a new dependency restarts in the middle of a file, and a busy Mac runs
+# into time limits. So the files that failed get one more run of their own before the update stops.
+failed=($(node -e '
+  const { testResults } = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+  for (const file of testResults) if (file.status === "failed") console.log(file.name);
+' "$results"))
+[ "${#failed[@]}" -gt 0 ] || exit 1
+echo "== ${#failed[@]} test files failed. Once more:"
+printf '%s\n' "${failed[@]}"
+run_tests "${failed[@]}"
