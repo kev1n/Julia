@@ -40,6 +40,17 @@ export function isChatStripTab(thread: ChatStripMember): boolean {
   return thread.lineage?.relationshipToParent !== "subagent" && thread.lineage?.sideChat !== true;
 }
 
+/** The tabs of each chat that has several, chats and tabs in the order given. */
+export function multiTabStrips<T extends ChatStripMember>(
+  threads: ReadonlyArray<T>,
+): ReadonlyArray<ReadonlyArray<T>> {
+  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  const strips = Map.groupBy(threads.filter(isChatStripTab), (thread) =>
+    chatStripId(thread, (id) => byId.get(id)),
+  );
+  return [...strips.values()].filter((tabs) => tabs.length > 1);
+}
+
 /** A draft belongs to an existing tab strip when its strip id differs from its own thread id. */
 export function isChatTabDraft(draft: {
   readonly threadId: ThreadId;

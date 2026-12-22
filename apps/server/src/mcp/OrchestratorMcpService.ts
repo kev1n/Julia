@@ -73,6 +73,7 @@ import {
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
+import { multiTabStrips } from "@t3tools/shared/chatStrip";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -1130,6 +1131,7 @@ function listItemFromShell(
   scope: McpInvocationScope,
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
+  tabGroup: number | undefined,
 ): OrchestratorMcpThreadListItem {
   return {
     threadId: shell.id,
@@ -1158,6 +1160,7 @@ function listItemFromShell(
     ...orchestratorMcpThreadReadOnly(shell),
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
     itemCount: shell.visibleItemCount,
+    ...(tabGroup === undefined ? {} : { tabGroup }),
     createdAt: DateTime.formatIso(shell.createdAt),
     updatedAt: DateTime.formatIso(shell.updatedAt),
   };
@@ -1200,6 +1203,7 @@ function threadDetail(
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
   firstPage: boolean,
+  tabs: ReadonlyArray<OrchestrationV2ThreadShell>,
 ): OrchestratorMcpThreadDetail {
   const pendingQuestionRequestIds = liveQuestionRequestIds(projection);
   const backgroundWork = threadBackgroundWork(shell);
@@ -1258,6 +1262,17 @@ function threadDetail(
     ...(shell.triage ? { triage: shell.triage } : {}),
     ...(backgroundWork.blockedOnThreadWait ? { blockedOnThreadWait: true } : {}),
     ...(pendingBackgroundTasks.length === 0 ? {} : { pendingBackgroundTasks }),
+    ...(tabs.length === 0
+      ? {}
+      : {
+          tabs: tabs.map((tab) => ({
+            threadId: tab.id,
+            title: tab.title,
+            status: threadStatus(tab),
+            lastUsedAt: DateTime.formatIso(ThreadManagementService.chatTabLastUsedAt(tab)),
+            ...(tab.tabClosedAt == null ? {} : { closed: true as const }),
+          })),
+        }),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
     updatedAt: DateTime.formatIso(projection.thread.updatedAt),
   };
@@ -4007,6 +4022,12 @@ const make = Effect.gen(function* () {
           includeSubagents: input.includeSubagents !== false,
         })
         .pipe(Effect.mapError(listFailure));
+      // Numbered before any filter, so a tab keeps its number on every page.
+      const tabGroups = new Map(
+        multiTabStrips(projectThreads).flatMap((tabs, index) =>
+          tabs.map((tab) => [tab.id, index + 1] as const),
+        ),
+      );
       const nowMs = yield* Clock.currentTimeMillis;
       // An empty list is no filter: clients that fill every optional field send `[]`.
       const statuses =
@@ -4078,7 +4099,9 @@ const make = Effect.gen(function* () {
       return {
         projectId,
         currentThreadId: parent?.thread.id ?? null,
-        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
+        threads: page.map((shell) =>
+          listItemFromShell(scope, shell, nowMs, tabGroups.get(shell.id)),
+        ),
         nextCursor,
         total,
       } satisfies OrchestratorMcpThreadListResult;
@@ -4138,6 +4161,11 @@ const make = Effect.gen(function* () {
         shell,
         yield* Clock.currentTimeMillis,
         firstPage,
+        firstPage
+          ? yield* threadManagement
+              .getChatTabs(shell)
+              .pipe(Effect.mapError(threadManagementFailure))
+          : [],
       );
       const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
       const recentRuns =

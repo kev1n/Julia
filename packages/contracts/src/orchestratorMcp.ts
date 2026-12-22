@@ -517,6 +517,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   /** The linked environment's thread that delegated this one; absent otherwise. */
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   itemCount: NonNegativeInt,
+  /** Fork: threads with the same number are chat tabs of one thread. Absent when it has one tab. */
+  tabGroup: Schema.optional(PositiveInt),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -549,6 +551,17 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
   }),
 });
 export type OrchestratorMcpThreadReadInput = typeof OrchestratorMcpThreadReadInput.Type;
+
+/** Fork: a chat tab of a thread that has several. Each tab is a thread of its own. */
+export const OrchestratorMcpThreadTab = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  status: OrchestratorMcpThreadStatus,
+  /** Its last message to the agent, or its creation. */
+  lastUsedAt: IsoDateTime,
+  closed: Schema.optional(Schema.Literal(true)),
+});
+export type OrchestratorMcpThreadTab = typeof OrchestratorMcpThreadTab.Type;
 
 export const OrchestratorMcpThreadDetail = Schema.Struct({
   threadId: ThreadId,
@@ -597,6 +610,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Absent from linked environments that predate it. */
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestratorMcpThreadBackgroundTask)),
+  /** Fork: every chat tab, this one included, last used first; on the first page of a thread with several. */
+  tabs: Schema.optional(Schema.Array(OrchestratorMcpThreadTab)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });

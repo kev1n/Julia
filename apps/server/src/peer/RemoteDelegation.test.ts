@@ -600,6 +600,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
       there(mocked.getRunCount(threadId), (real) => real.getRunCount(threadId)),
     waitForThread: (input) =>
       there(mocked.waitForThread(input), (real) => real.waitForThread(input)),
+    getChatTabs: () => Effect.succeed([]),
     getTimelinePage: (threadId, options) =>
       there(mocked.getTimelinePage(threadId, options), (real) =>
         real.getTimelinePage(threadId, options),

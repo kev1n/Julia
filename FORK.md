@@ -548,6 +548,15 @@ On the web sidebar each cataloged row carries two small bars left of its title: 
 height is the urgency, colored by it (red, amber, grey), the second one's is the importance;
 screen readers hear both ("High urgency, low importance"). Uncataloged rows show none.
 
+**Agents know about chat tabs** (`packages/shared/src/chatStrip.ts`). For agents every chat tab is a
+thread of its own. When a thread has several, `t3_thread_read` (and `t3_fleet_thread_read`, which
+uses the same service) lists them all on its first page, last used first: id, title, status, when
+each was last used, and which are closed. `t3_thread_list` gives the tabs of one thread the same
+`tabGroup` number. A thread with one tab shows neither. An agent that settles its own thread while
+another of its tabs is not finished is refused at once, with that tab's title: settling takes every
+tab, and the settle that waits for the turn's end would be refused when nobody hears it. A tab that
+gets busy only after the agent asked still holds that settle back without a word.
+
 **No telemetry** (`packages/shared/src/forkTelemetry.ts`, `apps/server/src/fork/noAnalytics.ts`,
 `apps/mobile/src/fork/appConfig.ts`). No build sends usage or diagnostic data to T3 Code, PostHog
 or Axiom, whatever the environment variables, settings or managed policy say: the server drops
@@ -874,6 +883,16 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   replaces the project name test.
 - `evals/mcp-tool-use/run.ts`: offers `t3_thread_triage` to the models;
   `evals/mcp-tool-use/cases/thread-triage.ndjson` (new): its cases.
+- `packages/contracts/src/orchestratorMcp.ts`: `tabs` on the MCP thread detail and `tabGroup` on the
+  list item; `apps/server/src/mcp/OrchestratorMcpService.ts` fills them, with
+  `ThreadManagementService.getChatTabs`; `mcp/toolkits/orchestrator/tools.ts`: a sentence on
+  `t3_thread_read` (`provider/agentContextBudget.json`: the measured size). The thread management
+  stand-ins in `OrchestratorMcpService.activity.test.ts`, `toolkits/core.test.ts`,
+  `PeerForwarding.test.ts`, `RemoteDelegation.test.ts` and `AgentAwarenessRelay.test.ts` gain
+  `getChatTabs`.
+- `apps/server/src/orchestration-v2/ThreadManagementService.ts` (again): `settleThread` asks
+  `Orchestrator.ts`'s `findTabBlockingSettle` before it promises an agent to settle at the turn's
+  end; tests in `ChatStrip.test.ts`.
 
 Commit series on the fork branch (oldest first), one series per feature so each can be dropped or
 proposed on its own: free disk + Auto (2 commits), pictures (1), Claude tier + Usage by account
@@ -885,7 +904,7 @@ machine pickers (1), account limits in the model pickers (1), then Auto's accoun
 in scheduled runs (1; moves the account rule to `packages/shared`), then limited accounts on
 desktop and the Codex default (1), then providers on every machine (1), then settled threads
 offloaded (1), then no telemetry (1), then thread triage (1), then upstream's move and Move to
-project for whole chats (1).
+project for whole chats (1), then agents that know about chat tabs (1).
 
 ## Sync, build, deploy
 

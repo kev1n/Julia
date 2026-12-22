@@ -512,6 +512,10 @@ export interface OrchestratorV2Shape {
     { readonly run: OrchestrationV2Run; readonly dispatch?: OrchestratorV2DispatchResult },
     OrchestratorV2Error
   >;
+  /** Fork: another chat tab of the thread that would refuse settling it now, or null. */
+  readonly findTabBlockingSettle: (
+    threadId: ThreadId,
+  ) => Effect.Effect<OrchestrationV2AppThread | null, OrchestratorV2Error>;
   readonly restartContinuationPending: (run: OrchestrationV2Run) => Effect.Effect<boolean>;
   /** Declined continuations emit no thread event; this still wakes waiters. */
   readonly awaitRestartContinuation: (run: OrchestrationV2Run) => Effect.Effect<void>;
@@ -19784,6 +19788,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : dispatch;
   });
 
+  const findTabBlockingSettle: OrchestratorV2Shape["findTabBlockingSettle"] = Effect.fn(
+    "Orchestrator.findTabBlockingSettle",
+  )(function* (threadId) {
+    for (const tabId of yield* liveStripSiblingsForThread(threadId)) {
+      const tab = yield* findThread(tabId);
+      if (tab === null || tab.settledOverride === "settled") continue;
+      // Planning a settle only fills these two lists. Unwritten, it asks whether the tab could settle.
+      const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
+      const effects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
+      const blocked = yield* dispatchThreadMutation(
+        {
+          type: "thread.settle",
+          commandId: CommandId.make(`server:settle-check:${tabId}`),
+          threadId: tabId,
+        },
+        events,
+        effects,
+      ).pipe(
+        Effect.as(false),
+        Effect.catchTags({ OrchestratorDispatchError: () => Effect.succeed(true) }),
+      );
+      if (blocked) return tab;
+    }
+    return null;
+  });
+
   const interruptRunFollowingRestart: OrchestratorV2Shape["interruptRunFollowingRestart"] =
     Effect.fn("Orchestrator.interruptRunFollowingRestart")(function* (command) {
       return yield* threadDispatch.withLock(
@@ -20452,6 +20482,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     cancelDelegatedTask,
     delegatedTaskResultPending,
     interruptRunFollowingRestart,
+    findTabBlockingSettle,
     restartContinuationPending: Effect.fn("OrchestratorV2.restartContinuationPending")(
       function (run) {
         return awaitsRunContinuation(run).pipe(Effect.orElseSucceed(() => false));

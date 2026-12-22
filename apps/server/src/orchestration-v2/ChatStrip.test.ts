@@ -10,12 +10,18 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const driver = ProviderDriverKind.make("codex");
@@ -30,10 +36,16 @@ const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
   openSession: () => Effect.die("Not used in strip tests"),
 };
 
-const testLayer = ProviderReplayHarness.layerWithRegistry(
-  { name: "chat-strip" },
-  ProviderAdapterRegistry.layerFromAdapters([adapter]),
-  { runEffectWorker: false },
+const testLayer = ThreadManagementService.layer.pipe(
+  Layer.provideMerge(
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "chat-strip" },
+      ProviderAdapterRegistry.layerFromAdapters([adapter]),
+      { runEffectWorker: false },
+    ),
+  ),
+  Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
 );
 
 const createTab = (
@@ -59,6 +71,20 @@ const createTab = (
     branch: null,
     worktreePath: input.worktreePath ?? "/tmp/strip-repo",
     ...(input.chatGroupId === undefined ? {} : { chatGroupId: input.chatGroupId }),
+  });
+
+const sendTo = (orchestrator: Orchestrator.OrchestratorV2["Service"], threadId: ThreadId) =>
+  orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make(`send:${threadId}`),
+    threadId,
+    messageId: MessageId.make(`message:${threadId}`),
+    text: "Work on it",
+    attachments: [],
+    modelSelection,
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "user",
+    creationSource: "web",
   });
 
 it.layer(testLayer)("Orchestrator chat strip invariants", (it) => {
@@ -340,6 +366,81 @@ it.layer(testLayer)("Orchestrator chat strip invariants", (it) => {
       // Neither tab is half-settled.
       assert.isNull((yield* orchestrator.getThreadProjection(tab1)).thread.settledOverride);
       assert.isNull((yield* orchestrator.getThreadProjection(tab2)).thread.settledOverride);
+    }),
+  );
+
+  it.effect("names every tab of a chat that has several, closed ones too, last used first", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const projectId = ProjectId.make("strip-names-project");
+      const tab1 = ThreadId.make("strip-names-tab-1");
+      const tab2 = ThreadId.make("strip-names-tab-2");
+      const other = ThreadId.make("strip-names-other");
+      yield* createTab(orchestrator, { id: tab1, projectId });
+      yield* createTab(orchestrator, { id: tab2, projectId, chatGroupId: tab1 });
+      yield* createTab(orchestrator, { id: other, projectId });
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("names-close-tab-1"),
+        threadId: tab1,
+        tabClosedAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      yield* TestClock.adjust("1 minute");
+      yield* sendTo(orchestrator, tab2);
+
+      const tabs = yield* threads.getChatTabs({ id: tab1, projectId });
+      assert.deepEqual(
+        tabs.map((tab) => [tab.title, tab.tabClosedAt != null]),
+        [
+          [`Tab ${tab2}`, false],
+          [`Tab ${tab1}`, true],
+        ],
+      );
+      assert.deepEqual(yield* threads.getChatTabs({ id: other, projectId }), []);
+    }),
+  );
+
+  it.effect("refuses an agent's settle of its own thread at once while another tab is busy", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const projectId = ProjectId.make("strip-own-settle-project");
+      const own = ThreadId.make("strip-own-settle-tab-1");
+      const busy = ThreadId.make("strip-own-settle-tab-2");
+      yield* createTab(orchestrator, { id: own, projectId });
+      yield* createTab(orchestrator, { id: busy, projectId, chatGroupId: own });
+      yield* sendTo(orchestrator, own);
+      yield* sendTo(orchestrator, busy);
+      const settle = (attempt: string) =>
+        threads.settleThread({
+          threadId: own,
+          commandId: CommandId.make(`own-settle-${attempt}`),
+          byOwnAgent: true,
+        });
+
+      const refused = yield* settle("while-busy").pipe(Effect.flip);
+      assert.include(String("cause" in refused ? refused.cause : refused), `"Tab ${busy}"`);
+      assert.isNull((yield* orchestrator.getThreadProjection(own)).thread.settleAfterRunId ?? null);
+
+      // With the other tab done, the settle waits for this turn's end as before.
+      const run = (yield* orchestrator.getThreadProjection(busy)).runs[0]!;
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        commandId: CommandId.make("own-settle-other-done"),
+        events: [
+          {
+            id: EventId.make("own-settle-other-done"),
+            type: "run.updated",
+            threadId: busy,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      assert.deepEqual(yield* settle("after"), { settlesWhenTurnEnds: true });
     }),
   );
 });
