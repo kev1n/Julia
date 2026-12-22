@@ -1,13 +1,14 @@
 #!/bin/bash
 # Daily on the build Mac (LaunchAgent <job_label_prefix>.sync, install-jobs.sh):
-# rebase the fork onto the newest upstream nightly tag, check, build, and
+# rebase the fork onto the newest numbered upstream release, check, build, and
 # publish a GitHub release on the fork's repository that every Mac's pull job installs,
 # plus the phone app's update (build-mobile.sh) that the phone pulls itself.
-# On a conflict or a failed step nothing is published (so nothing deploys) and
-# the open "Fork sync failed" issue there gets the details.
+# On a conflict or a failed step nothing is published (so nothing deploys), the
+# open "Fork sync failed" issue there gets the details, and the next day's run
+# continues from the work this one left.
 #   fork/scripts/sync.sh            rebase, check, build, push, release
 #   fork/scripts/sync.sh --dry-run [ref [autofix-limit-seconds]]
-#       rebase (onto ref, default the newest nightly), check, build; push,
+#       rebase (onto ref, default the newest release), check, build; push,
 #       release and notify nothing, and put the branch back
 set -uo pipefail
 dry_run=false
@@ -54,28 +55,43 @@ fail() {
   exit 1
 }
 
+# Transfers from the build Mac break now and then ("bad record mac", an SSL timeout). A single
+# failed one used to throw a finished update away, so each gets three tries.
+retry() {
+  local try
+  for try in 1 2 3; do
+    "$@" && return 0
+    echo "!! Try $try of 3 failed: $1 ${2:-}"
+    [ "$try" = 3 ] || sleep $((try * ${T3CODE_SYNC_RETRY_SECONDS:-20}))
+  done
+  return 1
+}
+
 cd "$repo" || exit 1
-git fetch -q origin || fail "git fetch origin failed"
+retry git fetch -q origin || fail "git fetch origin failed"
 # T3 Code cuts new worktrees from origin/HEAD, which git never refreshes on its own.
 git remote set-head origin -a >/dev/null || echo "!! Could not refresh origin/HEAD."
-git fetch -q upstream --tags || fail "git fetch upstream failed"
+retry git fetch -q upstream --tags || fail "git fetch upstream failed"
 git checkout -q "$fork_branch" && git reset -q --hard "origin/$fork_branch" || fail "could not check out origin/$fork_branch"
 before=$(git rev-parse HEAD)
-latest=$(git tag -l 'v*-nightly.*' | sort -V | tail -1)
-[ -n "$onto" ] && latest=$onto
 base=$(git describe --tags --abbrev=0 --match 'v*-nightly.*' HEAD)
+# Upstream cuts each numbered release on a nightly's commit. The fork's versions are named after
+# that nightly, so the installers order them as before.
+release=$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+latest=$(git describe --tags --abbrev=0 --match 'v*-nightly.*' "$release") || fail "No nightly tag leads to the upstream release $release"
+[ -n "$onto" ] && latest=$onto
+git merge-base --is-ancestor "$latest" HEAD && latest=$base # the fork already has it
 current_release=$(gh release list -R "$fork_repo" --exclude-drafts --limit 1 --json tagName -q '.[0].tagName' 2>/dev/null)
-echo "upstream latest $latest, fork based on $base, last release ${current_release:-none}"
-# Upstream is checked once a day. Any other run, mostly an
-# agent shipping a fork commit, builds on the fork's current base and starts no
-# auto-fix chat: upstream cuts several nightlies a day, and each used to start a
-# new hour-long chat. 23 h, not 24, so the 05:00 job's few seconds of drift never skip a day.
+echo "newest upstream release $release, going to $latest, fork based on $base, last release ${current_release:-none}"
+# Upstream is checked once a day. Any other run, mostly an agent shipping a fork commit, builds on
+# the fork's current base and starts no auto-fix chat, which can take an hour.
+# 23 h, not 24, so the 05:00 job's few seconds of drift never skip a day.
 checked="$state/upstream-checked"
 daily=true
-if ! $dry_run && [ -f "$checked" ] && [ $(($(date +%s) - $(stat -f %m "$checked"))) -lt $((23 * 3600)) ]; then
+if ! $dry_run && [ -n "$(find "$checked" -mmin -1380 2>/dev/null)" ]; then
   daily=false
   latest=$base
-  echo "Upstream was checked $(date -r "$(stat -f %m "$checked")"); building on $base, no auto-fix."
+  echo "Upstream was checked in the last 23 hours; building on $base, no auto-fix."
 fi
 if ! $dry_run && $daily; then touch "$checked"; fi
 
@@ -119,10 +135,36 @@ $conflicts"
   tar -czf "$out/fork-scripts.tar.gz" -C fork/scripts .
 }
 
+# The newest auto-fix run for $latest or an older upstream that nobody published, if the fork only
+# gained commits since: its worktree holds what is already resolved, so work goes on there.
+# autofix.sh writes both files; prune-autofix.sh removes a run once a release makes it pointless.
+unfinished_run() {
+  local run
+  for run in $(ls -1d "$state"/autofix/*/ 2>/dev/null | sort -r); do
+    [ -d "$run/worktree" ] && [ -f "$run/upstream" ] && [ -f "$run/fork-head" ] || continue
+    git merge-base --is-ancestor "$(cat "$run/upstream")" "$latest" 2>/dev/null || continue
+    git merge-base --is-ancestor "$(cat "$run/fork-head")" "$before" 2>/dev/null || continue
+    echo "${run%/}"
+    return
+  done
+}
+autofix=
+autofix_note=
+$dry_run || autofix=$(unfinished_run)
+# An accepted branch that never got published needs no agent, only the checks, build and upload.
+if [ -n "$autofix" ] && [ -f "$autofix/result" ] &&
+  [ "$(cat "$autofix/upstream")" = "$latest" ] && [ "$(cat "$autofix/fork-head")" = "$before" ]; then
+  echo "Continuing with the accepted branch in $autofix, which was not published."
+  git reset -q --hard "$(cat "$autofix/result")"
+  autofix_note="From an earlier auto-fix run that was not published.
+Verdict: $(cat "$autofix/verdict" 2>/dev/null)
+
+$(cat "$autofix/report.md" 2>/dev/null)"
+fi
+
 # On a failure an agent chat on this Mac's T3 Code server gets the problem
 # (autofix.sh). Its branch is published only if it passes autofix.sh's guards
 # and then the very same prepare() above; otherwise the issue gets its report.
-autofix_note=
 if ! prepare; then
   $daily || fail "$problem
 
@@ -131,7 +173,7 @@ No auto-fix: upstream was already checked in the last 23 hours, so this run only
   [ -n "${rebasing:-}" ] && git rebase --abort
   rebasing=
   git reset -q --hard "$before"
-  autofix="$state/autofix/$(date +%Y%m%d-%H%M%S)"
+  [ -n "$autofix" ] || autofix="$state/autofix/$(date +%Y%m%d-%H%M%S)"
   fork/scripts/autofix.sh "$latest" "$before" "$problem" "$log" "$autofix" "$autofix_limit"
   [ -f "$autofix/thread.json" ] &&
     thread_url="$build_mac_url/$(/usr/bin/python3 -c 'import json,sys; t=json.load(open(sys.argv[1])); print(t["environmentId"]+"/"+t["threadId"])' "$autofix/thread.json")"
@@ -145,7 +187,7 @@ $(cat "$autofix/report.md" 2>/dev/null)"
 
 $autofix_note
 
-The agent's work is kept in $autofix/worktree. Resolve by hand: cd ~/src/t3code-fork && git rebase $latest, fix, then run fork/scripts/sync.sh."
+The agent's work is kept in $autofix/worktree, and tomorrow's run continues from it."
   fi
   git reset -q --hard "$(cat "$autofix/result")"
   prepare || fail "$first_problem
@@ -153,11 +195,7 @@ The agent's work is kept in $autofix/worktree. Resolve by hand: cd ~/src/t3code-
 $autofix_note
 
 The agent's branch then failed the sync's own rerun: $problem
-The agent's work is kept in $autofix/worktree."
-  git worktree remove --force "$autofix/worktree" && git branch -q -D "autofix/$(basename "$autofix")"
-  # The chat's folder is gone, so settle it (and any older one) rather than
-  # leave a thread whose next message fails. Best effort: the release does not depend on it.
-  node fork/scripts/autofix-thread.mjs settle || echo "!! Could not settle the auto-fix chats."
+The agent's work is kept in $autofix/worktree, and tomorrow's run continues from it."
   echo "Auto-fix accepted: $(git rev-parse --short HEAD) passed the same checks and build."
 fi
 
@@ -171,11 +209,16 @@ if $dry_run; then
   git reset -q --hard "$before"
   exit 0
 fi
-git push -q --force-with-lease="$fork_branch:$before" origin "$fork_branch" || fail "Push of the rebased branch failed."
+# A push that arrived although its answer was lost counts: another try would find the branch moved.
+upload() { # <remote> <force option>
+  git push -q "$2" "$1" "HEAD:refs/heads/$fork_branch" ||
+    [ "$(git ls-remote "$1" "refs/heads/$fork_branch" 2>/dev/null | cut -f1)" = "$(git rev-parse HEAD)" ]
+}
+retry upload origin "--force-with-lease=$fork_branch:$before" || fail "Push of the rebased branch failed."
 # A release can only target a commit its repository has, so a separate fork_repo gets the branch too.
 origin_repo=$(git remote get-url origin | sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##')
 if [ "$origin_repo" != "$fork_repo" ]; then
-  git push -q --force "https://github.com/$fork_repo.git" "HEAD:refs/heads/$fork_branch" ||
+  retry upload "https://github.com/$fork_repo.git" --force ||
     fail "Push of the rebased branch to $fork_repo failed."
 fi
 # Uploading the 80-150 MB artifacts from the build Mac to GitHub failed about one time in
@@ -191,12 +234,13 @@ publish() {
   gh release create "$tag" -R "$fork_repo" --draft --target "$(git rev-parse HEAD)" \
     --title "$version" --notes "$notes" \
     "$out/VERSION" "$out/SHA256SUMS" "$out/fork-scripts.tar.gz" &&
-    gh release edit "$tag" -R "$fork_repo" --draft=false --latest >/dev/null
-}
-publish || {
+    gh release edit "$tag" -R "$fork_repo" --draft=false --latest >/dev/null && return 0
   gh release delete "$tag" -R "$fork_repo" --yes --cleanup-tag >/dev/null 2>&1
-  fail "Publishing release $tag failed (the partial release was removed)."
+  return 1
 }
+retry publish || fail "Publishing release $tag failed (the partial release was removed).
+
+$autofix_note"
 released=1
 # Only a published release names itself to the Linux machines; dry runs also fill out/<version>/.
 fork/scripts/latest-release.sh "$tag" "$version" || fail "Writing latest-release failed, so Linux machines do not see $tag."
@@ -220,7 +264,8 @@ open_issue=$(gh issue list -R "$fork_repo" --state open --search "\"Fork sync fa
 [ -n "$open_issue" ] && [ -n "$linux_archive" ] && gh issue close "$open_issue" -R "$fork_repo" --comment "Fixed: $tag published." >/dev/null
 # Keep the output of this build and the one before it on disk.
 ls -1dt "$state/out"/*/ 2>/dev/null | grep -v '/mobile/$' | tail -n +3 | xargs rm -rf
-# Nobody continues from an earlier auto-fix run once a release is out.
+# The accepted run's worktree may hold build output, so it goes by force; the others by prune-autofix.sh.
+[ -n "$autofix_note" ] && git worktree remove --force "$autofix/worktree" && git branch -q -D "autofix/$(basename "$autofix")"
 fork/scripts/prune-autofix.sh || echo "!! Could not remove the settled auto-fix runs."
 # The fork is current, so no earlier auto-fix chat needs attention any more.
 node fork/scripts/autofix-thread.mjs settle || echo "!! Could not settle the auto-fix chats."

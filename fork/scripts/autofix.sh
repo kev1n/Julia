@@ -4,9 +4,11 @@
 # what it leaves behind. Called by sync.sh; it never pushes or publishes.
 #   fork/scripts/autofix.sh <upstream-ref> <fork-head> <problem> <sync-log> <dir> <limit-seconds>
 # The agent works in the git worktree <dir>/worktree on branch autofix/<stamp>,
-# started at <fork-head>, and writes <dir>/report.md. Exit 0 and <dir>/result
+# started at <fork-head>, and writes <dir>/report.md. When <dir>/worktree exists,
+# an earlier run stopped there and this one continues its work; sync.sh passes only
+# a <dir> whose <dir>/fork-head is an ancestor of <fork-head>. Exit 0 and <dir>/result
 # (the fixed commit) only when its branch is a finished rebase onto
-# <upstream-ref> that keeps the fork's (non-merge) commit series and does not weaken checks
+# <upstream-ref> that keeps the fork's (non-merge) commit series and does not switch off checks
 # or tests; sync.sh then reruns the same checks and build on it before publishing.
 # <dir>/thread.json (environment and thread ids) and <dir>/verdict explain the outcome.
 set -uo pipefail
@@ -26,9 +28,29 @@ base=$(git describe --tags --abbrev=0 --match 'v*-nightly.*' "$before")
 mkdir -p "$dir"
 verdict() { echo "$1" > "$dir/verdict"; echo "autofix: $1"; exit 1; }
 
-git worktree add -q -B "$branch" "$worktree" "$before" || verdict "could not create the worktree $worktree"
 # The series a rebase replays: merge commits from GitHub's "Merge pull request" button drop out.
-commits=$(git log --no-merges --topo-order --reverse --format='%h %s' "$base..$before")
+series() { git log --no-merges --topo-order --reverse --format='%h %s' "$1..$before"; }
+commits=$(series "$base")
+if [ -d "$worktree" ]; then
+  start="You are in a git worktree on branch \`$branch\`. An earlier run worked on this same job here and stopped before it was done ($(cat "$dir/verdict" 2>/dev/null || echo "it ended without a verdict")). Continue its work, do not start over: \`git status\` says whether its rebase is still in progress, \`git log\` what is already replayed, and \`$dir/report-earlier.md\`, if it is there, what it found."
+  first="Finish that rebase. If it went onto an older release than \`$latest\`, then \`git rebase --onto $latest <the older one>\`."
+  added=$(series "$(cat "$dir/fork-head")")
+  [ -z "$added" ] || first="$first The fork has gained these commits since; put them on top at the end, in this order, with \`git cherry-pick\`:
+
+\`\`\`
+$added
+\`\`\`
+"
+  [ -f "$report" ] && mv "$report" "$dir/report-earlier.md"
+  rm -f "$dir/result" "$dir/verdict" "$dir/thread.json"
+else
+  git worktree add -q -B "$branch" "$worktree" "$before" || verdict "could not create the worktree $worktree"
+  start="You are in a git worktree on branch \`$branch\`, at the fork head \`$before\` (origin/$fork_branch)."
+  first="\`git rebase $latest\` (skip if the branch is already on \`$latest\`)."
+fi
+# What the next run needs to continue this one (unfinished_run in sync.sh).
+echo "$latest" > "$dir/upstream"
+echo "$before" > "$dir/fork-head"
 # Build with a version shaped like the sync's own (build.sh needs semver).
 case "$latest" in
   v*-nightly.*) upstream_version=${latest#v} ;;
@@ -50,13 +72,13 @@ Sync log: $sync_log
 
 ## Your job
 
-You are in a git worktree on branch \`$branch\`, at the fork head \`$before\` (origin/$fork_branch). The fork is upstream \`$base\` plus these commits, one series per feature:
+$start The fork is upstream \`$base\` plus these commits, one per feature or fix:
 
 \`\`\`
 $commits
 \`\`\`
 
-1. \`git rebase $latest\` (skip if the branch is already on \`$latest\`). Resolve each conflict inside the commit being replayed, then \`git rebase --continue\`. Read FORK.md and the commit's own intent first: keep upstream's new behaviour and re-apply the fork's change on top of it.
+1. $first Resolve each conflict inside the commit being replayed, then \`git rebase --continue\`. Read FORK.md and the commit's own intent first: keep upstream's new behaviour and re-apply the fork's change on top of it.
 2. Run exactly these, in order, and fix what fails (the \`env -u\` prefix gives them the sync's environment instead of the T3 Code service's):
    \`$clean_env fork/scripts/checks.sh $latest\`
    \`$clean_env fork/scripts/build.sh "$version" "$dir/build"\`
@@ -67,12 +89,12 @@ $commits
 ## Rules (the sync checks these mechanically and rejects your branch otherwise)
 
 - The commit list after \`$latest\` must have exactly the subjects above, in the same order. No "fix conflicts" commit.
-- Do not touch anything under \`fork/\` (the checks and build scripts), and do not delete, skip, \`.only\` or weaken tests, or add \`@ts-ignore\`, \`@ts-expect-error\`, \`@ts-nocheck\`, or lint-disable comments (except the reason comment upstream requires on a React effect: \`// oxlint-disable-next-line t3code/no-unreasoned-state-sync -- <why>\`). If the only way to green is one of these, stop and say so. One exception: a new upstream test of code that a fork commit deletes goes with that code; name it in the report.
+- Do not touch anything under \`fork/\` (the checks and build scripts), and do not delete, skip, \`.only\` or weaken tests, or add \`@ts-ignore\`, \`@ts-expect-error\`, \`@ts-nocheck\`, or lint-disable comments (except the reason comment upstream requires on a React effect: \`// oxlint-disable-next-line t3code/no-unreasoned-state-sync -- <why>\`). If the only way to green is one of these, stop and say so. One exception: a new upstream test of code that a fork commit deletes goes with that code. The release notes list every test that went away, so give the reason for each in the report.
 - Do not push, publish, open issues, or touch \`~/src/t3code-fork\`, the \`$fork_branch\` branch, \`~/t3-fork/out\`, or \`~/.t3/userdata\`. The sync reruns the same checks and build itself and publishes only if they pass.
 
 ## When you finish
 
-Write \`$report\` (outside the repo). First line exactly \`RESOLVED\` or \`UNRESOLVED\`. Then, in plain words for the fork's owner: what conflicted or failed (file and fork commit), how you resolved it, and the result of each of the three commands. If unresolved: why, and what a human should do next.
+Write \`$report\` (outside the repo). First line exactly \`RESOLVED\` or \`UNRESOLVED\`. Then, in plain words for the fork's owner: what conflicted or failed (file and fork commit), how you resolved it, and the result of each of the three commands. If unresolved: why, and what is left to do, because tomorrow's run continues in this worktree from your report. When time runs short, commit or finish the step you are on and write the report first.
 PROMPT
 
 # Keep only this run's chat in the thread list; older ones stay under Settled.

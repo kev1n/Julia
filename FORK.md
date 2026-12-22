@@ -1,11 +1,11 @@
 # Julia: a T3 Code fork
 
-Julia is a fork of [pingdotgg/t3code](https://github.com/pingdotgg/t3code), nightly channel, for
+Julia is a fork of [pingdotgg/t3code](https://github.com/pingdotgg/t3code) for
 people who run T3 Code on several Macs (and an Android phone) and want them to work as one fleet.
-The fork branch is always "the newest upstream nightly tag plus a short series of fork commits",
-rebased daily by a job on one of the Macs (the build Mac), which also builds and publishes the
-release every other Mac installs. The rebased branch is force-pushed each day, so its history is
-rewritten onto every upstream nightly: rebase your own work onto it rather than merging it.
+The fork branch is always "the newest numbered upstream release plus a short series of fork
+commits", rebased by a daily job on one of the Macs (the build Mac), which also builds and publishes
+the release every other Mac installs. The rebased branch is force-pushed, so its history is
+rewritten onto every upstream release: rebase your own work onto it rather than merging it.
 
 Everything personal (your repository, host names, labels, signing keys, cloud accounts) lives in
 local config files on your machines, never in the repository: see [Configuration](#configuration).
@@ -521,7 +521,7 @@ phone, every launch ── GET /mobile/manifest  (expo-platform, expo-runtime-ve
 The app's package, scheme and update URL are passed to `app.config.ts` by `build-mobile.sh`
 (`T3CODE_MOBILE_FORK=1`, `T3CODE_MOBILE_PACKAGE`, `T3CODE_MOBILE_SCHEME`,
 `T3CODE_MOBILE_UPDATES_URL`, applied by `withForkConfig`); they are part of the native
-fingerprint, so changing one needs a new APK. On a day whose upstream nightly changes native code
+fingerprint, so changing one needs a new APK. When an upstream release changes native code
 the fingerprint changes: the sync builds a new APK (Gradle took 7 minutes cold and 3m20s with its
 cache on one build Mac; a JavaScript-only update is an export of about a minute), the installed app keeps its
 last update, and the sync opens (or comments on) the issue **"Install the new phone app build"**
@@ -942,7 +942,8 @@ has. Every Mac, the build Mac included, pulls and installs the newest release.
 
 ```
 build Mac 05:00  <prefix>.sync    fork/scripts/sync.sh
-             fetch upstream tags -> rebase fork_branch onto the newest v*-nightly.* tag
+             fetch upstream tags -> rebase fork_branch onto the newest numbered release (vX.Y.Z),
+                by the nightly tag upstream cut it from
              -> fork/scripts/checks.sh (check-literals.sh: no personal host or ID in the fork's
                 changes; typecheck of contracts/web/server/desktop/scripts/mobile,
                 lint of every file the fork touches, fork tests + tests beside touched files)
@@ -951,6 +952,7 @@ build Mac 05:00  <prefix>.sync    fork/scripts/sync.sh
              -> fork/scripts/build-mobile.sh build (phone update; an APK only on a new fingerprint)
              any of these fails -> fork/scripts/autofix.sh: an agent chat on the build Mac fixes
                 it, then the same checks and builds run again (see "When the sync fails")
+             fetches, pushes and the release upload get three tries each
              -> push fork_branch, GitHub release <version_label>-<version>-<sha> on fork_repo
                 (VERSION, SHA256SUMS, install scripts)
              -> ~/t3-fork/out/latest-release (<tag> <version>), for the Linux machines
@@ -1009,19 +1011,18 @@ first model in Settings > General > "Fork sync auto-fix models" whose provider h
 usage left, on the account Auto would pick; default Claude Opus, then GPT-6.1; see
 `apps/server/src/fork/autofixAccount.ts`), titled "Fork sync auto-fix: <upstream ref>", so it
 appears in the app under the fork's project on the build Mac. The chat works in the git worktree
-`~/t3-fork/autofix/<stamp>/worktree` (branch `autofix/<stamp>`, started at `origin/<fork_branch>`):
-it rebases, resolves conflicts inside the fork commit being replayed, reruns `checks.sh`,
+`~/t3-fork/autofix/<stamp>/worktree` (branch `autofix/<stamp>`, started at `origin/<fork_branch>`,
+or an earlier run's worktree when that one stopped before it was done; see below): it rebases, resolves conflicts inside the fork commit being replayed, reruns `checks.sh`,
 `build.sh` and `build-mobile.sh build`, and writes `~/t3-fork/autofix/<stamp>/report.md`
 (`RESOLVED` or `UNRESOLVED`, what conflicted and how it was resolved). The sync waits for the
 chat to finish, at most one hour: after that it stops the chat's turn, as the Stop button does,
 and treats it as unresolved. It then accepts its branch only if the report says `RESOLVED`, no
 rebase is left in progress, the branch sits on the upstream ref, the fork's commit subjects are
 unchanged in order and number (no "fix conflicts" commit; merge commits from GitHub's "Merge pull
-request" button are not counted, since a rebase drops them), nothing under `fork/` changed, the
-fork's own test cases did not drop, upstream tests went only from test files the fork already
-strips (a fork commit deletes that feature, as with automatic thread settling; the release notes
-list them), and its `.skip`/`.only`/`@ts-ignore`/`@ts-expect-error`/lint-disable count did not
-grow (`fork/scripts/autofix-guards.sh`). It then runs the very same rebase check, checks and builds itself on that
+request" button are not counted, since a rebase drops them), nothing under `fork/` changed, and
+its `.skip`/`.only`/`@ts-ignore`/`@ts-expect-error`/lint-disable count did not grow
+(`fork/scripts/autofix-guards.sh`). Test cases that went away do not stop an update; the release
+notes name them. It then runs the very same rebase check, checks and builds itself on that
 branch; only if they pass does the normal push and release happen, and the release notes carry
 the chat link and the agent's report for audit. The chat's worktree is removed then. Each
 auto-fix chat is settled once a newer one starts or a sync publishes, so the active list shows at
@@ -1032,17 +1033,19 @@ are left alone.
 out after 1 hour"), or its branch fails the guards or the rerun, nothing is released, so nothing
 deploys, and the job opens (or comments on) the issue **"Fork sync failed"** on `fork_repo` with
 the step, conflicting files, the chat link, the agent's report and verdict, and the log tail. The
-agent's worktree is kept in `~/t3-fork/autofix/<stamp>/worktree` to continue from until a sync
-publishes (`fork/scripts/prune-autofix.sh` then removes every run nothing works in; branches stay). GitHub
+agent's worktree is kept in `~/t3-fork/autofix/<stamp>/worktree`, and the next daily sync continues
+from it: its chat finishes the rebase, moves it to a newer release if there is one and puts the
+fork commits made since on top; a branch that was accepted but not published goes straight to the
+checks, builds and upload. `fork/scripts/prune-autofix.sh` removes a run once the fork has the
+upstream it worked towards and nothing works in it (branches stay). GitHub
 notifies the repository's owner; the daily deploy job on a Mac with the desktop app also raises
 a macOS notification while that issue is open. The next successful sync closes it. Logs:
 `~/t3-fork/logs/` on each Mac.
 
 Only the first run in 23 hours (normally the 05:00 job) looks at upstream and may start an
 auto-fix chat; it records that in `~/t3-fork/upstream-checked`. Any later run builds and
-publishes the fork on its current base, and on a failure it only opens the issue. Upstream
-cuts several nightlies a day, and without this every manual ship would start its own hour-long
-chat. Dry runs ignore the gate.
+publishes the fork on its current base, and on a failure it only opens the issue. Without this a
+manual ship would start its own hour-long chat. Dry runs ignore the gate.
 
 Manual runs, on the build Mac:
 
@@ -1053,9 +1056,9 @@ Manual runs, on the build Mac:
 ~/t3-fork/pull-deploy.sh                                        # on any Mac: install now
 ```
 
-Resolving a conflict by hand (after the auto-fix gave up): `cd ~/src/t3code-fork && git rebase
-<tag>` on the build Mac, fix the hook in the listed upstream file, `git rebase --continue`, then
-run `fork/scripts/sync.sh`. `sync.sh --dry-run <ref> <seconds>` shortens the one-hour limit for a
+Resolving a conflict by hand: do it in the run's worktree, which the next daily sync then finds
+finished, or `cd ~/src/t3code-fork && git rebase <tag>` on the build Mac, fix the hook in the listed
+upstream file, `git rebase --continue`, push, then run `fork/scripts/sync.sh`. `sync.sh --dry-run <ref> <seconds>` shortens the one-hour limit for a
 test; only a dry run accepts it, and the 05:00 job passes no arguments. A dry run with a failure
 also starts a real auto-fix chat (it publishes nothing and prints the issue body or release notes
 it would have used). `sync.sh` works on the clone it lives in, so a test can run from a scratch

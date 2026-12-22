@@ -1,9 +1,10 @@
 #!/bin/bash
 # Remove the sync's auto-fix runs (~/t3-fork/autofix/<stamp>) once a release is
 # published: the fork is current, so nobody needs to continue from them. Called by
-# sync.sh after it publishes. A run stays while a process has its cwd inside it or
-# its worktree has changes (git worktree remove without --force refuses); the
-# autofix/<stamp> branch is kept either way.
+# sync.sh after it publishes. A run stays while the fork does not have the upstream it
+# works towards (the next daily sync continues from it), while a process has its cwd
+# inside it or while its worktree has changes (git worktree remove without --force
+# refuses); the autofix/<stamp> branch is kept either way.
 #   fork/scripts/prune-autofix.sh
 set -uo pipefail
 repo=$(git rev-parse --show-toplevel) || exit 1
@@ -30,6 +31,10 @@ for entry in "$autofix"/*; do
   esac
   if in_use "$run"; then
     echo "prune-autofix: kept $run (a process is working in it)"
+    continue
+  fi
+  if [ -f "$run/upstream" ] && ! git -C "$repo" merge-base --is-ancestor "$(cat "$run/upstream")" HEAD 2>/dev/null; then
+    echo "prune-autofix: kept $run (the next daily sync continues from it)"
     continue
   fi
   if [ -e "$run/worktree" ] && ! git -C "$repo" worktree remove "$run/worktree"; then
