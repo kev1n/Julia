@@ -54,6 +54,7 @@ import { AssetImageDimensions } from "./assets.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
+import { StoredThreadTriage, ThreadTriage, ThreadTriageStage } from "./threadTriage.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
 import {
@@ -516,6 +517,8 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
   resetAt: IsoDateTime,
   autoResume: Schema.Boolean,
   snooze: Schema.optional(Schema.Boolean),
+  // Fork: the tab limit failover continued this run in.
+  continuedIn: Schema.optional(ThreadId),
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
 
@@ -524,6 +527,7 @@ export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
   resetAt: IsoDateTime,
   autoResume: Schema.optional(Schema.Boolean),
   snooze: Schema.optional(Schema.Boolean),
+  continuedIn: Schema.optional(ThreadId),
 }).check(
   Schema.makeFilter(
     (update) =>
@@ -610,6 +614,10 @@ export const OrchestrationV2AppThread = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   branch: Schema.NullOr(GitRefName),
   worktreePath: Schema.NullOr(NonBlankString),
+  /** Canonical tab strip id; every thread names its own strip unless opened as a tab of another. */
+  chatGroupId: Schema.optional(ThreadId),
+  /** When set, this tab is closed in the tab bar and listed in the reopen menu (fork). */
+  tabClosedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
@@ -626,7 +634,14 @@ export const OrchestrationV2AppThread = Schema.Struct({
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(
     Schema.Union([
-      Schema.Struct({ type: Schema.Literal("run"), threadId: ThreadId, runId: RunId }),
+      Schema.Struct({
+        type: Schema.Literal("run"),
+        threadId: ThreadId,
+        runId: RunId,
+        contextMode: Schema.optional(
+          Schema.Literals(["full", "final_messages", "without_tool_results"]),
+        ),
+      }),
       Schema.Struct({ type: Schema.Literal("node"), nodeId: NodeId }),
       Schema.Struct({
         type: Schema.Literal("provider_thread"),
@@ -650,6 +665,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
   guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
+  /** Its own agent asked to settle it once this run completes; survives a restart (fork). */
+  settleAfterRunId: Schema.optional(Schema.NullOr(RunId)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -657,6 +674,10 @@ export const OrchestrationV2AppThread = Schema.Struct({
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
+  /** Its agent's catalog of the thread; absent until it records one (fork). */
+  triage: Schema.optional(StoredThreadTriage),
+  /** When the server asked its agent to record `triage`; it asks once (fork). */
+  triageNudgedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
@@ -976,6 +997,8 @@ export const OrchestrationV2Run = Schema.Struct({
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),
+  /** Links bounded subscription recovery to its preceding failed run. */
+  capacityContinuationOfRunId: Schema.optional(RunId),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
   restartCancelledBackgroundWork: Schema.optional(
     Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),
@@ -2731,6 +2754,10 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   branch: Schema.NullOr(GitRefName),
   worktreePath: Schema.NullOr(NonBlankString),
+  /** Canonical tab strip id; every thread names its own strip unless opened as a tab of another. */
+  chatGroupId: Schema.optional(ThreadId),
+  /** When set, this tab is closed in the tab bar and listed in the reopen menu (fork). */
+  tabClosedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
@@ -2738,6 +2765,13 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(OrchestrationV2AppThread.fields.forkedFrom),
+  /** Native subagents can have root turns without app-owned runs. */
+  nativeSubagentActivity: Schema.optional(
+    Schema.Struct({
+      status: OrchestrationV2ExecutionNode.fields.status,
+      completedAt: Schema.NullOr(IsoDateTime),
+    }),
+  ),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
@@ -2801,6 +2835,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
+  /** Its agent's catalog of the thread; absent until it records one (fork). */
+  triage: Schema.optional(StoredThreadTriage),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
@@ -2830,12 +2866,15 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   interactionMode: Schema.optionalKey(OrchestrationV2ThreadShell.fields.interactionMode),
   branch: Schema.optionalKey(OrchestrationV2ThreadShell.fields.branch),
   worktreePath: Schema.optionalKey(OrchestrationV2ThreadShell.fields.worktreePath),
+  chatGroupId: OrchestrationV2ThreadShell.fields.chatGroupId,
   linkedPullRequest: OrchestrationV2ThreadShell.fields.linkedPullRequest,
   pullRequests: OrchestrationV2ThreadShell.fields.pullRequests,
   branchPullRequest: OrchestrationV2ThreadShell.fields.branchPullRequest,
   issues: OrchestrationV2ThreadShell.fields.issues,
+  tabClosedAt: OrchestrationV2ThreadShell.fields.tabClosedAt,
   lineage: Schema.optionalKey(OrchestrationV2ThreadShell.fields.lineage),
   forkedFrom: Schema.optionalKey(OrchestrationV2ThreadShell.fields.forkedFrom),
+  nativeSubagentActivity: OrchestrationV2ThreadShell.fields.nativeSubagentActivity,
   activeProviderThreadId: Schema.optionalKey(
     OrchestrationV2ThreadShell.fields.activeProviderThreadId,
   ),
@@ -2892,6 +2931,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   activeOrderKey: OrchestrationV2ThreadShell.fields.activeOrderKey,
   activeOrderAt: OrchestrationV2ThreadShell.fields.activeOrderAt,
   tags: OrchestrationV2ThreadShell.fields.tags,
+  triage: OrchestrationV2ThreadShell.fields.triage,
   group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
@@ -3115,6 +3155,8 @@ export const OrchestrationV2AppThreadJson = OrchestrationV2AppThread.mapFields((
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  tabClosedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  triageNudgedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtcFromString).pipe(
@@ -3345,6 +3387,7 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  tabClosedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
@@ -3581,6 +3624,11 @@ export const OrchestrationV2Command = Schema.Union([
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Only the server sets this, for a thread that is a workflow run's agent step. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    chatGroupId: Schema.optional(ThreadId),
+    /** Create the thread already snoozed until this time (fork). */
+    snoozedUntil: Schema.optional(IsoDateTime),
+    /** Fork: a subagent of this thread on another machine (fork/fleet/remoteTasks.ts). */
+    remoteParentThreadId: Schema.optional(ThreadId),
     importedNativeThread: Schema.optional(
       Schema.Struct({
         ref: Schema.Struct({
@@ -3759,6 +3807,17 @@ export const OrchestrationV2Command = Schema.Union([
     /** Reject unless no message or run has landed on this thread. */
     expectedEmpty: Schema.optional(Schema.Boolean),
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
+    /** Record (run id) or drop (null) a settle waiting for that run (fork). */
+    settleAfterRunId: Schema.optional(Schema.NullOr(RunId)),
+    /** Close (timestamp) or reopen (null) this thread's tab in the tab bar (fork). */
+    tabClosedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+    /** Its agent's catalog of the thread (fork). Neither field counts as activity. */
+    triage: Schema.optional(ThreadTriage),
+    /** Move a cataloged thread's stage to `to` only while it is one of `from`, keeping its levels (fork). */
+    triageStageMove: Schema.optional(
+      Schema.Struct({ from: Schema.Array(ThreadTriageStage), to: ThreadTriageStage }),
+    ),
+    triageNudgedAt: Schema.optional(IsoDateTime),
     /** Link (object) or unlink (null) a pull request; absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   }),
@@ -3900,11 +3959,14 @@ export const OrchestrationV2Command = Schema.Union([
     modelSelection: Schema.optional(ModelSelection),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
+    capacityContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
     manualContinuationOfRunId: Schema.optional(RunId),
     steerFollowUpOfRunId: Schema.optional(RunId),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
     usageLimitRecoveryRequestId: Schema.optional(CommandId),
+    /** Leave a snoozed thread snoozed instead of waking it (fork). */
+    keepSnoozed: Schema.optional(Schema.Boolean),
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
     explicitQueue: Schema.optional(Schema.Literal(true)),
     delegatedCompletion: Schema.optional(
@@ -3971,6 +4033,12 @@ export const OrchestrationV2Command = Schema.Union([
     runId: RunId,
     reason: Schema.optional(Schema.String),
     holdQueue: Schema.optional(Schema.Boolean),
+    /**
+     * Stops only the main agent's turn. Its subagents and other background work keep
+     * running, delegated tasks still wake the thread when they finish, and pull request
+     * watches stay. Providers that cannot keep native subagents alive stop them anyway.
+     */
+    keepSubagents: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-message.promote-to-steer"),
@@ -4054,6 +4122,13 @@ export const OrchestrationV2Command = Schema.Union([
     sourcePoint: OrchestrationV2ThreadForkSourcePoint,
     title: Schema.optional(TrimmedNonEmptyString),
     sideChat: Schema.optional(Schema.Boolean),
+    contextMode: Schema.optional(
+      Schema.Literals(["full", "final_messages", "without_tool_results"]),
+    ),
+    destination: Schema.optional(Schema.Literals(["tab", "thread"])),
+    chatGroupId: Schema.optional(Schema.NullOr(ThreadId)),
+    /** The fork stays snoozed while its source is, instead of starting visible (fork). */
+    keepSnoozed: Schema.optional(Schema.Boolean),
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
@@ -4352,6 +4427,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
         }),
       }),
     ),
+    /** The Stop kept subagents running: repair the stopped run, leave its background work. */
+    keepSubagents: Schema.optional(Schema.Boolean),
   }),
   /**
    * Internal so no client can mark a request saved without the value being
@@ -4533,6 +4610,7 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   creationSource: Schema.optional(OrchestrationV2CreationSource),
   threadId: Schema.optional(ThreadId),
   reuseExistingThread: Schema.optional(Schema.Boolean),
+  chatGroupId: Schema.optional(ThreadId),
   projectId: ProjectId,
   title: TrimmedNonEmptyString,
   generateTitle: Schema.optional(Schema.Boolean),
@@ -4549,6 +4627,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   ]),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
+  /** Start the thread snoozed until this time; its initial message keeps it snoozed (fork). */
+  snoozedUntil: Schema.optional(IsoDateTime),
   initialMessage: Schema.optional(
     Schema.Struct({
       messageId: Schema.optional(MessageId),

@@ -14,6 +14,7 @@ import { TestClock } from "effect/testing";
 import { vi } from "vite-plus/test";
 
 import {
+  exportingLayer,
   layer,
   nonInterferingTracer,
   RelayClientTracer,
@@ -99,12 +100,21 @@ describe("nonInterferingTracer", () => {
   );
 });
 
-const testRelay = (isEnabled: () => boolean) =>
-  layer(
-    { tracesUrl: "https://traces.example.com", tracesDataset: "relay", tracesToken: "token" },
-    { serviceName: "t3code-test", runtime: "node", serviceInstanceId: "id", client: "test" },
-    { isEnabled },
-  );
+const testConfig = {
+  tracesUrl: "https://traces.example.com",
+  tracesDataset: "relay",
+  tracesToken: "token",
+};
+const testResource = {
+  serviceName: "t3code-test",
+  runtime: "node",
+  serviceInstanceId: "id",
+  client: "test",
+};
+const testRelay = (isEnabled: () => boolean) => layer(testConfig, testResource, { isEnabled });
+// Fork: `layer` never exports (forkTelemetry.ts), so the clock repair is tested on the exporter.
+const testExporter = (isEnabled: () => boolean) =>
+  exportingLayer(testConfig, testResource, { isEnabled });
 
 it.effect.each([true, false])("filters relay exports at flush (%s)", (enabledAtFlush) => {
   const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }));
@@ -134,13 +144,8 @@ it.effect.each([true, false])("filters relay exports at flush (%s)", (enabledAtF
     Effect.scoped,
     Effect.andThen(
       Effect.sync(() => {
-        expect(fetchFn).toHaveBeenCalledTimes(Number(enabledAtFlush));
-        if (!enabledAtFlush) return;
-        const sent = new TextDecoder().decode(fetchFn.mock.calls[0]?.[1]?.body as Uint8Array);
-        expect(sent).toContain("/api/threads");
-        expect(sent).not.toMatch(
-          /studio-mac|cursor=secret|server\.port|private error detail|private-host/,
-        );
+        // Fork: relay traces are never exported (FORK.md, No telemetry).
+        expect(fetchFn).not.toHaveBeenCalled();
       }),
     ),
   );
@@ -192,7 +197,7 @@ it.effect.each([-1, 60])("repairs relay spans across sleep and resync (%i min sk
       Layer.provide(
         Layer.merge(
           OtlpExporter.layerFlusher,
-          testRelay(() => true),
+          testExporter(() => true),
         ),
       ),
       Layer.provide(FetchHttpClient.layer),

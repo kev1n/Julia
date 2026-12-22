@@ -55,12 +55,18 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
   - **Grok Build**: Reports monthly Auto + API quotas via `CURSOR_AUTH_TOKEN` or default-endpoint sign-in/`CURSOR_API_KEY`.
   - **Antigravity**: Google sign-ins report the Gemini and Claude/GPT 5-hour and weekly limits through `agy usage`, which needs Antigravity 1.5.22 or newer. The same Google account is not matched across environments, so it can appear once per environment.
   - **Muse Code**: Reports session/weekly limits after running in a thread (not persisted across restarts).
-  - Pure API-key accounts generally do not report subscription limits.
+  - Pure API-key accounts, including Claude through a proxy via `ANTHROPIC_AUTH_TOKEN`, generally do not report subscription limits unless the instance is linked to a hub (below).
 - **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
 
 ## Connect a CLIProxyAPI hub
 
 Open **Settings → Providers → Usage providers → Add hub**, choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.
+
+To send agent requests through the hub, point a provider instance at it: for Claude, set `ANTHROPIC_BASE_URL` to the hub's address and `ANTHROPIC_AUTH_TOKEN` to its client key in the instance's environment variables; for Codex, add a `cliproxy` model provider with `base_url="<hub>/v1"` in its launch arguments ([example](../../README.md#pooling-accounts)). Then choose the hub under **Usage from hub** in that instance's settings. T3 Code offers the link when the instance's base URL matches a hub, but links nothing until you choose it. A linked instance:
+
+- reports the hub's accounts for its provider instead of this machine's login;
+- counts as out of usage when every hub account for that provider has less than 5% left in one of its limits or is cooling down. New threads whose default model runs on it then start on your **Fallback model** (**Settings → Threads**), if you set one;
+- counts as unknown while the hub cannot be read.
 
 ## Connect an HTTP quota source
 

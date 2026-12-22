@@ -180,6 +180,14 @@ export function makeTargetedProviderUpdateAction(
   const update = capabilities.update;
   const packageName = capabilities.packageName;
   if (!update || !packageName) return null;
+  // Fork: Claude's native installer installs an exact version with `install <version>`.
+  if (update.lockKey === "claudeAgent-native") {
+    return {
+      ...update,
+      args: ["install", version],
+      command: update.command.replace(/update$/, `install ${version}`),
+    };
+  }
   if (
     !/^(?:npm-global:|bun-global$|pnpm-global$|vite-plus-global$|yarn-global$|volta$)/.test(
       update.lockKey,
@@ -916,6 +924,36 @@ const resolveNextOnPath = Effect.fn("resolveNextOnPath")(function* (
   return { ...context, resolvedCommandPath, realCommandPath };
 });
 
+function isAsdfShimCommandPath(commandPath: string, env: NodeJS.ProcessEnv): boolean {
+  const normalized = normalizeCommandPath(commandPath);
+  const dataDir = nonEmptyString(env.ASDF_DATA_DIR);
+  return (
+    normalized.includes("/.asdf/shims/") ||
+    (dataDir !== null &&
+      normalized.startsWith(`${normalizeCommandPath(dataDir).replace(/\/+$/, "")}/shims/`))
+  );
+}
+
+/**
+ * Fork: an asdf shim is a script, so realpath stops at it and its npm install stays manual-only.
+ * `asdf which` names the executable the shim runs.
+ */
+const followAsdfShim = Effect.fn("followAsdfShim")(function* (
+  context: ProviderMaintenanceResolutionContext,
+) {
+  if (!isAsdfShimCommandPath(context.resolvedCommandPath, context.env)) return context;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const target = nonEmptyString(
+    yield* runProbe("asdf", ["which", path.basename(context.resolvedCommandPath)], context.env),
+  );
+  if (!target) return context;
+  const realCommandPath = yield* fileSystem
+    .realPath(target)
+    .pipe(Effect.orElseSucceed(() => target));
+  return { ...context, realCommandPath };
+});
+
 export const resolvePackageManagedProviderMaintenance = Effect.fn(
   "resolvePackageManagedProviderMaintenance",
 )(function* (
@@ -928,8 +966,8 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
       packageName: definition.npmPackageName,
     });
   }
-  const context = yield* followVitePlusSystemFirstShim(
-    yield* followOmarchyAccountDispatcher(configuredContext),
+  const context = yield* followAsdfShim(
+    yield* followVitePlusSystemFirstShim(yield* followOmarchyAccountDispatcher(configuredContext)),
   );
   const manual = makeManualOnlyProviderMaintenanceCapabilities({
     provider: definition.provider,

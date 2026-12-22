@@ -64,6 +64,10 @@
       "types": "./src/savedViews.ts",
       "default": "./src/savedViews.ts"
     },
+    "./context-window": {
+      "types": "./src/contextWindow.ts",
+      "default": "./src/contextWindow.ts"
+    },
     "./composerThreadItems": {
       "types": "./src/composerThreadItems.ts",
       "default": "./src/composerThreadItems.ts"
@@ -516,6 +520,10 @@
       "types": "./src/state/subagentRuntime.ts",
       "default": "./src/state/subagentRuntime.ts"
     },
+    "./state/workspace-chat-sessions": {
+      "types": "./src/state/workspaceChatSessions.ts",
+      "default": "./src/state/workspaceChatSessions.ts"
+    },
     "./state/thread-sort": {
       "types": "./src/state/threadSort.ts",
       "default": "./src/state/threadSort.ts"
@@ -539,6 +547,10 @@
     "./state/thread-list": {
       "types": "./src/state/threadList.ts",
       "default": "./src/state/threadList.ts"
+    },
+    "./state/thread-triage-order": {
+      "types": "./src/state/threadTriageOrder.ts",
+      "default": "./src/state/threadTriageOrder.ts"
     },
     "./state/thread-selection": {
       "types": "./src/state/threadSelection.ts",
@@ -615,6 +627,10 @@
     "./state/thread-undo": {
       "types": "./src/state/threadUndo.ts",
       "default": "./src/state/threadUndo.ts"
+    },
+    "./state/subagent-thread-list": {
+      "types": "./src/state/subagentThreadList.ts",
+      "default": "./src/state/subagentThreadList.ts"
     },
     "./state/thread-settled": {
       "types": "./src/state/threadSettled.ts",

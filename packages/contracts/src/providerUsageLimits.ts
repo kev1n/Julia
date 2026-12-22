@@ -20,6 +20,8 @@ export const ServerProviderUsageWindow = Schema.Struct({
   usedPercent: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
   resetsAt: Schema.optional(IsoDateTime),
   windowDurationMins: Schema.optional(NonNegativeInt),
+  /** Model ID or family prefix this quota applies to; absent means account-wide. */
+  modelScope: Schema.optional(TrimmedNonEmptyString),
 });
 export type ServerProviderUsageWindow = typeof ServerProviderUsageWindow.Type;
 
@@ -63,6 +65,21 @@ export const ServerProviderUsageLimits = Schema.Struct({
     Schema.Struct({
       reason: Schema.Literals(["unsupported", "probeFailed"]),
       message: Schema.optional(TrimmedNonEmptyString),
+    }),
+  ),
+  /**
+   * Fork: set on an instance linked to a usage limit source. The source's accounts for the
+   * instance's driver stand in for its own windows; `accountStanding` reads them.
+   */
+  pool: Schema.optional(
+    Schema.Struct({
+      sourceId: UsageLimitSourceId,
+      accounts: ForwardCompatibleArray(
+        Schema.Struct({
+          id: TrimmedNonEmptyString,
+          windows: ForwardCompatibleArray(ServerProviderUsageWindow),
+        }),
+      ),
     }),
   ),
 });

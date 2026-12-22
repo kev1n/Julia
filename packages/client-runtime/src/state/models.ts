@@ -205,6 +205,8 @@ export interface EnvironmentThreadShell {
   readonly interactionMode: OrchestrationV2ThreadShell["interactionMode"];
   readonly branch: string | null;
   readonly worktreePath: string | null;
+  readonly chatGroupId?: ThreadId | undefined;
+  readonly tabClosedAt?: string | null | undefined;
   readonly lineage: OrchestrationV2ThreadShell["lineage"];
   readonly forkedFrom: OrchestrationV2ThreadShell["forkedFrom"];
   readonly linkOrigin: OrchestrationV2ThreadShell["linkOrigin"] | null;
@@ -250,6 +252,8 @@ export interface EnvironmentThreadShell {
   readonly activeOrderKey: string | null;
   readonly activeOrderAt?: string | null;
   readonly group?: OrchestrationV2ThreadShell["group"];
+  /** Fork: its agent's catalog (state/threadTriageOrder.ts). */
+  readonly triage?: OrchestrationV2ThreadShell["triage"];
   readonly pullRequests: ReadonlyArray<import("@t3tools/contracts").ThreadPullRequestLink>;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly branchPullRequest?: ThreadLinkedPullRequest | null;
@@ -291,6 +295,19 @@ export function delegatedChildIsWorking(thread: OrchestrationV2ThreadShell): boo
   return threadRuntimeIsActive(shellRuntime(thread)) && thread.blockedOnThreadWait !== true;
 }
 
+/**
+ * Fork: limit failover continued this thread's usage-limited run in
+ * another tab, so it reads as finished rather than Limited.
+ */
+export function limitContinuedElsewhere(thread: OrchestrationV2ThreadShell): boolean {
+  return (
+    thread.status === "failed" &&
+    thread.lastErrorClass === "usage_limit" &&
+    thread.limitRecovery?.continuedIn !== undefined &&
+    thread.limitRecovery.runId === thread.latestRunId
+  );
+}
+
 // Only work the agent waits on holds it: commands and monitors it left running
 // unmarked, such as a dev server, present the run's own status. The
 // server suppresses the roster while an interruptible activity run exists, so a
@@ -304,6 +321,18 @@ export function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeS
     return null;
   }
   const status = parkAtIdle ? "idle" : (thread.activityRunStatus ?? thread.status);
+  if (status === "failed" && limitContinuedElsewhere(thread)) {
+    return {
+      status: "completed",
+      activeRunId: thread.activeRunId,
+      providerInstanceId: thread.providerInstanceId,
+      providerName: null,
+      lastError: null,
+      lastErrorClass: null,
+      usageLimitResetAt: null,
+      updatedAt: iso(thread.updatedAt),
+    };
+  }
   return {
     status,
     activeRunId: thread.activeRunId,
@@ -383,6 +412,8 @@ export function presentThreadShell(
     interactionMode: thread.interactionMode,
     branch: thread.branch,
     worktreePath: thread.worktreePath,
+    chatGroupId: thread.chatGroupId,
+    tabClosedAt: thread.tabClosedAt === undefined ? null : nullableIso(thread.tabClosedAt),
     pullRequests,
     linkedPullRequest: thread.linkedPullRequest ?? null,
     branchPullRequest:
@@ -440,6 +471,7 @@ export function presentThreadShell(
       ? {}
       : { activeOrderAt: nullableIso(thread.activeOrderAt) }),
     ...(thread.group ? { group: thread.group } : {}),
+    ...(thread.triage ? { triage: thread.triage } : {}),
     ...(thread.lastVisitedAt === undefined
       ? {}
       : { lastVisitedAt: nullableIso(thread.lastVisitedAt) }),

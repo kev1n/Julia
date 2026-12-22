@@ -34,6 +34,10 @@
       "types": "./src/authScopeOptions.ts",
       "import": "./src/authScopeOptions.ts"
     },
+    "./finalMessageHistory": {
+      "types": "./src/finalMessageHistory.ts",
+      "import": "./src/finalMessageHistory.ts"
+    },
     "./orchestrationV2ThreadError": {
       "types": "./src/orchestrationV2ThreadError.ts",
       "import": "./src/orchestrationV2ThreadError.ts"
@@ -470,6 +474,10 @@
       "types": "./src/chatList.ts",
       "import": "./src/chatList.ts"
     },
+    "./chatStrip": {
+      "types": "./src/chatStrip.ts",
+      "import": "./src/chatStrip.ts"
+    },
     "./nodeRuntime": {
       "types": "./src/nodeRuntime.ts",
       "import": "./src/nodeRuntime.ts"
@@ -525,6 +533,18 @@
     "./usageFormat": {
       "types": "./src/usageFormat.ts",
       "import": "./src/usageFormat.ts"
+    },
+    "./accountChoice": {
+      "types": "./src/accountChoice.ts",
+      "import": "./src/accountChoice.ts"
+    },
+    "./machineChoice": {
+      "types": "./src/machineChoice.ts",
+      "import": "./src/machineChoice.ts"
+    },
+    "./forkTelemetry": {
+      "types": "./src/forkTelemetry.ts",
+      "import": "./src/forkTelemetry.ts"
     },
     "./usageLimits": {
       "types": "./src/usageLimits.ts",
@@ -741,6 +761,10 @@
     "./usageLimitsCopy": {
       "types": "./src/usageLimitsCopy.ts",
       "import": "./src/usageLimitsCopy.ts"
+    },
+    "./machineCardsCopy": {
+      "types": "./src/machineCardsCopy.ts",
+      "import": "./src/machineCardsCopy.ts"
     },
     "./usageFormatCopy": {
       "types": "./src/usageFormatCopy.ts",

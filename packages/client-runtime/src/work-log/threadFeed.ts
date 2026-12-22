@@ -1764,6 +1764,10 @@ function deriveThreadFeedRunFolds(
     const visibleCompactionId = group.entries.findLast(
       (entry) => entry.type === "activity-group" && isContextCompactionActivityGroup(entry),
     )?.id;
+    let lastWorkBeforeReply = -1;
+    for (let index = 0; index < terminalEntryIndex; index++) {
+      if (group.entries[index]?.type !== "message") lastWorkBeforeReply = index;
+    }
     const hiddenEntryIds = new Set(
       group.entries
         .filter((entry, index) => {
@@ -1783,6 +1787,12 @@ function deriveThreadFeedRunFolds(
           }
           return (
             !(entry.type === "message" && retainedAnswerIds.has(entry.message.id)) &&
+            !(
+              entry.type === "message" &&
+              entry.message.visibility === "inherited" &&
+              index > lastWorkBeforeReply &&
+              index < terminalEntryIndex
+            ) &&
             entry.id !== visibleCompactionId &&
             (!staysOutOfFold(entry) || wakeEntryIds.has(entry.id))
           );

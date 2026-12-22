@@ -14,6 +14,9 @@ import * as Config from "effect/Config";
 
 export const DEFAULT_HANDOFF_TOKEN_CAP = 16_000;
 const HANDOFF_BYTE_CAP = 64_000;
+// A fork exists to continue its source conversation, so its handoff is bounded by the
+// model window rather than the general cap, which keeps only the ends of a long thread.
+export const FORK_HANDOFF_BYTE_CAP = 256_000;
 export const handoffTokenCapConfig = Config.Int("T3CODE_CONTEXT_HANDOFF_TOKEN_CAP").pipe(
   Config.withDefault(DEFAULT_HANDOFF_TOKEN_CAP),
   Config.map((value) => Math.max(1_024, Math.min(HANDOFF_BYTE_CAP, value))),
@@ -118,6 +121,7 @@ export function handoffBudget(input: {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly nativeContextEstimate: number;
   readonly modelContextWindow?: number | undefined;
+  readonly fork?: boolean;
 }): number {
   const usage = input.providerThread.contextUsage;
   const window = Math.min(
@@ -136,7 +140,10 @@ export function handoffBudget(input: {
   );
   return Math.max(
     0,
-    Math.min(handoffByteCap(input.tokenCap), window - native - current - workReserve),
+    Math.min(
+      input.fork ? FORK_HANDOFF_BYTE_CAP : handoffByteCap(input.tokenCap),
+      window - native - current - workReserve,
+    ),
   );
 }
 
@@ -156,6 +163,7 @@ const isCompactionCommand = (message: OrchestrationV2HistoricalMessage): boolean
 
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
+  includeWorkDetails = false,
 ): OrchestrationV2HistoricalMessage | null {
   let text: string;
   switch (item.type) {
@@ -171,6 +179,29 @@ export function historicalMessage(
         `Exit code: ${item.exitCode ?? "unknown"}`,
         item.output ?? "",
       ].join("\n");
+      break;
+    case "dynamic_tool":
+      if (!includeWorkDetails) return null;
+      text = `Tool: ${item.toolName ?? item.title ?? "tool"}\nInput: ${JSON.stringify(item.input)}`;
+      break;
+    case "file_search":
+      if (!includeWorkDetails) return null;
+      text = `File search: ${item.pattern ?? ""}`;
+      break;
+    case "web_search":
+      if (!includeWorkDetails) return null;
+      text = `Web search: ${(item.patterns ?? []).join("\n")}`;
+      break;
+    case "todo_list":
+      if (!includeWorkDetails) return null;
+      text = [
+        item.explanation ?? "",
+        ...item.steps.map((step) => `${step.status}: ${step.text}`),
+      ].join("\n");
+      break;
+    case "subagent":
+      if (!includeWorkDetails) return null;
+      text = [`Subagent task: ${item.prompt}`, item.progress ?? ""].join("\n");
       break;
     case "error":
       text = item.failure.message;
