@@ -26,6 +26,7 @@ import {
   CLI_RELEASE_BASE_URL_ENV,
   cliReleaseChannelOf,
   crossesReleaseTrack,
+  isForkBuild,
 } from "@t3tools/shared/cliRelease";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -314,6 +315,9 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     launcher.protocol !== undefined &&
     serverConfig.devUrl === undefined &&
     channel !== "preview" &&
+    // Fork: its own release job installs fork builds. Upstream's next numbered release reads as
+    // newer than a fork build, so every machine would download a server it never runs.
+    !isForkBuild(packageJson.version) &&
     managedUpdateRefusal(policy.document, channel) === undefined
   ) {
     let staged: string | undefined;

@@ -56,14 +56,17 @@ function forkReleaseBaseUrl(): string {
     : __T3CODE_BUILD_FORK_RELEASE_BASE_URL__.trim().replace(/\/+$/, "");
 }
 
+/** Fork: whether a version is a fork build: build metadata `+<label>.<sha>`, which upstream never sets. */
+export const isForkBuild = (version: string): boolean =>
+  /\+[0-9A-Za-z-]+\.[0-9a-f]+$/.test(version);
+
 /** Location of a release's archives and checksums, honoring explicit mirrors. */
 export function cliReleaseDownloadBaseUrl(version: string, baseUrl?: string | undefined): string {
   const mirror = baseUrl?.trim();
-  // A fork build (build metadata `+<label>.<sha>`, which upstream never sets) is published at the
-  // fork release host under the exact version, not upstream's v<version> release tags. Explicit
-  // mirrors still take priority.
+  // A fork build is published at the fork release host under the exact version, not upstream's
+  // v<version> release tags. Explicit mirrors still take priority.
   const forkBase = forkReleaseBaseUrl();
-  if (!mirror && forkBase !== "" && /\+[0-9A-Za-z-]+\.[0-9a-f]+$/.test(version)) {
+  if (!mirror && forkBase !== "" && isForkBuild(version)) {
     return `${forkBase}/${version}`;
   }
   return `${(mirror || CLI_RELEASE_DEFAULT_BASE_URL).replace(/\/+$/, "")}/v${version}`;
@@ -85,7 +88,7 @@ export function cliReleaseAssetUrl(
   const mirror = baseUrl?.trim();
   // Fork: without a mirror, a fork build's files sit at the fork release host.
   const forkBase = mirror ? "" : forkReleaseBaseUrl();
-  if (forkBase !== "" && /\+[0-9A-Za-z-]+\.[0-9a-f]+$/.test(version)) {
+  if (forkBase !== "" && isForkBuild(version)) {
     return `${cliReleaseDownloadBaseUrl(version)}/${fileName}`;
   }
   return releaseAssetUrl(mirror || CLI_RELEASE_DEFAULT_BASE_URL, `v${version}`, fileName);

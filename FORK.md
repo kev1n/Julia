@@ -740,6 +740,10 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
 - `apps/desktop/src/app/DesktopUserData.ts`: the fork app's Electron profile directory.
 - `apps/server/vite.config.ts`: embeds `T3CODE_FORK_RELEASE_BASE_URL` (the fork's release host for
   `packages/shared/src/cliRelease.ts`) at build time.
+- `apps/server/src/cloud/selfUpdate.ts`: a fork build (`isForkBuild` in `cliRelease.ts`) skips
+  upstream's hourly download of its newest release: once upstream numbers the version a fork build
+  sits on, it reads as newer, and every machine would fetch a server it never runs. Test in
+  `selfUpdate.test.ts`.
 - `scripts/build-desktop-artifact.ts`: app id, product name and package name from the environment
   (`build.sh` passes them from `fork.env`).
 - `apps/server/src/mcp/McpHttpServer.ts`: adds the fleet layer (toolkit, publisher) to the MCP server, and the fleet routes beside `/mcp`, outside its auth middleware.
