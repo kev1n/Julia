@@ -794,12 +794,6 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
 - `apps/server/src/orchestration-v2/ShellStream.ts`: a native subagent's runless `root_turn`
   `node.updated` still reaches the shell stream (upstream #23783 drops subagent node updates), so a
   finished Task subagent leaves the sidebar without a refresh; test in `ShellStream.test.ts`.
-- `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`: in a full-access thread, Claude
-  Code's dangerous-removal safety check (`Dangerous rm operation ...`, which bypass cannot allow)
-  is denied after Claude Code's own 120 s window when nobody answers, with a message telling the
-  agent how to rewrite it, and the card shows expired (`fork/claudeSafetyCheckAutoDeny.ts`). The
-  SDK passes no window or check kind to `canUseTool`, so the reason text identifies the check.
-  Tests in `ClaudeAdapterV2.test.ts`.
 - `scripts/build-cli-archive.ts`: a Linux archive built on a Mac skips the steps that need a Linux
   host (bundling `libatomic.so.1` with `ldd`, `dpkg-query` and `patchelf`, and GNU tar's
   `--hard-dereference`), so a Linux machine running it needs the `libatomic1` package (Linux

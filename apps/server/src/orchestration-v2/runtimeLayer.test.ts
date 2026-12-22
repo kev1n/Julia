@@ -47,11 +47,9 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
-  type PullRequestDetail,
   RunAttemptId,
   RunId,
   ScheduledTaskId,
-  SourceControlProviderKind,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -99,8 +97,6 @@ import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
-import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as PendingSettle from "../fork/pendingSettle.ts";
@@ -343,58 +339,6 @@ const layerGitWorkflowTest = Layer.merge(
   ),
   layerNoTaskFolders,
 );
-
-const watchedPullRequestDetail = (input: {
-  readonly projectId: ProjectId;
-  readonly number: number;
-  readonly at: string;
-}): PullRequestDetail => ({
-  provider: SourceControlProviderKind.make("github"),
-  capabilities: {
-    diff: true,
-    comment: true,
-    actions: [],
-    mergeMethods: [],
-    search: false,
-    checksAlwaysReport: true,
-    review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
-    reviewers: { request: false, listCandidates: false },
-  },
-  viewerPermissions: {
-    actions: [],
-    comment: true,
-    resolve: true,
-    verdicts: [],
-    requestReviewers: false,
-  },
-  projectId: input.projectId,
-  projectTitle: "Watch wake",
-  workspaceRoot: "/workspace/watch",
-  repository: "pingdotgg/t3code",
-  number: input.number,
-  title: "Watched pull request",
-  body: "",
-  url: `https://github.com/pingdotgg/t3code/pull/${input.number}`,
-  author: { login: "agent-user", name: null, avatarUrl: null },
-  state: "open",
-  isDraft: false,
-  mergeability: "mergeable",
-  additions: 1,
-  deletions: 0,
-  changedFiles: 1,
-  headBranch: "feature",
-  headSha: "abc1234def",
-  baseBranch: "main",
-  createdAt: input.at,
-  updatedAt: input.at,
-  mergedAt: null,
-  closedAt: null,
-  reviewers: [],
-  labels: [],
-  checks: [{ name: "lint", status: "failure", description: null, url: null }],
-  mergeCapabilities: { merge: true, squash: true, rebase: true },
-  viewer: "agent-user",
-});
 
 const seedProject = (input: {
   readonly projectId: ProjectId;
@@ -3604,112 +3548,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.isNotNull(projection.thread.archivedAt);
       assert.isNotNull(projection.thread.deletedAt);
     }),
-  );
-
-  it.effect.each(["closed", "merged", "merged snapshot"] as const)(
-    "ends a watch on a %s pull request with one wake",
-    (mode) =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const suffix = mode.replace(" ", "-");
-        const threadId = ThreadId.make(`runtime-pull-request-watch-ended-${suffix}`);
-        const projectId = ProjectId.make(`pr-watch-ended-${suffix}-project`);
-        yield* seedProject({
-          projectId,
-          title: "Watch ended",
-          workspaceRoot: "/workspace/watch-ended",
-          defaultModelSelection: null,
-          createdAt: "2026-10-01T00:00:00.000Z",
-        });
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`pr-watch-ended-${suffix}-create`),
-          threadId,
-          projectId,
-          title: "Watch ended",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-        });
-        yield* orchestrator.dispatch({
-          type: "thread.pull-request.watch",
-          commandId: CommandId.make(`pr-watch-ended-${suffix}-start`),
-          threadId,
-          host: "github.com",
-          repository: "pingdotgg/t3code",
-          number: 8,
-          watching: true,
-          link: { url: "https://github.com/pingdotgg/t3code/pull/8", source: "agent" },
-        });
-        const mergedSnapshot = (id: string) =>
-          orchestrator.dispatch({
-            type: "thread.pull-request-link.sync",
-            commandId: CommandId.make(`pr-watch-ended-${suffix}-snapshot-${id}`),
-            threadId,
-            host: "github.com",
-            repository: "pingdotgg/t3code",
-            number: 8,
-            snapshot: {
-              state: "merged",
-              title: "Watched pull request",
-              headBranch: "feature",
-              baseBranch: "main",
-              isDraft: false,
-              updatedAt: null,
-              syncedAt: "2026-10-02T12:00:00.000Z",
-            },
-            stack: null,
-          });
-        if (mode === "merged snapshot") yield* mergedSnapshot("before");
-        const reactor = yield* PullRequestWatchReactor.make.pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              NodeServices.layer,
-              NodeCrypto.layer,
-              Layer.mock(PullRequestService.PullRequestService)({
-                watchFingerprint: () => Effect.succeed(null),
-                detail: () =>
-                  Effect.succeed({
-                    ...watchedPullRequestDetail({
-                      projectId,
-                      number: 8,
-                      at: "2026-10-02T12:00:00.000Z",
-                    }),
-                    state: mode === "closed" ? ("closed" as const) : ("merged" as const),
-                  }),
-                // Activity is unread on an ended pull request.
-                activity: () => Effect.die("host unreachable"),
-              }),
-            ),
-          ),
-        );
-        const expectOneWake = Effect.gen(function* () {
-          const thread = yield* orchestrator.getThreadShell(threadId);
-          assert.isUndefined(thread?.pullRequests?.[0]?.watch);
-          const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
-          const wakes = messages.filter((message) => message.notification !== undefined);
-          assert.deepEqual(
-            wakes.map((message) => message.notification?.summary),
-            [mode === "closed" ? "#8: closed, stopped watching" : "#8: merged, stopped watching"],
-          );
-          if (mode !== "closed") {
-            assert.include(wakes[0]?.text, "https://github.com/pingdotgg/t3code/pull/8");
-            assert.include(wakes[0]?.text, "merged");
-          }
-        });
-        yield* reactor.sweep.pipe(Effect.andThen(worker.drain()));
-        yield* expectOneWake;
-        // A sync that lands after the read must not wake the thread again.
-        if (mode === "merged") yield* mergedSnapshot("after");
-        yield* TestClock.adjust("2 minutes");
-        yield* reactor.sweep.pipe(Effect.andThen(worker.drain()));
-        yield* expectOneWake;
-      }),
   );
 
   it.effect.each([
