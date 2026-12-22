@@ -884,7 +884,8 @@ build Mac 05:00  <prefix>.sync    fork/scripts/sync.sh
                 it, then the same checks and builds run again (see "When the sync fails")
              fetches, pushes and the release upload get three tries each
              -> push fork_branch, GitHub release <version_label>-<version>-<sha> on fork_repo
-                (VERSION, SHA256SUMS, install scripts)
+                (VERSION, SHA256SUMS, install scripts); a commit merged while a build of the fork's
+                own commits ran stays for the next run
              -> ~/t3-fork/out/latest-release (<tag> <version>), for the Linux machines
              -> build-mobile.sh publish (into ~/t3-fork/out/mobile); a new APK opens the issue
                 "Install the new phone app build"
