@@ -357,6 +357,22 @@ it.layer(NodeServices.layer)("server self update", (it) => {
     }),
   );
 
+  it.effect.each([
+    { version: "0.1.18-nightly.20261220.6517", looks: true },
+    { version: "0.1.18-nightly.20261220.6517.fork.1797907421+fork.ca2eb9d", looks: false },
+  ])("$version looks for upstream's newest release in the background: $looks", (build) =>
+    Effect.gen(function* () {
+      const { version } = packageJson;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => void Object.assign(packageJson, { version: build.version })),
+        () => Effect.sync(() => void Object.assign(packageJson, { version })),
+      );
+      const { urls } = yield* makeHarness();
+      yield* TestClock.adjust("2 minutes");
+      expect(urls.some((url) => url.startsWith("https://api.github.com/"))).toBe(build.looks);
+    }),
+  );
+
   it.effect(
     "an update during a background mirror download shares the archive and restarts once",
     () =>
