@@ -1,0 +1,53 @@
+#!/bin/bash
+# The series, test and weakening guards autofix.sh applies to an auto-fix branch.
+#   fork/scripts/autofix-guards.sh <base> <before> <latest> <result>
+# <before> is the fork on upstream <base>; <result> is the agent's rebase of it onto <latest>.
+# Exit 1 with the reason on stdout when the branch changes the fork's commit series or adds
+# skips, focus, type suppressions or lint disables. Exit 0 otherwise, printing for the release
+# notes which test cases went away: a changed test count is worth a look, not a finished update.
+set -uo pipefail
+base=${1:?base} before=${2:?before} latest=${3:?latest} result=${4:?result}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# The fork's commit series is its non-merge commits in the order a rebase replays them:
+# a rebase drops the merge commits GitHub's "Merge pull request" button adds to the fork.
+# The result is a plain rebase, so a merge commit on it is a change to the series.
+series() { git log --topo-order --reverse --format=%s "$@"; }
+[ "$(series --no-merges "$base..$before")" = "$(series "$latest..$result")" ] ||
+  { echo "the agent's branch changed the fork's commit series (added, dropped, reordered or renamed commits)"; exit 1; }
+
+# One line per test case, "<file>:<line text>", sorted so comm treats repeats as a multiset.
+tests() {
+  git grep -E '^[[:space:]]*(it|test)(\.[a-zA-Z]+)*\(' "$1" -- '*.test.ts' '*.test.tsx' 2>/dev/null |
+    sed "s|^$1:||" | LC_ALL=C sort > "$tmp/$2"
+}
+tests "$base" base
+tests "$before" before
+tests "$latest" latest
+tests "$result" result
+minus() { LC_ALL=C comm -23 "$tmp/$1" "$tmp/$2"; }
+
+minus before base > "$tmp/own-before"
+minus result latest > "$tmp/own-now"
+minus base before > "$tmp/dropped-before"
+minus latest result > "$tmp/dropped-now"
+note() { # <title> <list>, at most 40 lines
+  [ -s "$2" ] || return 0
+  echo "$1 ($(wc -l < "$2" | tr -d ' ')):"
+  head -40 "$2"
+}
+
+# Skips, focus, type suppressions and lint disables the fork adds must not grow. Upstream
+# requires a reason disable on every React effect, so those do not count.
+count() { git grep -h -E "$1" "$2" -- '*.ts' '*.tsx' 2>/dev/null | grep -v 't3code/no-unreasoned-state-sync' | wc -l; }
+weakeners='\.(skip|only|todo|skipIf|runIf)\(|@ts-(ignore|nocheck|expect-error)|(eslint|oxlint)-disable'
+was=$(($(count "$weakeners" "$before") - $(count "$weakeners" "$base")))
+now=$(($(count "$weakeners" "$result") - $(count "$weakeners" "$latest")))
+[ "$now" -le "$was" ] || { echo "the fork's skips, type suppressions or lint disables went from $was to $now"; exit 1; }
+
+LC_ALL=C comm -23 "$tmp/own-before" "$tmp/own-now" > "$tmp/own-gone"
+LC_ALL=C comm -13 "$tmp/dropped-before" "$tmp/dropped-now" > "$tmp/dropped-new"
+note "The fork's own test cases that are gone or changed" "$tmp/own-gone"
+note "Upstream test cases the fork newly leaves out" "$tmp/dropped-new"
+exit 0
