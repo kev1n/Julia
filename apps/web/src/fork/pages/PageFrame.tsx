@@ -73,16 +73,19 @@ export function PageWebview({ url, label, onFailed }: PageFrameProps) {
   const src = useFirstAddress(url);
   const viewRef = useRef<HTMLElementTagNameMap["webview"] | null>(null);
   const [ready, setReady] = useState(false);
+  // Electron reports the end of a load twice in a row, before React renders the first.
+  const finishedRef = useRef(false);
   const tell = (look: PageLook) => {
-    if (ready) void viewRef.current?.executeJavaScript(pageThemeScript(url, look));
+    if (finishedRef.current) void viewRef.current?.executeJavaScript(pageThemeScript(url, look));
   };
   useLookChanges(tell);
   const finished = useEffectEvent(() => {
+    finishedRef.current = true;
     setReady(true);
-    void viewRef.current?.executeJavaScript(pageThemeScript(url, readPageLook()));
+    tell(readPageLook());
   });
   const stopped = useEffectEvent(() => {
-    if (!ready) onFailed();
+    if (!finishedRef.current) onFailed();
   });
   const failed = useEffectEvent(onFailed);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a webview reports its loading only through DOM events of its own

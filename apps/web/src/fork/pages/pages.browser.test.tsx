@@ -11,6 +11,7 @@ import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 // Loaded lazily by its route; its first transform would count against the test's timeout.
 import "./OutsidePage";
+import { PageWebview } from "./PageFrame";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { setAppearanceMode } from "~/hooks/useTheme";
 import { getRouter } from "~/router";
@@ -116,4 +117,32 @@ it("says so when a page cannot be loaded, and tries again", async () => {
   await expect.element(page.getByText("Away could not be loaded.")).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: "Try again" }));
   await expect.element(page.getByText("Away could not be loaded.")).toBeVisible();
+});
+
+it("shows a desktop page once it has loaded, and tells it the theme", async () => {
+  const onFailed = vi.fn();
+  await using screen = await render(
+    <PageWebview url="https://tools.example.com/mail" label="Mail" onFailed={onFailed} />,
+  );
+  const view = screen.container.querySelector("webview")!;
+  expect(view.getAttribute("partition")).toBe("persist:fork-pages");
+  const executeJavaScript = vi.fn<(code: string) => Promise<unknown>>(async () => undefined);
+  Object.assign(view, { executeJavaScript });
+  // Electron sends both in one go.
+  view.dispatchEvent(new Event("did-finish-load"));
+  view.dispatchEvent(new Event("did-stop-loading"));
+  await vi.waitFor(() => expect(getComputedStyle(view).opacity).toBe("1"));
+  expect(onFailed).not.toHaveBeenCalled();
+
+  // The code runs only in a page of the right origin, which this one is not.
+  const code = executeJavaScript.mock.calls[0]![0];
+  const heard: MessageEvent[] = [];
+  const listen = (event: MessageEvent) => heard.push(event);
+  window.addEventListener("message", listen);
+  new Function(code)();
+  new Function(code.replace("https://tools.example.com", window.location.origin))();
+  window.removeEventListener("message", listen);
+  expect(heard.map(({ origin, data }) => [origin, data.type])).toEqual([
+    ["t3code://app", "host-theme"],
+  ]);
 });

@@ -75,6 +75,19 @@ export function allowOutsidePage(
 export const isOutsidePage = (contents: Electron.WebContents): boolean =>
   pagesSession !== null && contents.session === pagesSession;
 
+/**
+ * Whether a debugger command that an agent sends its own tab is about another target. Chromium lets
+ * the debugger of any page list every target and attach to it, an outside page included.
+ */
+export const reachesPastTab = (
+  method: string,
+  params: Readonly<Record<string, unknown>> | undefined,
+): boolean =>
+  method.startsWith("Target.") &&
+  method !== "Target.setAutoAttach" &&
+  method !== "Target.detachFromTarget" &&
+  !(method === "Target.getTargetInfo" && params?.["targetId"] === undefined);
+
 /** Keeps the page on the origins of the user's pages. Any other link goes to the default browser. */
 export function keepOnPages(
   contents: Electron.WebContents,
