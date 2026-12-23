@@ -10,8 +10,6 @@ export const ForkPage = Schema.Struct({
   icon: Schema.optional(Schema.String),
   /** An http or https address; the server leaves out a page with any other. */
   url: Schema.String,
-  /** Whether it has a row of its own; the rest are under More. */
-  pinned: Schema.optional(Schema.Boolean),
 });
 export type ForkPage = typeof ForkPage.Type;
 

@@ -35,8 +35,8 @@ vi.mock(
 const url = (path: string) => `${window.location.origin}/${path}`;
 const PAGES: ForkPages = {
   pages: [
-    { id: "mail", label: "Mail", icon: "mail", url: url("mail"), pinned: true },
-    { id: "payouts", label: "Payouts", icon: "no-such-icon", url: url("payouts"), pinned: true },
+    { id: "mail", label: "Mail", icon: "mail", url: url("mail") },
+    { id: "payouts", label: "Payouts", icon: "no-such-icon", url: url("payouts") },
     { id: "reports", label: "Reports", url: url("reports?view=week#top") },
     // Nothing listens on port 1, and browsers refuse to ask it.
     { id: "away", label: "Away", url: "http://127.0.0.1:1/" },
@@ -63,23 +63,24 @@ async function openApp(path: string) {
 const row = (name: string) => page.getByTestId("sidebar-captains").getByRole("button", { name });
 const frame = () => document.querySelector<HTMLIFrameElement>("main iframe")!;
 
-it("gives pinned pages a row under Needs you and lists the others under More", async () => {
+it("gives each page a row under Needs you, in the order of the file", async () => {
   await using app = await openApp("/needs-you");
   await expect.element(row("Payouts")).toBeVisible();
   const rows = [
     ...page.getByTestId("sidebar-captains").element().querySelectorAll("[data-sidebar-row]"),
   ].map((element) => element.getAttribute("data-sidebar-row"));
-  expect(rows.slice(0, 4)).toEqual(["needs-you", "page:mail", "page:payouts", "more-pages"]);
+  expect(rows.slice(0, 5)).toEqual([
+    "needs-you",
+    "page:mail",
+    "page:payouts",
+    "page:reports",
+    "page:away",
+  ]);
 
   await userEvent.click(row("Mail"));
   await vi.waitFor(() => expect(app.router.state.location.pathname).toBe("/pages/mail"));
   await expect.element(row("Mail")).toHaveAttribute("data-active", "true");
-
-  await userEvent.click(row("More"));
-  await userEvent.click(page.getByRole("menuitem", { name: "Reports" }));
-  await vi.waitFor(() => expect(app.router.state.location.pathname).toBe("/pages/reports"));
-  await expect.element(row("More")).toHaveAttribute("data-active", "true");
-  await expect.element(row("Mail")).not.toHaveAttribute("data-active", "true");
+  await expect.element(row("Payouts")).not.toHaveAttribute("data-active", "true");
 });
 
 it("hands the page the theme in its address and a later one without a reload", async () => {

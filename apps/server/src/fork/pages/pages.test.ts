@@ -10,13 +10,7 @@ import * as Layer from "effect/Layer";
 import * as ServerConfig from "../../config.ts";
 import { listPages } from "./pages.ts";
 
-const mail = {
-  id: "mail",
-  label: "Mail",
-  icon: "mail",
-  url: "https://tools.example.com/mail",
-  pinned: true,
-};
+const mail = { id: "mail", label: "Mail", icon: "mail", url: "https://tools.example.com/mail" };
 const payouts = { id: "payouts", label: "Payouts", url: "http://tools.example.com/payouts" };
 
 it.effect("lists the web pages of the machine's file, and says when it cannot read it", () =>

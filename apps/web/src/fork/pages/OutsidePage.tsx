@@ -12,7 +12,7 @@ import { pagesAtom } from "./pagesState";
 /** Keeps the page clear of the sidebar button and the window's own controls, where there are any. */
 function ControlsStrip() {
   return (
-    <div className="drag-region hidden h-(--workspace-topbar-height) shrink-0 max-md:block wco:block [[data-sidebar-state=collapsed]_&]:block" />
+    <div className="drag-region hidden bg-background h-(--workspace-topbar-height) shrink-0 max-md:block wco:block [[data-sidebar-state=collapsed]_&]:block" />
   );
 }
 
@@ -40,7 +40,8 @@ export function OutsidePage({ pageId }: { readonly pageId: string }) {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-none">
       <ControlsStrip />
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      {/* A page has the theme's plain background; the app's grain beside it would show a seam. */}
+      <div className="relative flex min-h-0 flex-1 flex-col bg-background">
         {problem !== null ? (
           <Empty>
             <EmptyHeader>

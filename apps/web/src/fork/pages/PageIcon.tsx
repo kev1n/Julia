@@ -1,27 +1,17 @@
 import {
   AppWindowIcon,
-  CalendarIcon,
-  ChartNoAxesColumnIcon,
-  DatabaseIcon,
-  FileTextIcon,
-  ListChecksIcon,
+  BanknoteIcon,
   type LucideIcon,
   MailIcon,
-  MessageSquareIcon,
+  StoreIcon,
   UsersIcon,
-  WalletIcon,
 } from "lucide-react";
 
 const ICONS: Readonly<Record<string, LucideIcon>> = {
-  calendar: CalendarIcon,
-  chart: ChartNoAxesColumnIcon,
-  chat: MessageSquareIcon,
-  database: DatabaseIcon,
-  file: FileTextIcon,
-  list: ListChecksIcon,
+  banknotes: BanknoteIcon,
   mail: MailIcon,
+  shop: StoreIcon,
   users: UsersIcon,
-  wallet: WalletIcon,
 };
 
 /** The icon a machine's file names for a page. The phone knows the same names (HomePages.tsx). */
