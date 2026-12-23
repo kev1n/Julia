@@ -27,6 +27,7 @@ import * as Effect from "effect/Effect";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { isForkableSourceRunStatus } from "../orchestration-v2/ThreadForkService.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { isClaudeDriver, isClaudeOnly } from "./claudeOnly.ts";
 
 const LIMIT_FAILOVER_PROMPT =
   "Your previous turn stopped on a usage limit, so this conversation moved to another account. Continue where you left off.";
@@ -111,7 +112,7 @@ export const continueLimitedThreadElsewhere = Effect.fn("LimitFailover.continue"
   if (source.lineage.relationshipToParent === "subagent") return false;
   const modelSelection = limitFailoverModelSelection(
     selections,
-    providers,
+    isClaudeOnly(source) ? providers.filter(({ driver }) => isClaudeDriver(driver)) : providers,
     source.providerInstanceId,
     now,
     eligibleInstanceIds,

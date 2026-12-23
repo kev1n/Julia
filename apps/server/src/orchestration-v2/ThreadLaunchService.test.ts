@@ -330,6 +330,7 @@ it.effect("a client's launch request keeps every field, so a snoozed launch star
     runtimeMode: "full-access",
     interactionMode: "default",
     workspaceStrategy: { type: "root" },
+    tags: ["routine"],
     snoozedUntil,
     initialMessage: {
       messageId: "message:wire",
@@ -350,6 +351,7 @@ it.effect("a client's launch request keeps every field, so a snoozed launch star
     const launches = yield* ThreadLaunch.ThreadLaunchService;
     const launched = yield* launches.launch(launchRequest);
     assert.equal(DateTime.formatIso(launched.projection.thread.snoozedUntil!), snoozedUntil);
+    assert.deepEqual(launched.projection.thread.tags, ["routine"]);
   }).pipe(Effect.provide(harness.layer));
 });
 

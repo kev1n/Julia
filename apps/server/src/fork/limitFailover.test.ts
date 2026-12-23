@@ -1,5 +1,6 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
+  CLAUDE_ONLY_TAG,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
@@ -124,11 +125,13 @@ describe("continueLimitedThreadElsewhere", () => {
       reject = () => false,
       runs = [],
       messages = [],
+      tags,
     }: {
       at?: number;
       reject?: (command: OrchestrationV2ServerCommand) => boolean;
       runs?: ReadonlyArray<Partial<OrchestrationV2Run>>;
       messages?: ReadonlyArray<Partial<OrchestrationV2ConversationMessage>>;
+      tags?: ReadonlyArray<string>;
     } = {},
   ) =>
     Effect.gen(function* () {
@@ -138,6 +141,7 @@ describe("continueLimitedThreadElsewhere", () => {
         title: "Fix the sync",
         providerInstanceId: LIMITED,
         modelSelection: OPUS,
+        tags,
         lineage: { parentThreadId: null, relationshipToParent, rootThreadId: threadId },
       } as unknown as OrchestrationV2AppThread;
       const continued = yield* continueLimitedThreadElsewhere(
@@ -203,6 +207,16 @@ describe("continueLimitedThreadElsewhere", () => {
         snooze: false,
         continuedIn: fork.targetThreadId,
       });
+    }),
+  );
+
+  it.effect("keeps a claude-only thread off every other model", () =>
+    Effect.gen(function* () {
+      const { continued, dispatched } = yield* run(candidate, null, false, {
+        tags: [CLAUDE_ONLY_TAG],
+      });
+      assert.isFalse(continued);
+      assert.isEmpty(dispatched);
     }),
   );
 

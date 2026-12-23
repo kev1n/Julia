@@ -117,6 +117,26 @@ none never gets its tabs back. With the switch off, as on a machine that must ke
 provider, nothing moves in either direction. Tabs from before this existed have no `limitReturnTo`
 and stay.
 
+**Claude-only threads** (`apps/server/src/fork/claudeOnly.ts`). A thread tagged `claude-only` holds
+text that must not reach another model, such as customers' mail. Whoever starts the thread sets the
+tag (`tags` on the launch); forks, helper threads (on another machine too) and threads its agent
+starts get it as well, and removing the tag in the app ends it.
+
+- Its turns run only on Claude. A message, model pick or helper on another provider is refused, and a
+  usage limit moves it only to another Claude account, or it waits.
+- Agents on other models, and callers whose model T3 does not know (an outside client, a linked
+  environment, a machine on an older version), do not find it in the thread search and lists and
+  cannot read it. They can still send it a message, which tells them nothing. In the fleet list
+  everyone sees "Claude-only thread" instead of its title.
+- T3's own writing models never get its messages, since a limit can move them to any provider: it
+  keeps its title and its first branch name, and a generated pull request text leaves them out.
+- Its agent cannot start work in a linked environment, or schedule work outside this thread. A move to
+  another environment takes the tag along, and one that does not know the tag refuses the thread.
+- The tag covers forks, helper threads and messages made after it is set. Older forks and helpers need
+  it themselves, and a message already queued on another model still runs there.
+- Not covered: what its agent itself writes elsewhere (a message to another thread, a file, a pull
+  request), and an agent that opens T3's database or a provider's session files on the machine.
+
 **Machines** (`apps/web/src/fork/machines/`, `apps/mobile/src/fork/machines.tsx`). Usage > **Machines**, beside Limits, shows one card per paired
 environment (respecting the page's environment filter) with its picture, name and three bars: CPU
 %, memory used of total, disk used of total (the home volume). The numbers are each server's own
@@ -737,6 +757,14 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   (`ModelOrderSettings.tsx`) and restore entry.
 - `packages/contracts/src/settings.ts` (again): `continueLimitedThreadsElsewhere` (on by default) and
   `limitFailoverModelSelections` (default Claude Opus 5.5, then GPT-6.2 Sol).
+- Claude-only threads: `packages/contracts/src/threadTags.ts` (the tag) and `orchestrationV2.ts`
+  (`tags` on `thread.create` and the launch); `Orchestrator.ts` (`refuseOffClaude`, before every turn
+  and model pick); `ThreadLaunchService.ts`, `ThreadTitleRegenerationService.ts` and
+  `git/GitManager.ts` (nothing to a writing model); `ThreadSearch.ts` (`hiddenTag`);
+  `ThreadImportService.ts` and `apps/server/src/peer/` (linked environments and moves);
+  `mcp/threadAccess.ts`, `mcp/OrchestratorMcpService.ts`, `mcp/ThreadMetadataMcpService.ts` and the
+  thread, project and device toolkits (who may read); `mcp/McpInvocationContext.ts`, `mcp/McpSessionRegistry.ts` and
+  `ProviderSessionManager.ts` (`driver`: what the calling agent runs on).
 - `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts`: its sweep offers each newly
   limited thread to `fork/limitFailover.ts` first, and ends by letting `fork/limitFailoverReturn.ts`
   send stand-in tabs back to Claude.

@@ -1,3 +1,4 @@
+import { ThreadTag } from "./threadTags.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -840,6 +841,8 @@ export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
   group: Schema.optional(ThreadGroup),
+  /** The rules the thread keeps where it lands, such as `claude-only` (fork). */
+  tags: Schema.optional(Schema.Array(ThreadTag)),
   /** Where the conversation comes from; with `handoffId`, this names the import. */
   source: Schema.Struct({
     environmentId: EnvironmentId,

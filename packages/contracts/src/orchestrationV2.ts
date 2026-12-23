@@ -3620,6 +3620,8 @@ export const OrchestrationV2Command = Schema.Union([
     ),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
+    /** Tags the thread starts with (fork). */
+    tags: Schema.optional(Schema.Array(ThreadTag)),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
@@ -4637,6 +4639,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   ]),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
+  /** Tags a new thread starts with, so a rule like `claude-only` holds from its first message (fork). */
+  tags: Schema.optional(Schema.Array(ThreadTag)),
   /** Start the thread snoozed until this time; its initial message keeps it snoozed (fork). */
   snoozedUntil: Schema.optional(IsoDateTime),
   initialMessage: Schema.optional(

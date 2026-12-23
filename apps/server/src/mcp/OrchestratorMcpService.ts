@@ -105,6 +105,13 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { accountWithLimitLeft } from "../fork/accountWithLimitLeft.ts";
+import {
+  claudeOnlyTags,
+  isClaudeOnly,
+  isHiddenFrom,
+  refuseHidden,
+  runsOnClaude,
+} from "../fork/claudeOnly.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -1785,13 +1792,20 @@ const make = Effect.gen(function* () {
 
   const loadScopedThread = Effect.fn("OrchestratorMcpService.loadScopedThread")(function* <
     K extends "runs",
-  >(scope: McpInvocationScope, threadId: ThreadId, callerFields: ReadonlyArray<K>) {
+  >(
+    scope: McpInvocationScope,
+    threadId: ThreadId,
+    callerFields: ReadonlyArray<K>,
+    access: "read" | "send" = "read",
+  ) {
     const caller = yield* loadCaller(scope, callerFields);
     // Only the thread row: the caller's own record holds just its active runs.
     const target: Pick<OrchestrationV2ThreadProjection, "thread"> =
       caller.parent !== undefined && threadId === caller.parent.thread.id
         ? caller.parent
         : yield* loadTargetThread(scope, threadId);
+    // Fork: a send tells the sender nothing, and a helper elsewhere delivers its result as one.
+    if (access === "read") yield* refuseHidden(scope, target.thread);
     return { ...caller, target } as const;
   });
 
@@ -1886,6 +1900,7 @@ const make = Effect.gen(function* () {
         `Thread ${threadId} is no longer available.`,
       );
     }
+    yield* refuseHidden(scope, shell);
     const input = { projectId: shell.projectId, threadId: shell.id };
     // Acknowledging a caller's child-task result matches it against every run and transfer.
     if (
@@ -2313,6 +2328,7 @@ const make = Effect.gen(function* () {
         { messageRoles: ["user"], omitSettledLeafNodes: true, omitSettledSubagents: true },
       )
       .pipe(Effect.mapError(threadManagementFailure));
+    yield* refuseHidden(scope, childControls.thread);
     const childRun = delegatedTaskRun(childControls, task);
     const progress = delegatedTaskProgress(childControls, {
       unsettled: task.result === null && task.cancelledRunId === undefined,
@@ -2835,7 +2851,27 @@ const make = Effect.gen(function* () {
    * broader than the caller's own, so editing its prompt cannot run work above
    * the caller's limits.
    */
+  const isTaskHidden = (scope: McpInvocationScope, task: Pick<ScheduledTask, "threadId">) =>
+    task.threadId === null || runsOnClaude(scope)
+      ? Effect.succeed(false)
+      : threadManagement.getThreadShell(task.threadId).pipe(
+          Effect.map((shell) => shell !== null && isHiddenFrom(scope, shell)),
+          Effect.orElseSucceed(() => true),
+        );
+
+  /** Fork: a task bound to no thread starts new ones, which would not carry the tag. */
+  const refuseUnboundSchedule = (thread: Parameters<typeof isClaudeOnly>[0] | undefined) =>
+    thread !== undefined && isClaudeOnly(thread)
+      ? Effect.fail(
+          failure(
+            "invalid_request",
+            "A claude-only thread schedules only for itself. Set bindToCurrentThread: true.",
+          ),
+        )
+      : Effect.void;
+
   const loadScheduledTask = Effect.fn("OrchestratorMcpService.loadScheduledTask")(function* (
+    scope: McpInvocationScope,
     scheduledTaskId: ScheduledTask["id"],
     limits: {
       readonly runtimeMode: RuntimeMode;
@@ -2850,7 +2886,7 @@ const make = Effect.gen(function* () {
         ),
       );
     const task = tasks.find((candidate) => candidate.id === scheduledTaskId);
-    if (task === undefined) {
+    if (task === undefined || (yield* isTaskHidden(scope, task))) {
       return yield* failure("task_not_found", `Scheduled task ${scheduledTaskId} was not found.`);
     }
     yield* requireScheduledTaskWithinLimits(task, limits);
@@ -2874,6 +2910,7 @@ const make = Effect.gen(function* () {
             : "bindToCurrentThread binds to this thread, which belongs to a different project.",
         );
       }
+      if (!bindToCurrentThread) yield* refuseUnboundSchedule(parent?.thread);
       const modelSelection =
         parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
       const derivedTitle = promptTitle(input.prompt);
@@ -2944,10 +2981,15 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not list scheduled tasks: ${error.message}`),
             ),
           );
+        // Fork: a task's title and prompt come from the thread it is bound to.
+        const hidden = new Set(
+          (yield* Effect.filter(tasks, (task) => isTaskHidden(scope, task))).map(({ id }) => id),
+        );
         return {
           tasks: tasks
             .filter(
               (task) =>
+                !hidden.has(task.id) &&
                 (projectId === undefined || task.projectId === projectId) &&
                 (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
             )
@@ -2963,7 +3005,7 @@ const make = Effect.gen(function* () {
     updateScheduledTask: Effect.fn("OrchestratorMcpService.updateScheduledTask")(
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-        const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        const existing = yield* loadScheduledTask(scope, input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         if (
           input.bindToCurrentThread === true &&
@@ -2994,6 +3036,7 @@ const make = Effect.gen(function* () {
             : input.bindToCurrentThread && parent !== undefined
               ? parent.thread.id
               : null;
+        if (threadId === null) yield* refuseUnboundSchedule(parent?.thread);
         // Reset the workspace only when the binding flips, so unbinding cannot leave runs in the shared checkout.
         const workspaceStrategy =
           (threadId === null) === (existing.threadId === null)
@@ -3042,7 +3085,7 @@ const make = Effect.gen(function* () {
     deleteScheduledTask: Effect.fn("OrchestratorMcpService.deleteScheduledTask")(
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-        const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        const existing = yield* loadScheduledTask(scope, input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         yield* scheduledTasks
           .delete({ id: existing.id })
@@ -3972,6 +4015,7 @@ const make = Effect.gen(function* () {
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),
+                  ...claudeOnlyTags(parent.thread),
                   ...(initialMessage === undefined ? {} : { initialMessage }),
                 })
                 .pipe(
@@ -4179,10 +4223,11 @@ const make = Effect.gen(function* () {
       if (statuses === null && input.snoozed === undefined) {
         total = candidates.length;
         counted = candidates.slice(cursor, cursor + limit);
-        page = yield* shellsOf(counted);
+        page = (yield* shellsOf(counted)).filter((thread) => !isHiddenFrom(scope, thread));
       } else {
         // Status and snooze state are derived from the shell.
         const filtered = (yield* shellsOf(candidates))
+          .filter((thread) => !isHiddenFrom(scope, thread))
           .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
           .filter(
             (thread) => input.snoozed === undefined || isSnoozed(thread, nowMs) === input.snoozed,
@@ -4266,9 +4311,10 @@ const make = Effect.gen(function* () {
         yield* Clock.currentTimeMillis,
         firstPage,
         firstPage
-          ? yield* threadManagement
-              .getChatTabs(shell)
-              .pipe(Effect.mapError(threadManagementFailure))
+          ? yield* threadManagement.getChatTabs(shell).pipe(
+              Effect.map((tabs) => tabs.filter((tab) => !isHiddenFrom(scope, tab))),
+              Effect.mapError(threadManagementFailure),
+            )
           : [],
       );
       const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
@@ -4361,7 +4407,12 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadReadResult;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
-      const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
+      const { parent, limits, target } = yield* loadScopedThread(
+        scope,
+        input.threadId,
+        ["runs"],
+        "send",
+      );
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       yield* assertSendableThread(target.thread, parent?.thread.id);
@@ -4411,7 +4462,11 @@ const make = Effect.gen(function* () {
         );
       return {
         threadId: input.threadId,
-        link: threadLinkFor(scope, input.threadId, target.thread.title),
+        link: threadLinkFor(
+          scope,
+          input.threadId,
+          isHiddenFrom(scope, target.thread) ? undefined : target.thread.title,
+        ),
         messageId,
         runId: result.run.id,
         ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),

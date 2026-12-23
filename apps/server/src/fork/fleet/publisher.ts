@@ -17,6 +17,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import { publicTitle } from "../claudeOnly.ts";
 import * as HostResources from "../../resourceTelemetry/HostResources.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { liveWork } from "../liveWork.ts";
@@ -90,6 +91,7 @@ const LIFECYCLE_EVENTS: ReadonlySet<string> = new Set([
   "thread.settled",
   "thread.unsettled",
   "thread.metadata-updated",
+  "thread.tags-updated",
 ]);
 
 /** A checkout's repository does not change; resolving it can be slow (remote lookups). */
@@ -134,7 +136,7 @@ const buildSnapshot = Effect.fn("fork.fleet.buildSnapshot")(function* (
     threads.push({
       environmentId,
       threadId: shell.id,
-      title: shell.title,
+      title: publicTitle(shell),
       projectId: shell.projectId,
       repoKey: path === null ? null : (repoKeys.get(path) ?? null),
       branch: shell.branch,
@@ -214,7 +216,7 @@ const placementFacts = Effect.fn("fork.fleet.placementFacts")(function* (
 
 const lifecycleKey = (snapshot: FleetSnapshot) =>
   snapshot.threads
-    .map((thread) => `${thread.threadId}:${thread.lifecycle}`)
+    .map((thread) => `${thread.threadId}:${thread.lifecycle}:${thread.title}`)
     .sort()
     .join("|");
 

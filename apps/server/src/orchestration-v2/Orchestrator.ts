@@ -277,6 +277,7 @@ import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { CLAUDE_ONLY_REFUSAL, isClaudeDriver, isClaudeOnly } from "../fork/claudeOnly.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -4924,6 +4925,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       ...(group === undefined ? {} : { group }),
+      ...(command.tags === undefined ? {} : { tags: command.tags }),
       // Fork: every thread names its tab strip, so no creator can join another chat's by omission.
       chatGroupId: command.chatGroupId ?? command.threadId,
       tabClosedAt: null,
@@ -5326,6 +5328,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: decided.success.thread,
     });
     return decided.success;
+  });
+
+  /** Fork: every turn and every model pick passes here (`fork/claudeOnly.ts`). */
+  const refuseOffClaude = Effect.fn("Orchestrator.refuseOffClaude")(function* (
+    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
+    thread: OrchestrationV2AppThread,
+    selection: ModelSelection,
+  ) {
+    if (!isClaudeOnly(thread)) return;
+    const adapter = yield* Effect.option(providerAdapters.get(selection.instanceId));
+    // An instance that is gone cannot run either; its own error says so.
+    if (Option.isNone(adapter) || isClaudeDriver(adapter.value.driver)) return;
+    return yield* new OrchestratorDispatchError({
+      commandId: command.commandId,
+      commandType: command.type,
+      cause: CLAUDE_ONLY_REFUSAL,
+    });
   });
 
   const ensureProviderCanChange = Effect.fn("Orchestrator.ensureProviderCanChange")(function* (
@@ -5833,6 +5852,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : null;
     let providerSwitchPlan = null;
     if (command.type === "thread.model-selection.set" || command.type === "provider.switch") {
+      yield* refuseOffClaude(command, thread, command.modelSelection);
       yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>
@@ -7662,6 +7682,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.sourceThreadId} is not a fork of ${command.targetThreadId}.`,
       });
     }
+    if (isClaudeOnly(sourceProjection.thread) && !isClaudeOnly(targetProjection.thread)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A claude-only fork merges back only into a claude-only thread.",
+      });
+    }
     if (sourceProjection.thread.deletedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -9252,6 +9279,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+    yield* refuseOffClaude(command, projection.thread, modelSelection);
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =
@@ -15068,6 +15096,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const modelSelection = command.modelSelection ?? queuedRunModelSelection(projection, queuedRun);
+    yield* refuseOffClaude(command, projection.thread, modelSelection);
     yield* ensureGoalCommandSupported(
       command,
       { text: command.text, attachments: command.attachments ?? queuedMessage.attachments },

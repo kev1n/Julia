@@ -27,6 +27,7 @@ import {
   type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpTaskCancelInput,
   type OrchestratorMcpTaskCancelResult,
+  CLAUDE_ONLY_TAG,
 } from "@t3tools/contracts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Duration from "effect/Duration";
@@ -39,6 +40,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import { publicTitle, refuseHidden } from "../claudeOnly.ts";
 import * as OrchestratorMcpService from "../../mcp/OrchestratorMcpService.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "../../mcp/delegatedTaskModes.ts";
 import { readCaller } from "../../mcp/threadAccess.ts";
@@ -77,7 +79,7 @@ import {
 } from "./config.ts";
 import { captureGitServices, gitServices, type GitServices } from "./gitServices.ts";
 import { FLEET_SNAPSHOT_CAPABILITY, type FleetLifecycle, type FleetSnapshot } from "./model.ts";
-import { PeerSource, peerScope } from "./peer.ts";
+import { callerModelFacts, PeerSource, peerScope } from "./peer.ts";
 import {
   readPending,
   updatePending,
@@ -239,8 +241,9 @@ const callingThread = Effect.gen(function* () {
     environmentId: scope.environmentId,
     label: localSnapshot()?.label ?? scope.environmentId,
     threadId: caller.id,
-    title: caller.title,
+    title: publicTitle(caller),
     runtimeMode: caller.runtimeMode,
+    ...callerModelFacts(scope, caller),
   } satisfies PeerSource;
   return { caller, source };
 });
@@ -1038,6 +1041,7 @@ export const makePeerHandlers = Effect.gen(function* () {
           interactionMode: start.interactionMode,
           workspaceStrategy: { type: "worktree", baseRef: start.sha, startFromOrigin: false },
           remoteParentThreadId: ThreadId.make(source.threadId),
+          ...(source.claudeOnly === true ? { tags: [CLAUDE_ONLY_TAG] } : {}),
           initialMessage: {
             messageId: MessageId.make(start.commandId),
             text: start.text,
@@ -1144,6 +1148,7 @@ export const makePeerHandlers = Effect.gen(function* () {
         interactionMode: input.interactionMode,
         workspaceStrategy,
         remoteParentThreadId: ThreadId.make(input.source.threadId),
+        ...(input.source.claudeOnly === true ? { tags: [CLAUDE_ONLY_TAG] } : {}),
         initialMessage: {
           messageId: MessageId.make(commandId),
           text: `[Delegated task from ${input.source.label}, thread "${input.source.title}". Your final message is sent back to that thread as the task result. You run in a fresh worktree of ${workspaceStrategy.baseRef}: the parent's uncommitted or unpushed work is not here.]\n\n${input.task}`,
@@ -1169,7 +1174,19 @@ export const makePeerHandlers = Effect.gen(function* () {
 
   const readTask = Effect.fn("remoteTasks.readTask")(function* (body: unknown) {
     const input = yield* decode(PeerTask)(body);
+    const { environmentId } = yield* environment.getDescriptor;
     const waiting = notStarted(input.threadId);
+    // An acknowledgement comes from the parent's server, which tells no agent what it gets back.
+    if (input.acknowledge !== true) {
+      const shell = yield* threads
+        .getThreadShell(input.threadId)
+        .pipe(Effect.mapError(unavailable));
+      const target = shell ?? {
+        id: input.threadId,
+        tags: waiting?.source.claudeOnly === true ? [CLAUDE_ONLY_TAG] : [],
+      };
+      yield* refuseHidden(peerScope(environmentId, input.source), target);
+    }
     if (waiting !== null) {
       const dir = userdataDir();
       if (input.acknowledge === true && waiting.startError !== undefined && dir !== null) {
