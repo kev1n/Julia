@@ -6355,6 +6355,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.triageNudgedAt === undefined
               ? {}
               : { triageNudgedAt: DateTime.makeUnsafe(command.triageNudgedAt) }),
+            // Fork: fork/captains.
+            ...(command.captain === undefined ? {} : { captain: command.captain }),
+            ...(command.crew === undefined ? {} : { crew: command.crew }),
             ...(command.limitRecovery !== undefined &&
             limitRecovery?.snooze === true &&
             Date.parse(limitRecovery.resetAt) > DateTime.toEpochMillis(now)
@@ -6408,7 +6411,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (parsedTabClosedAt !== undefined ||
                 command.triage !== undefined ||
                 command.triageStageMove !== undefined ||
-                command.triageNudgedAt !== undefined) &&
+                command.triageNudgedAt !== undefined ||
+                command.captain !== undefined ||
+                command.crew !== undefined) &&
               command.title === undefined &&
               command.regenerateTitle === undefined &&
               command.branch === undefined &&
