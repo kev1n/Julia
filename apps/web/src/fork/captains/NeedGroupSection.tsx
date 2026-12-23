@@ -61,7 +61,7 @@ export function NeedGroupSection({ group }: { group: NeedGroup }) {
           {error ? (
             <p role="status" className="py-3 text-sm text-muted-foreground wrap-anywhere">
               <T>
-                Its asks could not be read. <Var>{error}</Var>
+                The last read failed. <Var>{error}</Var>
               </T>
             </p>
           ) : null}

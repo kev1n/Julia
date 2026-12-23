@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ImportedHistory from "./importedHistory.ts";
+import { movedCrew } from "../fork/captains/crewMoves.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 const IMPORT_EVENT_PREFIX = "thread-import:v1";
@@ -151,6 +152,8 @@ const make = Effect.gen(function* () {
             title: input.title,
             ...(input.group ? { group: input.group } : {}),
             ...(input.tags === undefined ? {} : { tags: input.tags }),
+            ...(input.captain === undefined ? {} : { captain: input.captain }),
+            ...movedCrew(input.crew, now),
             providerInstanceId: input.modelSelection.instanceId,
             modelSelection: input.modelSelection,
             runtimeMode: input.runtimeMode,

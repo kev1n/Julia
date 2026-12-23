@@ -23,7 +23,8 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
-import { claudeOnlyTags } from "../../../fork/claudeOnly.ts";
+import { crewOfLaunch } from "../../../fork/captains/crewLaunch.ts";
+import { launchTags, refuseClaudeOnlyOffClaude } from "../../../fork/claudeOnly.ts";
 import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
@@ -629,6 +630,10 @@ const launchesThread = McpToolAccess.startsThreads(
           : runtimeMode;
       if (!replaying) {
         const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+        yield* refuseClaudeOnlyOffClaude(
+          launchTags(caller, input.tags),
+          providers.find(({ instanceId }) => instanceId === modelSelection.instanceId)?.driver,
+        );
         startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, input.runtimeMode, {
           modelSelection,
           supportedRuntimeModes: providers.find(
@@ -669,7 +674,8 @@ const launchesThread = McpToolAccess.startsThreads(
         createdBy: "agent",
         creationSource: "mcp",
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
-        ...claudeOnlyTags(caller),
+        ...launchTags(caller, input.tags),
+        ...crewOfLaunch(scope, caller, input.crew),
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
         ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
         // A link's word for it, like `delegatedFrom`: nothing else may name a run.

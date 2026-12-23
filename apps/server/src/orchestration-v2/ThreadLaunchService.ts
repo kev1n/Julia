@@ -31,6 +31,7 @@ import {
   type GitCommandError,
   TaskFolderError,
   ThreadId,
+  type CrewJob,
   type ThreadTag,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -131,6 +132,8 @@ export interface ThreadLaunchInput {
   readonly group?: ThreadGroup;
   /** Tags a new thread starts with (fork). */
   readonly tags?: ReadonlyArray<ThreadTag> | undefined;
+  /** The captain's job a new thread starts in (fork, fork/captains). */
+  readonly crew?: CrewJob;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   /** Start the thread snoozed; its initial message keeps it snoozed (fork). */
   readonly snoozedUntil?: string;
@@ -1767,6 +1770,7 @@ const make = Effect.gen(function* () {
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
               ...(input.tags === undefined ? {} : { tags: input.tags }),
+              ...(input.crew === undefined ? {} : { crew: input.crew }),
               ...(input.chatGroupId === undefined ? {} : { chatGroupId: input.chatGroupId }),
               ...(input.snoozedUntil === undefined ? {} : { snoozedUntil: input.snoozedUntil }),
               ...(input.remoteParentThreadId === undefined

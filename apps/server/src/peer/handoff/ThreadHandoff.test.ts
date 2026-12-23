@@ -36,6 +36,8 @@ import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import { tellCrews } from "../../fork/captains/crewMoves.ts";
+import { openStore } from "../../fork/captains/crewStore.ts";
 import * as ServerHttp from "../../http.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
@@ -1098,6 +1100,68 @@ it.live("a thread moved over a limited link stays fenced until its user there ad
       const adopted = yield* origin;
       expect(adopted).toMatchObject({ access: "auto", adopted: true });
       expect(adopted !== undefined && linkOriginIsFenced(adopted)).toBe(false);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("fork: a captain that moves stays the captain, and its crew follows it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const records = path.join(root, "laptop-records");
+      yield* (yield* FileSystem.FileSystem).makeDirectory(records);
+      openStore(records, laptop.environmentId);
+
+      const captain = { name: "Ada", face: "glasses", role: "Runs releases", position: 0 };
+      const captainRef = { environmentId: laptop.environmentId, threadId };
+      const update = (id: ThreadId, fields: object) =>
+        a.orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`command:records:${id}`),
+          threadId: id,
+          ...fields,
+        });
+      yield* update(threadId, { captain });
+      const crewId = ThreadId.make("thread:laptop-crew");
+      yield* createThread(a, laptopRepo, crewId);
+      const job = { captain: captainRef, state: "open" as const, source: "ticket/1" };
+      yield* update(crewId, { crew: job });
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (moved.state !== "departed") return yield* Effect.die("not departed");
+      const there = { environmentId: box.environmentId, threadId: moved.threadId };
+      expect((yield* b.orchestrator.getThreadShell(moved.threadId))?.captain).toEqual(captain);
+      expect((yield* a.orchestrator.getThreadShell(threadId))?.captain).toBeUndefined();
+
+      yield* tellCrews.pipe(
+        Effect.provideService(ThreadManagement.ThreadManagementService, a.threads),
+        Effect.provideService(ServerEnvironment.ServerEnvironment, {
+          getEnvironmentId: Effect.succeed(laptop.environmentId),
+          getDescriptor: Effect.succeed(laptop),
+        }),
+      );
+      expect((yield* a.orchestrator.getThreadShell(crewId))?.crew).toEqual({
+        ...job,
+        captain: there,
+      });
+
+      // A thread of the crew takes its job along the same way.
+      const crewMoved = yield* a.handoff.start({
+        threadId: crewId,
+        environmentId: box.environmentId,
+      });
+      if (crewMoved.state !== "departed") return yield* Effect.die("not departed");
+      expect((yield* b.orchestrator.getThreadShell(crewMoved.threadId))?.crew).toEqual({
+        ...job,
+        captain: there,
+      });
+      expect((yield* a.orchestrator.getThreadShell(crewId))?.crew).toBeUndefined();
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

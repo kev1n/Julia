@@ -118,7 +118,7 @@ export interface NeedGroup {
   /** The outside source that heads it; null for a captain and for the threads no captain runs. */
   readonly source: Pick<ForkAskSource, "id" | "label"> | null;
   readonly needs: ReadonlyArray<Need>;
-  /** Why the source's asks are missing. */
+  /** Why the source's latest read failed; its asks, if any, are then from the read before. */
   readonly error: string | null;
 }
 
@@ -132,9 +132,10 @@ export function needGroups(
 ): ReadonlyArray<NeedGroup> {
   const groups = new Map<string, NeedGroup & { readonly needs: Need[] }>();
   const groupFor = (group: Omit<NeedGroup, "needs">) => {
-    const known = groups.get(group.key) ?? { ...group, needs: [] };
-    groups.set(group.key, known);
-    return known.needs;
+    const needs = groups.get(group.key)?.needs ?? [];
+    // The error comes last: a source whose latest read failed keeps the asks of the one before.
+    groups.set(group.key, { ...group, needs });
+    return needs;
   };
   const sourceKey = (environmentId: EnvironmentId, id: string) => `source:${environmentId}:${id}`;
   for (const need of needs) {

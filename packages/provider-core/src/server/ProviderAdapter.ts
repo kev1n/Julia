@@ -79,6 +79,8 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterRuntimeWorkspace),
+  /** Fork: what a captain or a thread of its crew is told (apps/server/src/fork/captains). */
+  crewInstructions: Schema.optional(Schema.String),
   /**
    * Variables the workspace adds to the agent's processes, such as `GH_TOKEN` for the GitHub
    * login Settings chose for its repository. Secret until the adapter hands them to a process.

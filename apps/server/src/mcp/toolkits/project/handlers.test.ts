@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  CLAUDE_ONLY_TAG,
   EnvironmentId,
   EventId,
   GitRefName,
@@ -632,6 +633,89 @@ it.effect("a worker launched by a thread starts with that thread's tool override
       yield* call("t3_thread_launch", { projectId, title: "Worker", modelSelection });
 
       expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
+    }),
+  ),
+);
+
+it.effect("fork: a launch joins its captain's crew and takes the tags it is given", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const captain = { name: "Ada", face: "glasses", role: "Runs releases", position: 0 };
+      const elsewhere = {
+        environmentId: EnvironmentId.make("environment-box"),
+        threadId: ThreadId.make("thread:captain"),
+      };
+      const launchFrom = Effect.fn("test.launchFrom")(function* (
+        records: Pick<OrchestrationV2ThreadShell, "captain" | "crew">,
+        args: Record<string, unknown> = {},
+      ) {
+        const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+        const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched,
+          ...(args.modelSelection === undefined
+            ? {}
+            : {
+                providers: [
+                  {
+                    instanceId: ProviderInstanceId.make("codex"),
+                    driver: ProviderDriverKind.make("codex"),
+                    enabled: true,
+                    installed: true,
+                    status: "ready",
+                    version: null,
+                    auth: { status: "authenticated" },
+                    checkedAt: "2026-01-01T00:00:00Z",
+                    models: [],
+                    slashCommands: [],
+                    skills: [],
+                  },
+                ],
+              }),
+          callerThread: {
+            ...liveThreadShell(ThreadId.make("thread:starter"), {
+              runtimeMode: "full-access",
+              activeRunId: RunId.make("run:starter"),
+            }),
+            projectId: ProjectId.make("project:client-target"),
+            providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              model: "claude-opus",
+            },
+            ...records,
+          },
+        });
+        const answers = yield* call("t3_thread_launch", {
+          projectId,
+          title: "Worker",
+          modelSelection,
+          ...args,
+        });
+        return { launched: launched[0], result: answers.at(-1)?.result };
+      });
+
+      const byCaptain = yield* launchFrom({ captain });
+      expect(byCaptain.launched?.crew).toMatchObject({
+        captain: { threadId: "thread:starter" },
+        state: "open",
+      });
+      const byCrew = yield* launchFrom({
+        crew: { captain: elsewhere, state: "delivered", outcome: "Checked." },
+      });
+      expect(byCrew.launched?.crew).toEqual({ captain: elsewhere, state: "open" });
+
+      // Only a linked environment's word puts a thread in a crew its starter is not in.
+      const alone = yield* launchFrom(
+        {},
+        { crew: { captain: elsewhere }, tags: [CLAUDE_ONLY_TAG, "mail"] },
+      );
+      expect(alone.launched?.crew).toBeUndefined();
+      expect(alone.launched?.tags).toEqual([CLAUDE_ONLY_TAG, "mail"]);
+      const onCodex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+      const refused = yield* launchFrom({}, { tags: [CLAUDE_ONLY_TAG], modelSelection: onCodex });
+      expect(refused.launched).toBeUndefined();
+      expect(refused.result).toMatchObject({ message: expect.stringContaining("only on Claude") });
     }),
   ),
 );

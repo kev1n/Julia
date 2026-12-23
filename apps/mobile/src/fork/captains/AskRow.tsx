@@ -194,7 +194,7 @@ export function SourceError({ error }: { readonly error: string }) {
   return (
     <View className="gap-1 border-b border-border px-4 py-4">
       <Text className="text-base text-foreground">
-        <T>Its asks could not be read.</T>
+        <T>The last read failed.</T>
       </Text>
       <Text selectable className="text-sm text-foreground-muted">
         {error}

@@ -175,12 +175,18 @@ function isT3RuntimeBlock(text: string): boolean {
   );
   if (rest === null) return false;
   const feedback = FEEDBACK_LINES.find((line) => rest.startsWith(line)) ?? "";
+  const end = skipSection(
+    rest.slice(feedback.length).trimStart(),
+    "<workspace_folders>",
+    "</workspace_folders>",
+  );
+  // Fork: a captain's or its crew's part comes last (ProviderAdapter.ts, `crewInstructions`).
   return (
-    skipSection(
-      rest.slice(feedback.length).trimStart(),
-      "<workspace_folders>",
-      "</workspace_folders>",
-    ) === ""
+    end !== null &&
+    [
+      ["<captain>", "</captain>"],
+      ["<crew>", "</crew>"],
+    ].some(([open, close]) => skipSection(end, open!, close!) === "")
   );
 }
 

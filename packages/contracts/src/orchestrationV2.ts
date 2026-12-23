@@ -685,6 +685,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   crew: Schema.optional(StoredCrewJob),
   /** When the server asked its agent to record `triage`; it asks once (fork). */
   triageNudgedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** The captain has heard of every run that ended by then; set when the thread joins (fork). */
+  crewReportedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
@@ -3170,6 +3172,7 @@ export const OrchestrationV2AppThreadJson = OrchestrationV2AppThread.mapFields((
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   tabClosedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   triageNudgedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  crewReportedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtcFromString).pipe(
@@ -3633,6 +3636,8 @@ export const OrchestrationV2Command = Schema.Union([
     group: Schema.optional(ThreadGroup),
     /** Tags the thread starts with (fork). */
     tags: Schema.optional(Schema.Array(ThreadTag)),
+    /** The captain's job the thread starts in (fork). */
+    crew: Schema.optional(CrewJob),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
@@ -3837,10 +3842,13 @@ export const OrchestrationV2Command = Schema.Union([
       }),
     ),
     triageNudgedAt: Schema.optional(IsoDateTime),
+    /** The user answered this one of the thread's asks: it goes, the others stay (fork). Not activity. */
+    triageAnswered: Schema.optional(Schema.Struct({ kind: Schema.String, text: Schema.String })),
     /** Make this thread a captain, change it, or (null) make it an ordinary thread again (fork). Not activity. */
     captain: Schema.optional(Schema.NullOr(Captain)),
     /** Put this thread in a captain's crew, change its job, or (null) take it out (fork). Not activity. */
     crew: Schema.optional(Schema.NullOr(CrewJob)),
+    crewReportedAt: Schema.optional(IsoDateTime),
     /** Link (object) or unlink (null) a pull request; absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   }),
@@ -4156,6 +4164,8 @@ export const OrchestrationV2Command = Schema.Union([
     keepSnoozed: Schema.optional(Schema.Boolean),
     /** The selection the fork goes back to once its usage limit is over (fork). */
     limitReturnTo: Schema.optional(ModelSelection),
+    /** The fork takes its source's place, so the source's captain and crew records move to it (fork). */
+    continuesSource: Schema.optional(Schema.Boolean),
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({

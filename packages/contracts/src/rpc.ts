@@ -49,6 +49,12 @@ import {
   ChatGptHandoffState,
 } from "./providerSetup.ts";
 import * as Schema from "effect/Schema";
+import {
+  ForkAnswerOutsideAskInput,
+  ForkAnswerThreadAskInput,
+  ForkAskError,
+  ForkAskSources,
+} from "./forkAsks.ts";
 import { ForkThreadHistoryInput, ForkThreadHistoryStatus } from "./forkThreadHistory.ts";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
@@ -694,6 +700,9 @@ export const WS_METHODS = {
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
   serverGetHostResources: "server.getHostResources",
   forkThreadHistory: "fork.threadHistory",
+  forkAnswerThreadAsk: "fork.answerThreadAsk",
+  forkListOutsideAsks: "fork.listOutsideAsks",
+  forkAnswerOutsideAsk: "fork.answerOutsideAsk",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
@@ -1312,6 +1321,25 @@ const WsForkThreadHistoryRpc = Rpc.make(WS_METHODS.forkThreadHistory, {
   success: ForkThreadHistoryStatus,
   error: EnvironmentAuthorizationError,
   stream: true,
+});
+
+// Fork: one ask of a thread, and the asks from outside T3 (forkAsks.ts).
+const WsForkAnswerThreadAskRpc = Rpc.make(WS_METHODS.forkAnswerThreadAsk, {
+  payload: ForkAnswerThreadAskInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([ForkAskError, EnvironmentAuthorizationError]),
+});
+
+const WsForkListOutsideAsksRpc = Rpc.make(WS_METHODS.forkListOutsideAsks, {
+  payload: Schema.Struct({}),
+  success: ForkAskSources,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsForkAnswerOutsideAskRpc = Rpc.make(WS_METHODS.forkAnswerOutsideAsk, {
+  payload: ForkAnswerOutsideAskInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([ForkAskError, EnvironmentAuthorizationError]),
 });
 
 const WsServerGetProcessResourceHistoryRpc = Rpc.make(WS_METHODS.serverGetProcessResourceHistory, {
@@ -2868,6 +2896,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetProcessDiagnosticsRpc,
   WsServerGetHostResourcesRpc,
   WsForkThreadHistoryRpc,
+  WsForkAnswerThreadAskRpc,
+  WsForkListOutsideAsksRpc,
+  WsForkAnswerOutsideAskRpc,
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,

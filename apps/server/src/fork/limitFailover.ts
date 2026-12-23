@@ -27,6 +27,7 @@ import * as Effect from "effect/Effect";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { isForkableSourceRunStatus } from "../orchestration-v2/ThreadForkService.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { recordTakeover } from "./captains/crewMoves.ts";
 import { isClaudeDriver, isClaudeOnly } from "./claudeOnly.ts";
 
 const LIMIT_FAILOVER_PROMPT =
@@ -142,10 +143,16 @@ export const continueLimitedThreadElsewhere = Effect.fn("LimitFailover.continue"
     title: source.title,
     // A routine's thread was snoozed to keep it out of the inbox; its continuation is too.
     keepSnoozed: true,
+    continuesSource: true,
     ...(standsInForClaude ? { limitReturnTo: source.modelSelection } : {}),
     createdBy: "system",
     creationSource: "server",
   });
+  // Read from the new tab, which has them whether this is the first try or a retry.
+  yield* recordTakeover(
+    source.id,
+    (yield* projections.getThreadRecords(targetThreadId, [])).thread,
+  );
   // Name the successor before it starts: the source must never look finished
   // while its work runs in a tab nothing points to.
   yield* threads.dispatch({

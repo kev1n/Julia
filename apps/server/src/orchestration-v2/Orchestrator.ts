@@ -277,6 +277,7 @@ import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { captainRefusal, crewChange, withoutAsk } from "../fork/captains/crewRules.ts";
 import { CLAUDE_ONLY_REFUSAL, isClaudeDriver, isClaudeOnly } from "../fork/claudeOnly.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -4926,6 +4927,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       ...(group === undefined ? {} : { group }),
       ...(command.tags === undefined ? {} : { tags: command.tags }),
+      ...(command.crew === undefined ? {} : { crew: command.crew }),
       // Fork: every thread names its tab strip, so no creator can join another chat's by omission.
       chatGroupId: command.chatGroupId ?? command.threadId,
       tabClosedAt: null,
@@ -5525,6 +5527,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: `Thread ${command.threadId} branch changed before the metadata update could be applied.`,
+      });
+    }
+    // Fork: fork/captains.
+    const crewRefusal =
+      command.type === "thread.metadata.update" ? captainRefusal(thread, command) : null;
+    if (crewRefusal !== null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: crewRefusal,
       });
     }
     if (command.type === "thread.metadata.update" && command.expectedEmpty === true) {
@@ -6357,7 +6369,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : { triageNudgedAt: DateTime.makeUnsafe(command.triageNudgedAt) }),
             // Fork: fork/captains.
             ...(command.captain === undefined ? {} : { captain: command.captain }),
-            ...(command.crew === undefined ? {} : { crew: command.crew }),
+            ...(command.crew === undefined ? {} : crewChange(thread, command.crew, now)),
+            ...(command.crewReportedAt === undefined
+              ? {}
+              : { crewReportedAt: DateTime.makeUnsafe(command.crewReportedAt) }),
+            ...(command.triageAnswered === undefined || thread.triage == null
+              ? {}
+              : { triage: withoutAsk(thread.triage, command.triageAnswered) }),
             ...(command.limitRecovery !== undefined &&
             limitRecovery?.snooze === true &&
             Date.parse(limitRecovery.resetAt) > DateTime.toEpochMillis(now)
@@ -6413,7 +6431,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 command.triageStageMove !== undefined ||
                 command.triageNudgedAt !== undefined ||
                 command.captain !== undefined ||
-                command.crew !== undefined) &&
+                command.crew !== undefined ||
+                command.crewReportedAt !== undefined ||
+                command.triageAnswered !== undefined) &&
               command.title === undefined &&
               command.regenerateTitle === undefined &&
               command.branch === undefined &&
@@ -7534,6 +7554,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(resolvedForkChatGroupId === undefined ? {} : { chatGroupId: resolvedForkChatGroupId }),
         ...(command.keepSnoozed === undefined ? {} : { keepSnoozed: command.keepSnoozed }),
         ...(command.limitReturnTo === undefined ? {} : { limitReturnTo: command.limitReturnTo }),
+        ...(command.continuesSource === undefined
+          ? {}
+          : { continuesSource: command.continuesSource }),
         createdBy: command.createdBy,
         creationSource: command.creationSource,
         createdAt: now,
@@ -7585,6 +7608,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: sourceProjection.thread.providerInstanceId,
         occurredAt: now,
         payload: { ...sourceProjection.thread, group: madeGroup },
+      });
+    }
+    // Fork: fork/captains. In one commit with the fork, so one of the two holds them at any time.
+    const { captain, crew } = sourceProjection.thread;
+    if (command.continuesSource === true && (captain != null || crew != null)) {
+      yield* emitEvent({
+        type: "thread.metadata-updated",
+        threadId: sourceProjection.thread.id,
+        providerInstanceId: sourceProjection.thread.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...sourceProjection.thread,
+          ...(madeGroup === undefined ? {} : { group: madeGroup }),
+          captain: null,
+          crew: null,
+        },
       });
     }
     yield* emitEvent({
@@ -12687,6 +12726,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: {
           ...rest,
           ...(command.handoff === null ? {} : { handoff: command.handoff }),
+          // Fork: the thread there took them along (fork/captains).
+          ...(next === "departed" ? { captain: null, crew: null } : {}),
           updatedAt: now,
         },
       });

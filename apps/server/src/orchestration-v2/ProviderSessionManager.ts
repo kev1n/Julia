@@ -492,7 +492,10 @@ function providerThreadLoadKey(input: {
   return JSON.stringify({
     providerThread: providerThreadRuntimeKey(input.providerThread),
     modelSelection: modelSelection ?? null,
-    runtimePolicy: input.runtimePolicy ?? null,
+    // Fork: new words for a captain or its crew are no reason to load the thread again.
+    runtimePolicy: input.runtimePolicy
+      ? { ...input.runtimePolicy, crewInstructions: undefined }
+      : null,
     // Redacted values serialize as a placeholder, so a changed token needs its own digest.
     environment: ProviderAdapter.runtimePolicyEnvironmentKey(input.runtimePolicy),
   });

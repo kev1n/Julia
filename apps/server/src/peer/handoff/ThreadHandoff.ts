@@ -35,6 +35,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
+import { crewForMove, recordMoveAway } from "../../fork/captains/crewMoves.ts";
 import { claudeOnlyTags } from "../../fork/claudeOnly.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
@@ -859,6 +860,7 @@ const make = Effect.gen(function* () {
         interactionMode: thread.interactionMode,
         // An environment that does not know the tags refuses them, so it never gets the text.
         ...claudeOnlyTags(thread),
+        ...(yield* crewForMove(thread, hereId, threads.getThreadShell)),
         messages: yield* conversation(threadId, subagentReports(subagents, extras)),
         continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
@@ -1026,13 +1028,14 @@ const make = Effect.gen(function* () {
       stopRecovering();
       return yield* result.failure;
     }
-    const departed: OrchestrationV2ThreadHandoff = {
-      state: "departed",
+    const departed = {
+      state: "departed" as const,
       handoffId: handoff.handoffId,
       environmentId: handoff.environmentId,
       label: handoff.label,
       threadId: result.success.threadId,
     };
+    yield* recordMoveAway(threadId, departed, threads.getThreadShell);
     yield* setHandoff(threadId, "departing", departed, "departed");
     stopRecovering();
     // Either upload may have landed before a reply was lost. Only now can we discard the other.
