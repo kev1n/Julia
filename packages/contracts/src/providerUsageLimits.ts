@@ -77,6 +77,8 @@ export const ServerProviderUsageLimits = Schema.Struct({
       accounts: ForwardCompatibleArray(
         Schema.Struct({
           id: TrimmedNonEmptyString,
+          /** When this account was read, which can be long before the source was. */
+          checkedAt: Schema.optional(IsoDateTime),
           windows: ForwardCompatibleArray(ServerProviderUsageWindow),
         }),
       ),

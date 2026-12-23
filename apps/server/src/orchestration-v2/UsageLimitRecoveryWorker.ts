@@ -3,8 +3,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as LimitFailover from "../fork/limitFailover.ts";
+import * as LimitFailoverReturn from "../fork/limitFailoverReturn.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -32,6 +34,7 @@ const makeSweep = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const providers = yield* ProviderRegistry;
   const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+  const sql = yield* SqlClient.SqlClient;
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -105,6 +108,24 @@ const makeSweep = Effect.gen(function* () {
             threadId: thread.id,
             cause,
           }),
+        ),
+      );
+    }
+    // Fork: usage readings emit no domain event, so a waiting tab is also looked at whenever the
+    // due hint expires.
+    if (failover) {
+      yield* LimitFailoverReturn.returnTabsToClaude(
+        Effect.gen(function* () {
+          return {
+            providers: yield* providers.getProviders,
+            eligibleInstanceIds: new Set(yield* adapters.list()),
+          };
+        }),
+        orchestrator,
+      ).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("orchestration-v2.limit-failover.return-failed", { cause }),
         ),
       );
     }

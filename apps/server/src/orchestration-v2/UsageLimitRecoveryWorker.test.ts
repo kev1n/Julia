@@ -82,6 +82,7 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
 
     const workerDeps = Layer.mergeAll(
       baseRuntime,
+      databaseLayer,
       observedProjectionStore,
       Scheduler.layer,
       ServerSettings.layerTest(settings),

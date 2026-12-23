@@ -105,7 +105,10 @@ function poolStanding(
   if (limits.unavailable) return UNKNOWN_STANDING;
   const first = accounts[0];
   if (first === undefined) return { ...UNKNOWN_STANDING, limited: true };
-  const limitsOf = (account: typeof first) => ({ checkedAt: limits.checkedAt, ...account });
+  const limitsOf = (account: typeof first) => ({
+    ...account,
+    checkedAt: account.checkedAt ?? limits.checkedAt,
+  });
   const best = chooseAutoAccount(accounts, limitsOf, now, model);
   return best ? best.standing : accountStanding(limitsOf(first), now, model);
 }
@@ -163,7 +166,11 @@ export function withLinkedUsage(
           ? []
           : (source?.accounts ?? [])
               .filter((account) => account.driver === provider.driver)
-              .map((account) => ({ id: account.id, windows: account.usageLimits.windows })),
+              .map(({ id, usageLimits }) => ({
+                id,
+                checkedAt: usageLimits.checkedAt,
+                windows: usageLimits.windows,
+              })),
       },
     };
     return { ...provider, usageLimits };

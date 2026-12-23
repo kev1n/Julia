@@ -664,6 +664,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
+  /** What a usage-limit failover moved this tab away from; an explicit model pick drops it (fork). */
+  limitReturnTo: Schema.optional(ModelSelection),
   guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
   /** Its own agent asked to settle it once this run completes; survives a restart (fork). */
   settleAfterRunId: Schema.optional(Schema.NullOr(RunId)),
@@ -4135,6 +4137,8 @@ export const OrchestrationV2Command = Schema.Union([
     chatGroupId: Schema.optional(Schema.NullOr(ThreadId)),
     /** The fork stays snoozed while its source is, instead of starting visible (fork). */
     keepSnoozed: Schema.optional(Schema.Boolean),
+    /** The selection the fork goes back to once its usage limit is over (fork). */
+    limitReturnTo: Schema.optional(ModelSelection),
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({

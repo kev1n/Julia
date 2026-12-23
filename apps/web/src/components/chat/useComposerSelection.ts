@@ -198,7 +198,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
         shownSelection.model === resolvedModel)
     ) {
       // Re-picking the shown model keeps its options and saves it again if that save failed.
-      if (resolvedModel && !isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
+      if (resolvedModel && !isLocalDraftThread) {
+        applyThreadModelPick(composerDraftTarget, shownSelection);
+      }
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;
     }
