@@ -653,7 +653,9 @@ closed job without an outcome (`crewRules.ts`).
 - Reports: one loop (`crewWorker.ts`) compares each crew thread's runs with its `crewReportedAt`, so
   a run that ended while the server was down is reported too; events only start a round early, and
   every 30 s one runs anyway. A run is reported when no next one was there as it ended and nothing it left
-  running holds the stage (Thread triage); an open ask is reported at once. The crew thread's machine
+  running holds the stage (Thread triage); an open ask is reported at once. A run whose next message comes within
+  a second is left to the next run's report, since the captain then hears of the thread's newest state,
+  and is told after all if that run is rolled back. While a turn runs, earlier ones without an ask wait. The crew thread's machine
   notes each such run in its `fork-captains.json` until the captain's machine took the report, so every
   turn that ends while that machine is away is told once it is back, in order. The captain's machine
   keeps the reports in its own file until the captain is idle, then sends all of them as one message.
@@ -670,8 +672,8 @@ closed job without an outcome (`crewRules.ts`).
   ```
 
 - Waiting: `waitsOn` names jobs on any machine. When none of them is open, the thread gets one message
-  with the outcome of each, once for each set of jobs, and `waitsOn` leaves the job, so a move does
-  not wake it again. A thread that has no job any more blocks nothing.
+  with the outcome of each, and `waitsOn` leaves the job, so neither a later round nor a move wakes it
+  again. Setting it anew, even to the same jobs, is a new wait. A thread that has no job any more blocks nothing.
 - Moving: a usage-limit failover moves the captain's record, or the job, to the new tab in the commit
   that makes the tab, and a move to another machine takes it along, so in the end one of the two threads
   holds it. The new captain gets the reports the old one had not read, every machine's crew is pointed at it

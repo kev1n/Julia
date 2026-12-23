@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { CLAUDE_ONLY_TAG, ThreadId } from "@t3tools/contracts";
+import { CLAUDE_ONLY_TAG, CommandId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -147,33 +147,81 @@ describe("crew reports", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("wait while the run's own subagent works on", () =>
+  /** A round while the crew thread's subagent works; the thread shows it only between turns. */
+  const roundWithSubagent = (memory: Map<string, string>) =>
     Effect.gen(function* () {
-      const [desk] = yield* makeMachines("desk");
-      yield* desk!.on(
-        Effect.gen(function* () {
-          yield* crewOf("captain", "crew");
-          yield* turn("crew", "The helper is still at it.");
-          const threads = yield* ThreadManagement.ThreadManagementService;
-          const working = { pendingBackgroundTasks: [{ taskId: "helper", kind: "subagent" }] };
-          const held = ThreadManagement.ThreadManagementService.of({
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const working = { pendingBackgroundTasks: [{ taskId: "helper", kind: "subagent" }] };
+      yield* round(memory).pipe(
+        Effect.provideService(
+          ThreadManagement.ThreadManagementService,
+          ThreadManagement.ThreadManagementService.of({
             ...threads,
             getThreadShell: (id) =>
               threads
                 .getThreadShell(id)
                 .pipe(
                   Effect.map((shell) =>
-                    shell?.id === "crew" ? ({ ...shell, ...working } as typeof shell) : shell,
+                    shell?.id === "crew" && shell.activityRunStatus == null
+                      ? ({ ...shell, ...working } as typeof shell)
+                      : shell,
                   ),
                 ),
-          });
+          }),
+        ),
+      );
+    });
+
+  it.effect("wait while a run's own subagent works on, also through the user's next turn", () =>
+    Effect.gen(function* () {
+      const [desk] = yield* makeMachines("desk");
+      yield* desk!.on(
+        Effect.gen(function* () {
+          yield* crewOf("captain", "crew");
           const memory = new Map<string, string>();
-          yield* round(memory).pipe(
-            Effect.provideService(ThreadManagement.ThreadManagementService, held),
-          );
+          yield* turn("crew", "The helper is still at it.");
+          yield* roundWithSubagent(memory);
+          yield* TestClock.adjust("5 seconds");
+          yield* startRun("crew", "What is the state?");
+          yield* roundWithSubagent(memory);
           assert.lengthOf(yield* told("captain"), 0);
+          yield* endRun("crew", "Half done.");
+          yield* roundWithSubagent(memory);
+          assert.lengthOf(yield* told("captain"), 0);
+
           yield* round(memory);
-          assert.lengthOf(yield* told("captain"), 1);
+          const messages = yield* told("captain");
+          assert.lengthOf(messages, 1);
+          assert.include(messages[0], "The helper is still at it.");
+          assert.include(messages[0], "Half done.");
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("come for a run whose next one is rolled back, and for a thread archived at once", () =>
+    Effect.gen(function* () {
+      const [desk] = yield* makeMachines("desk");
+      yield* desk!.on(
+        Effect.gen(function* () {
+          yield* crewOf("captain", "crew", "shelved");
+          const memory = new Map<string, string>();
+          yield* turn("crew", "Built it.");
+          yield* startRun("crew", "Also this");
+          yield* round(memory);
+          yield* endRun("crew", "Never mind.", "rolled_back");
+          yield* turn("shelved", "Done and shelved.");
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          yield* threads.dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make("shelve"),
+            threadId: ThreadId.make("shelved"),
+          });
+          yield* round(memory);
+          const messages = yield* told("captain");
+          assert.lengthOf(messages, 1);
+          assert.include(messages[0], "Built it.");
+          assert.include(messages[0], "Done and shelved.");
         }),
       );
     }).pipe(Effect.scoped),

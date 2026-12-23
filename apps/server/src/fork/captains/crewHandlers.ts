@@ -17,6 +17,7 @@ import {
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import { clientModeCeiling } from "../../mcp/McpInvocationContext.ts";
@@ -190,6 +191,9 @@ const outcomes = Effect.fn("captains.outcomes")(function* (input: typeof PeerCre
   );
 });
 
+/** Two moves of one captain may come in at once: the later must see the crew as the earlier left it. */
+const repointing = Semaphore.makeUnsafe(1);
+
 const repoint = Effect.fn("captains.repoint")(function* ({
   from,
   to,
@@ -217,7 +221,7 @@ const repoint = Effect.fn("captains.repoint")(function* ({
       .pipe(Effect.mapError(dispatchFailure));
   }
   return {};
-});
+}, repointing.withPermits(1));
 
 const answers = <S extends Schema.Top & { readonly DecodingServices: never }, A, E, R>(
   schema: S,

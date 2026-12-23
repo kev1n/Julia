@@ -39,7 +39,7 @@ const outcomeLine = (outcome: CrewOutcome, forClaudeOnly: boolean) => {
   return `- ${outcome.link} ${outcome.job}: ${said}`;
 };
 
-/** Names what a thread waits on, so it is woken once for each set of jobs. */
+/** Names what a thread waits on. */
 const setOf = (waitsOn: ReadonlyArray<CrewThreadRef>) =>
   NodeCrypto.createHash("sha256")
     .update(waitsOn.map(refKey).toSorted().join("\n"))
@@ -48,10 +48,15 @@ const setOf = (waitsOn: ReadonlyArray<CrewThreadRef>) =>
 
 const wake = Effect.fn("captains.wakeWaiting")(function* (shell: CrewShell) {
   const waitsOn = shell.crew.waitsOn ?? [];
-  if (shell.crew.state !== "open" || waitsOn.length === 0) return;
+  if (shell.archivedAt !== null || shell.crew.state !== "open" || waitsOn.length === 0) return;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const set = setOf(waitsOn);
-  const id = `fork:crew-ready:${shell.id}:${set}`;
+  // Each wait has ids of its own, also one for the same jobs as before: the first not yet over.
+  let id = "";
+  for (let wait = 0; id === ""; wait++) {
+    const candidate = `fork:crew-ready:${shell.id}:${set}:${wait}`;
+    if (!(yield* threads.hasReceipt(CommandId.make(`${candidate}:over`)))) id = candidate;
+  }
   const endWait = Effect.gen(function* () {
     // Read again: the captain may have changed the job while the others were asked.
     const crew = (yield* threads.getThreadShell(shell.id))?.crew;

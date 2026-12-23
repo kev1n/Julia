@@ -103,7 +103,7 @@ const isOver = Effect.fn("captains.isOver")(function* (run: OrchestrationV2Run) 
 /**
  * Notes every run that ended since the last look and that the captain must hear of. A run whose next
  * one was there as it ended, or was woken by the work it left, goes on in that one. False while the
- * last run is not over.
+ * thread owes more than it can say yet and no turn runs whose end asks again.
  */
 const noteEndedRuns = Effect.fn("captains.noteEndedRuns")(function* (shell: CrewShell) {
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -139,20 +139,26 @@ const noteEndedRuns = Effect.fn("captains.noteEndedRuns")(function* (shell: Crew
       prompt?.delegatedCompletion !== undefined
     );
   };
-  const due: Array<OrchestrationV2Run> = [];
-  let through: OrchestrationV2Run | undefined;
-  let settled = true;
-  for (const [index, run] of turns.entries()) {
-    if (run.completedAt === null) break;
+  const ended = turns.filter((run) => run.completedAt !== null);
+  const last = ended.at(-1);
+  if (last === undefined) return true;
+  const isLive = ended.length < turns.length;
+  const isDue = (run: OrchestrationV2Run, index: number) => {
     const next = turns[index + 1];
-    if (next === undefined && !(yield* isOver(run))) {
-      settled = false;
-      break;
-    }
-    if (next === undefined || !goesOnIn(run, next)) due.push(run);
-    through = run;
+    return next === undefined || !goesOnIn(run, next);
+  };
+  // While a turn runs, the thread does not say what earlier ones left running, and that turn may
+  // yet be rolled back. So all wait for it, but an ask, and what came before it, does not.
+  let decided = !isLive && (yield* isOver(last)) ? ended.length : 0;
+  for (let index = ended.length - 1; decided === 0 && index >= 0; index--) {
+    const run = ended[index]!;
+    if (index + 1 === turns.length || run.status !== "completed" || !isDue(run, index)) continue;
+    if (closingNeeds((yield* lastReply(run)) ?? "")?.length) decided = index + 1;
   }
-  if (through === undefined) return settled;
+  const settled = isLive || decided === ended.length;
+  if (decided === 0) return settled;
+  const due = ended.slice(0, decided).filter(isDue);
+  const through = ended[decided - 1]!;
   const { captain, state: job } = shell.crew;
   oweReports(
     due.map((run) => ({

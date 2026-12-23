@@ -3,6 +3,8 @@ import { CommandId, EventId, type ServerProvider, ThreadId, TurnItemId } from "@
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -23,6 +25,7 @@ import {
   turn,
   update,
 } from "./captains.testkit.ts";
+import { answerHere } from "./crewHandlers.ts";
 import { recordMoveAway } from "./crewMoves.ts";
 
 const model = "test-model";
@@ -199,6 +202,37 @@ describe("a usage-limit failover", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("reaches the crew when two moves are told at the same time", () =>
+    Effect.gen(function* () {
+      const [desk] = yield* makeMachines("desk");
+      yield* desk!.on(
+        Effect.gen(function* () {
+          yield* createThread("crew", { crew: jobFor("box", "first") });
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          // The read is slow enough for both to have the crew as it was.
+          const slow = ThreadManagement.ThreadManagementService.of({
+            ...threads,
+            getShellSnapshot: (options) =>
+              threads.getShellSnapshot(options).pipe(Effect.tap(() => Effect.sleep("1 second"))),
+          });
+          const tell = (from: string, to: string) =>
+            answerHere("peer/crew-repoint", {
+              from: ref("box", from),
+              to: ref("box", to),
+              brief: { name: "Ada", role: "Runs releases" },
+            }).pipe(Effect.provideService(ThreadManagement.ThreadManagementService, slow));
+          const both = yield* tell("first", "second").pipe(
+            Effect.zip(tell("second", "third"), { concurrent: true }),
+            Effect.forkChild,
+          );
+          yield* TestClock.adjust("3 seconds");
+          yield* Fiber.join(both);
+          assert.deepEqual((yield* shellOf("crew"))?.crew?.captain, ref("box", "third"));
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("does not wake a job again for what it waited on before", () =>
     Effect.gen(function* () {
       const [desk] = yield* makeMachines("desk");
@@ -212,6 +246,12 @@ describe("a usage-limit failover", () => {
           yield* round();
           assert.lengthOf(yield* told("waiting"), 1);
           // What a move takes along, to a new tab or to another machine.
+          assert.deepEqual((yield* shellOf("waiting"))?.crew, crew);
+          // The same jobs again are a new wait, which ends the same way.
+          yield* endRun("waiting", "Going on.");
+          yield* update("waiting", { crew: { ...crew, waitsOn: [ref("desk", "first")] } });
+          yield* round();
+          assert.lengthOf(yield* told("waiting"), 2);
           assert.deepEqual((yield* shellOf("waiting"))?.crew, crew);
           yield* endRun("waiting", "Going on.");
           const next = yield* failOver("waiting");
