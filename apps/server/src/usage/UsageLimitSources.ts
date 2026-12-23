@@ -12,6 +12,7 @@ import {
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+import { accountStanding } from "@t3tools/shared/accountChoice";
 import { hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -462,6 +463,29 @@ export function hubPoolResetAt(
     earliest = earliest === null ? recoversAt : Math.min(earliest, recoversAt);
   }
   return earliest === null ? null : DateTime.formatIso(DateTime.makeUnsafe(earliest));
+}
+
+/** Whether a read newer than `since` shows an account the hub routes the model to with room. */
+export function hubRouteOpen(
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  driver: ProviderDriverKind,
+  model: string | null,
+  since: number,
+  now: number,
+): boolean {
+  const routes = hubRoutes(sources, driver, model);
+  return sources
+    .flatMap((source) => source.accounts)
+    .filter(routes)
+    .some(
+      ({ usageLimits }) =>
+        !usageLimits.unavailable &&
+        usageLimits.windows.length > 0 &&
+        Date.parse(usageLimits.checkedAt) > since &&
+        // Fork: the rule for every account behind a hub. Another model's cooldown or a used-up
+        // extra-spend budget leaves room.
+        !accountStanding(usageLimits, now, model ?? undefined).limited,
+    );
 }
 
 export class UsageLimitResetFallback extends Context.Reference<{
