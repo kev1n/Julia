@@ -24,6 +24,8 @@ export const ThreadTriage = Schema.Struct({
   urgency: ThreadTriageLevel,
   importance: ThreadTriageLevel,
   stage: ThreadTriageStage,
+  /** What its agent asked and the user has not answered, in order. Any `kind`, so a later one still reads. */
+  needs: Schema.optional(Schema.Array(Schema.Struct({ kind: Schema.String, text: Schema.String }))),
 });
 export type ThreadTriage = typeof ThreadTriage.Type;
 

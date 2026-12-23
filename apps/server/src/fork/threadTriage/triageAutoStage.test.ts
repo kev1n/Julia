@@ -9,7 +9,9 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
@@ -149,14 +151,52 @@ describe("autoStageMove", () => {
     );
   });
 
-  it("keeps doing when the next run is already live", () => {
-    assert.isNull(toStage(shellWith({ activityRunStatus: "starting" }), "end"));
+  it("only stores what the run asked when the next one is already live", () => {
+    const asks = [{ kind: "money", text: "Approve it?" }];
+    const live = shellWith({
+      triage: { ...catalog("doing"), needs: [{ kind: "taste", text: "Blue or green?" }] },
+      activityRunStatus: "starting",
+    });
+    assert.deepEqual(autoStageMove(live, "end", asks), {
+      from: ["doing"],
+      to: "doing",
+      needs: asks,
+    });
+    assert.isNull(autoStageMove(live, "end", asks, true));
+    assert.isNull(autoStageMove(live, "end", []));
+    assert.isNull(autoStageMove(live, "end", null, true));
   });
 
   it("leaves done, waiting and shipping the agent set during the run", () => {
     for (const stage of ["done", "waiting", "shipping", "waiting_on_user"] as const) {
       assert.isNull(toStage(shellWith({ triage: catalog(stage) }), "end"));
     }
+  });
+
+  it("goes where the ended run's closing line says", () => {
+    const asks = [{ kind: "money", text: "Approve it?" }];
+    const working = [{ taskId: "child", kind: "subagent" } as const];
+    // An ask needs the user whatever the stage, and while the run's work goes on.
+    for (const stage of ["doing", "shipping", "done", "waiting", "waiting_on_user"] as const) {
+      const shell = shellWith({ triage: catalog(stage), pendingBackgroundTasks: working });
+      const move = autoStageMove(shell, "end", asks);
+      assert.deepEqual([move?.to, move?.needs], ["waiting_on_user", asks]);
+      assert.isTrue(move?.from.includes(stage));
+    }
+
+    // So does one that is still open. Once it is answered, that work keeps the thread in Doing.
+    const open = shellWith({
+      triage: { ...catalog("doing"), needs: asks },
+      pendingBackgroundTasks: working,
+    });
+    assert.deepEqual(autoStageMove(open, "end"), { from: ["doing"], to: "waiting_on_user" });
+    for (const move of [autoStageMove(open, "end", []), autoStageMove(open, "end", null, true)]) {
+      assert.deepEqual(move, { from: ["doing"], to: "doing", needs: [] });
+    }
+
+    assert.strictEqual(autoStageMove(shellWith({}), "end", [])?.to, "done");
+    assert.isNull(autoStageMove(shellWith({ pendingBackgroundTasks: working }), "end", []));
+    assert.isNull(autoStageMove(shellWith({ triage: catalog("shipping") }), "end", []));
   });
 
   it("never touches an uncataloged, archived, settled or snoozed thread", () => {
@@ -172,6 +212,7 @@ describe("autoStageMove", () => {
         assert.isNull(toStage(shellWith({ triage: catalog("done"), ...patch }), edge));
         assert.isNull(toStage(shellWith(patch), edge));
       }
+      assert.isNull(autoStageMove(shellWith(patch), "end", [{ kind: "money", text: "Approve?" }]));
     }
   });
 });
@@ -217,11 +258,114 @@ it.layer(layerTest)("automatic triage stage", (it) => {
         }),
       ),
     );
-  const runOf = (threadId: ThreadId, id: string) => ({
-    id: RunId.make(id),
-    threadId,
-    userMessageId: MessageId.make(`message:${id}`),
-  });
+  const runOf = (threadId: ThreadId, id: string) =>
+    ({
+      id: RunId.make(id),
+      threadId,
+      userMessageId: MessageId.make(`message:${id}`),
+    }) as OrchestrationV2Run;
+  type Sender = Pick<
+    OrchestrationV2ConversationMessage,
+    "createdBy" | "creationSource" | "scheduledTaskId"
+  >;
+  const user: Sender = { createdBy: "user", creationSource: "web" };
+  const wakeUp: Sender = { createdBy: "agent", creationSource: "provider" };
+  /** Stores a message as of now, past the orchestrator. */
+  const storeMessage = (
+    threadId: ThreadId,
+    message: Pick<
+      OrchestrationV2ConversationMessage,
+      "id" | "text" | "createdBy" | "creationSource"
+    > &
+      Partial<OrchestrationV2ConversationMessage>,
+  ) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make(`stored:${message.id}`),
+            type: "message.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              threadId,
+              runId: null,
+              nodeId: null,
+              role: "user",
+              attachments: [],
+              streaming: false,
+              createdAt: now,
+              updatedAt: now,
+              ...message,
+            },
+          },
+        ],
+      });
+    });
+  const storeRun = (run: OrchestrationV2Run) =>
+    Effect.gen(function* () {
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make(`${run.status}:${run.id}`),
+            type: "run.updated",
+            threadId: run.threadId,
+            runId: run.id,
+            occurredAt: yield* DateTime.now,
+            payload: run,
+          },
+        ],
+      });
+      return run;
+    });
+  /** A run that `id` started, a minute after the one before, stored as its events leave it. */
+  const liveRun = (threadId: ThreadId, id: string, sender = user) =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust("1 minute");
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const messageId = MessageId.make(`prompt:${threadId}:${id}`);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`send:${threadId}:${id}`),
+        threadId,
+        messageId,
+        text: id,
+        attachments: [],
+        modelSelection: { instanceId, model: "test-model" },
+        dispatchMode: { type: "start_immediately" },
+        ...sender,
+      });
+      const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      const run = runs.find((candidate) => candidate.userMessageId === messageId)!;
+      return yield* storeRun({ ...run, status: "running", startedAt: run.requestedAt });
+    });
+  /** The run a second later, when it has answered `reply`. */
+  const endRun = (
+    run: OrchestrationV2Run,
+    reply: string,
+    status: OrchestrationV2Run["status"] = "completed",
+  ) =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust("1 second");
+      yield* storeMessage(run.threadId, {
+        id: MessageId.make(`reply:${run.id}`),
+        runId: run.id,
+        role: "assistant",
+        text: reply,
+        ...wakeUp,
+      });
+      return yield* storeRun({ ...run, status, completedAt: yield* DateTime.now });
+    });
+  const endedRun = (
+    threadId: ThreadId,
+    id: string,
+    reply: string,
+    sender = user,
+    status?: OrchestrationV2Run["status"],
+  ) => liveRun(threadId, id, sender).pipe(Effect.flatMap((run) => endRun(run, reply, status)));
+  const ask = { kind: "money", text: "Approve $20 for the new plan?" };
+  const askingReply = `Ready.\n\nNeeds you (${ask.kind}): ${ask.text}`;
 
   it.effect(
     "moves a done thread to doing and back to waiting_on_user without moving updatedAt",
@@ -240,6 +384,109 @@ it.layer(layerTest)("automatic triage stage", (it) => {
         assert.deepEqual(after?.triage, catalog("waiting_on_user"));
         assert.deepEqual(after?.updatedAt, before?.updatedAt);
       }),
+  );
+
+  it.effect("an ask stays through runs the user did not start", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("auto-stage-ask");
+      yield* createThread(threadId, catalog("doing"));
+      yield* applyAutoTriage(yield* endedRun(threadId, "asks", askingReply), "end");
+      const asked = { ...catalog("waiting_on_user"), needs: [ask] };
+      assert.deepEqual((yield* readShell(threadId))?.triage, asked);
+
+      const server: Sender = { createdBy: "agent", creationSource: "server" };
+      const agent: Sender = { createdBy: "agent", creationSource: "mcp" };
+      const schedule: Sender = { ...user, scheduledTaskId: ScheduledTaskId.make("task") };
+      for (const [id, sender, status, reply] of [
+        ["wake-up", wakeUp, "completed", "Still running."],
+        // Only a completed run's reply says how things stand.
+        ["helper", server, "failed", "Nothing needed from you."],
+        ["agent", agent, "cancelled", "Nothing needed from you."],
+        ["schedule", schedule, "interrupted", "Nothing needed from you."],
+      ] as const) {
+        const run = yield* endedRun(threadId, id, reply, sender, status);
+        yield* applyAutoTriage(run, "start");
+        assert.deepEqual((yield* readShell(threadId))?.triage, { ...asked, stage: "doing" }, id);
+        yield* applyAutoTriage(run, "end");
+        assert.deepEqual((yield* readShell(threadId))?.triage, asked, id);
+      }
+    }),
+  );
+
+  it.effect("an ask is kept when the next run is already live as its own ends", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("auto-stage-next-live");
+      yield* createThread(threadId, catalog("doing"));
+      const asking = yield* endedRun(threadId, "asks", askingReply);
+      const woken = yield* liveRun(threadId, "wake-up", wakeUp);
+      yield* applyAutoTriage(asking, "end");
+      yield* applyAutoTriage(woken, "start");
+      assert.deepEqual((yield* readShell(threadId))?.triage, { ...catalog("doing"), needs: [ask] });
+      yield* applyAutoTriage(yield* endRun(woken, "Still running."), "end");
+      assert.deepEqual((yield* readShell(threadId))?.triage, {
+        ...catalog("waiting_on_user"),
+        needs: [ask],
+      });
+
+      // The user has written since the run ended.
+      const answered = ThreadId.make("auto-stage-next-typed");
+      yield* createThread(answered, catalog("doing"));
+      const answeredRun = yield* endedRun(answered, "asks", askingReply);
+      yield* liveRun(answered, "answer");
+      yield* applyAutoTriage(answeredRun, "end");
+      assert.deepEqual((yield* readShell(answered))?.triage, catalog("doing"));
+    }),
+  );
+
+  it.effect("the user's own message clears what the thread asked", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("auto-stage-answered");
+      yield* createThread(threadId, catalog("doing"));
+      yield* applyAutoTriage(yield* endedRun(threadId, "asks", askingReply), "end");
+      yield* applyAutoTriage(yield* endedRun(threadId, "answer", askingReply), "start");
+      assert.deepEqual((yield* readShell(threadId))?.triage, { ...catalog("doing"), needs: [] });
+
+      // Typed while a run the user did not start is going, it clears the ask once that run ends.
+      yield* applyAutoTriage(yield* endedRun(threadId, "asks-again", askingReply), "end");
+      const woken = yield* liveRun(threadId, "wake-up", wakeUp);
+      yield* storeMessage(threadId, { id: MessageId.make("steer"), text: "Approved.", ...user });
+      yield* applyAutoTriage(woken, "start");
+      assert.deepEqual((yield* readShell(threadId))?.triage?.needs, [ask]);
+      yield* applyAutoTriage(yield* endRun(woken, "Still running."), "end");
+      assert.deepEqual((yield* readShell(threadId))?.triage, {
+        ...catalog("waiting_on_user"),
+        needs: [],
+      });
+    }),
+  );
+
+  it.effect("a late update of an older run does not bring its asks back", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("auto-stage-late-update");
+      yield* createThread(threadId, catalog("doing"));
+      const older = yield* endedRun(threadId, "older", askingReply);
+      const newer = yield* endedRun(threadId, "newer", "Paid.\n\nNothing needed from you.");
+
+      yield* applyAutoTriage(newer, "end");
+      yield* applyAutoTriage(older, "end");
+
+      assert.deepEqual((yield* readShell(threadId))?.triage, catalog("done"));
+    }),
+  );
+
+  it.effect("settling and archiving keep what the thread asked", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("auto-stage-kept-asks");
+      yield* createThread(threadId, catalog("doing"));
+      yield* applyAutoTriage(yield* endedRun(threadId, "asks", askingReply), "end");
+
+      for (const type of ["thread.settle", "thread.archive"] as const) {
+        yield* orchestrator.dispatch({ type, commandId: CommandId.make(type), threadId });
+        const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
+        assert.deepEqual(thread.triage?.needs, [ask]);
+      }
+    }),
   );
 
   it.effect("ends in doing when the next run starts right after one ends", () =>
@@ -316,32 +563,13 @@ it.layer(layerTest)("automatic triage stage", (it) => {
       const threadId = ThreadId.make("auto-stage-idle-compaction");
       yield* createThread(threadId, catalog("done"));
       const run = runOf(threadId, "compact");
-      // Stored directly: the orchestrator drops an idle /compact this thread is not eligible for.
-      const now = yield* DateTime.now;
-      yield* (yield* EventSink.EventSinkV2).write({
-        events: [
-          {
-            id: EventId.make("idle-compaction-message"),
-            type: "message.updated",
-            threadId,
-            occurredAt: now,
-            payload: {
-              id: run.userMessageId,
-              threadId,
-              runId: null,
-              nodeId: null,
-              role: "user",
-              text: IDLE_COMPACTION_TEXT,
-              attachments: [],
-              streaming: false,
-              createdBy: "agent",
-              creationSource: "server",
-              idleCompaction: "beforeCacheExpires",
-              createdAt: now,
-              updatedAt: now,
-            },
-          },
-        ],
+      // The orchestrator would drop an idle /compact this thread is not eligible for.
+      yield* storeMessage(threadId, {
+        id: run.userMessageId,
+        text: IDLE_COMPACTION_TEXT,
+        createdBy: "agent",
+        creationSource: "server",
+        idleCompaction: "beforeCacheExpires",
       });
 
       yield* applyAutoTriage(run, "start");
@@ -397,6 +625,7 @@ describe("run event listeners", () => {
               } as never),
             ),
           ),
+          Layer.provide(layerDatabase),
         ),
       );
       const waited = yield* Deferred.await(seen).pipe(Effect.timeout("1 minute"), Effect.forkChild);

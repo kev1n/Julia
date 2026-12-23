@@ -156,8 +156,10 @@ import {
   resolveThreadListProviderStack,
   layoutThreadListRowMenuActions,
   threadListRowAccessibilityLabel,
+  type ThreadListItem,
   type ThreadListStatus,
 } from "./threadList";
+import { ThreadAskLine } from "../../fork/ThreadAskLine";
 import { QueuedMessageIcon } from "./queued-message-icon";
 import { shouldFadeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
@@ -1377,6 +1379,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       row. More than one adds a tab count and a tab picker to the menu. */
   readonly tabs?: ReadonlyArray<EnvironmentThreadShell>;
   readonly variant: ThreadListVariant;
+  /** Fork: what the thread asks, on a line under its title (fork/ThreadAskLine.tsx). */
+  readonly asks?: ThreadListItem["asks"];
   readonly hasQueuedMessages?: boolean;
   readonly snoozed?: boolean;
   readonly pinned?: boolean;
@@ -1599,7 +1603,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         : null;
   const baseAccessibilityLabel = threadListRowAccessibilityLabel(
     {
-      title: thread.title,
+      title: props.asks ? `${thread.title}, ${props.asks[0]?.text}` : thread.title, // Fork
       variant,
       woke: !pendingSync && showsWoke,
       statusLabel: pendingSync ? undefined : (statusLabel?.label ?? undefined),
@@ -2338,6 +2342,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       providerSurfaceColor: rowAppearance.providerIconSurfaceColor,
     },
   };
+  const askLine = props.asks ? ( // Fork
+    <ThreadAskLine asks={props.asks} textClassName={rowItemContent.tone.text} />
+  ) : null;
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
   const hasTopTrailing = Boolean(
@@ -2465,7 +2472,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             query={props.searchQuery ?? ""}
             selected={selected}
           />
-        ) : null
+        ) : (
+          askLine
+        )
       }
     />
   );
@@ -2708,6 +2717,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         ) : null}
         {folderTrailing}
       </View>
+      {askLine ? (
+        <View className={cn("-mt-2 pb-2", sidebarPane ? "pr-3 pl-13" : "pr-5 pl-16")}>
+          {askLine}
+        </View>
+      ) : null}
     </RowPressable>
   );
 
@@ -2889,6 +2903,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                 selected={selected}
               />
             ) : null}
+            {askLine}
           </View>
           {pinnedRow ? (
             <SymbolView

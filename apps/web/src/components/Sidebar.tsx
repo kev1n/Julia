@@ -129,6 +129,7 @@ import {
   stripTriageOf,
   threadTriageGroup,
   threadTriageRank,
+  waitingAsks,
 } from "@t3tools/client-runtime/state/thread-triage-order";
 import { SidebarStageHeader } from "../fork/threadTriage/SidebarStageHeader";
 import {
@@ -2658,6 +2659,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             composerDraftHasUserContent(store.draftsByThreadKey[draftKey])),
       ),
   );
+  // Fork: only the lists with stage headings show what a thread asks (fork/threadTriage).
+  const rowAsks = (thread: EnvironmentThreadShell, section: SidebarSection) =>
+    section === "active" && projectFolders === null ? waitingAsks(rowTriageOf(thread)) : undefined;
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (section: SidebarSection): SidebarListItem[] => {
       const grouped = projectSections[section]!;
@@ -2668,6 +2672,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         projectKey: projectKeyByThreadProject.get(`${thread.environmentId}:${thread.projectId}`),
         triageRank: threadTriageRank(rowTriageOf(thread)),
         triageStage: threadTriageGroup(rowTriageOf(thread)),
+        hasAsk: rowAsks(thread, section) !== undefined,
       });
       if (section === "pinned") return threadsForSection("pinned").map(row);
       return [
@@ -4388,6 +4393,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       return {
                         thread,
                         triage: rowTriageOf(thread) ?? null,
+                        asks: rowAsks(thread, section),
                         variant: folderRow
                           ? folderRowsMultiline
                             ? ("folder-multiline" as const)
@@ -4482,6 +4488,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       return {
                         session,
                         triage: rowTriageOf(thread) ?? null,
+                        asks: rowAsks(thread, section),
                         dimmed: dimmed(section, projectKeyByThreadProject.get(projectKey)),
                         dropVerb:
                           dragState?.activeKey === threadKey

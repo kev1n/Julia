@@ -47,6 +47,13 @@ const LEVEL_RANK: Record<ThreadTriageLevel, number> = { high: 0, medium: 1, low:
 export const threadTriageGroup = (triage: Triaged): ThreadTriageGroup =>
   triage?.stage ?? "uncataloged";
 
+/**
+ * What a thread in Waiting on you asks. In another stage the asks are only kept, as while a run
+ * the user did not start is working. The thread's own array, so an unchanged row keeps it.
+ */
+export const waitingAsks = (triage: Triaged) =>
+  triage?.stage === "waiting_on_user" && triage.needs?.length ? triage.needs : undefined;
+
 /** Lower lists first. Threads of equal rank keep their order, which the user may drag. */
 export function threadTriageRank(triage: Triaged): number {
   const group = GROUP_RANK[threadTriageGroup(triage)] * 9;

@@ -273,6 +273,8 @@ export type SidebarListItem =
       /** Fork: its catalog's rank and stage (fork/threadTriage). */
       readonly triageRank?: number | undefined;
       readonly triageStage?: ThreadTriageGroup | undefined;
+      /** Fork: it shows what it asks on a second line (fork/threadTriage). */
+      readonly hasAsk?: boolean;
     }
   | {
       /** A thread group's heading. Its members follow it. */

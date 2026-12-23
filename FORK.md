@@ -511,26 +511,56 @@ with the same key, so it installs over the old one and keeps the pairings.
 `apps/mobile/src/fork/threadListStages.ts`). Each top-level thread's agent catalogs it with
 `t3_thread_triage`: urgency and importance (high, medium, low) and a stage (Waiting on you,
 Doing, Shipping, Done, or Waiting: nothing to do until time passes and the agent checks back, as
-while a metric collects or a deploy soaks; Waiting on you is for what needs the user). T3's own agent instructions, which every provider gets with the T3 tools,
-ask for it on a thread's first turn and again before a turn ends on Done, Shipping or Waiting.
-The server moves the stage itself (owner decision, 2026-12-18; `triageAutoStage.ts`): when a run
-starts on a cataloged thread that is Waiting on you, Done or Waiting, it moves to Doing; when a run
-that started ends (completed, failed, interrupted or cancelled; a queued run cancelled before it
-started does not count) and the thread is still Doing, it moves to
-Waiting on you, unless the next run is already live or the run left work that holds the thread as
-the sidebar's Working does (a subagent, a background task, an awaited command, Monitor or pull
-request watch). Any other stage, urgency and importance stay the agent's; uncataloged, archived,
-settled and snoozed threads are left alone, as are the runs of T3's own idle compaction. A move
-rides `thread.metadata.update` as `triageStageMove` (from stages, to stage), which the
-orchestrator applies only while the stage is still one it moves from, keeping the agent's levels,
-so a catalog the agent records meanwhile wins. Each move is keyed to its run and edge, so a
-replayed event changes nothing. The catalog rides the
-existing `thread.metadata.update` command and `thread.metadata-updated` event, stored in the
-thread's JSON (no migration) without counting as activity, and shows in `t3_thread_list` and
-`t3_thread_read`. When a completed run leaves a thread the user started in the app (web, desktop
-or phone; top level, not delegated, not from a scheduled task, not settled or snoozed) still
-uncataloged, the server records that it asked (`triageNudgedAt`) and queues one short message
-asking the agent to catalog it, once per thread.
+while a metric collects or a deploy soaks; Waiting on you is for what needs the user). T3's own
+agent instructions, which every provider gets with the T3 tools, ask for it on a thread's first
+turn, and ask that the last reply of every turn ends with a closing line: `Needs you (<kind>):
+<sentence>` for each open ask, else `Nothing needed from you.` The agent calls the tool again only
+for Shipping or Waiting.
+
+The server moves the stage itself (owner decision, 2026-12-18; `triageAutoStage.ts`). When a run
+starts on a cataloged thread that is Waiting on you, Done or Waiting, it moves to Doing. When a run
+that started ends and the next one is not already live:
+
+- It completed and its last reply ends in asks (`closingLine.ts`): Waiting on you, from any stage,
+  even while work the run started goes on.
+- It completed and nothing is needed: Done, if the thread is still Doing.
+- Neither, or it failed, was interrupted or was cancelled (a queued run cancelled before it started
+  does not count): Waiting on you, if the thread is still Doing.
+
+The last two wait while the run left work that holds the thread as the sidebar's Working does (a
+subagent, a background task, an awaited command, Monitor or pull request watch), unless an ask is
+still open. Any other stage, urgency and importance stay the agent's; uncataloged, archived, settled
+and snoozed threads are left alone, as are the runs of T3's own idle compaction.
+
+When the next run is already live, as when a wake-up follows at once, an end leaves the stage to
+that run. It only stores what its closing line asks, if the user has typed nothing since it ended.
+
+The asks are stored with the catalog (`needs`, each a kind and a sentence, both plain text) and stay
+until the user writes: a prompt the user typed (as `threadLength.ts` counts them) clears them when
+it starts a run, or at the end of the run it was sent into. A run started by a wake-up, a helper's
+result, a pull request watch, a schedule or another agent keeps them: the thread is in Doing, where
+the lists show no ask, and shows it again if that run ends without a closing line. A closing line
+replaces them, `t3_thread_triage` clears them, and settling and archiving keep them.
+
+A move rides `thread.metadata.update` as `triageStageMove` (from stages, to stage, and the asks when
+they change), which the orchestrator applies only while the stage is still one it moves from,
+keeping the agent's levels, so a catalog the agent records meanwhile wins. Each move is keyed to its
+run and edge, so a replayed event changes nothing, and an end is ignored if the thread's latest run
+has ended after it.
+The catalog rides the existing `thread.metadata.update` command and `thread.metadata-updated`
+event, stored in the thread's JSON (no migration) without counting as activity, and shows in
+`t3_thread_list` and `t3_thread_read`. When a completed run leaves a thread the user started in the
+app (web, desktop or phone; top level, not delegated, not from a scheduled task, not settled or
+snoozed) still uncataloged, the server records that it asked (`triageNudgedAt`) and queues one short
+message asking the agent to catalog it, once per thread.
+
+Long threads go wrong more often, so at every 25th prompt the user typed in one the server queues a
+message asking the agent to split it into a new thread per open outcome (`threadLength.ts`). It
+numbers the prompts from the web, desktop and phone apps, not scheduled ones, `/compact` or Resume,
+and asks when the run that answered a multiple of 25 completes, whoever created the thread; never in
+a subagent, delegated or side thread, one a scheduled task started, or one that is settled, archived
+or snoozed. A thread that is long already is asked at its next multiple. The message's id carries
+the multiple, so each is asked once.
 
 The open threads (not Pins, Working, Snoozed or Settled) list by stage, Waiting on you, Doing,
 Shipping, Done, Uncataloged, then Waiting (below Uncataloged: owner decision, 2026-12-18), each
@@ -550,6 +580,11 @@ Old threads are not backfilled; they stay Uncataloged until their agent next cat
 On the web sidebar each cataloged row carries two small bars left of its title: the first one's
 height is the urgency, colored by it (red, amber, grey), the second one's is the importance;
 screen readers hear both ("High urgency, low importance"). Uncataloged rows show none.
+Under Waiting on you, and nowhere else, a row whose thread asked something shows the first ask on a
+muted line under its title, cut to one line, with `+1` or more when there are others (web, desktop
+and phone; a chat with several tabs shows the tab its stage comes from). On the web and desktop the
+hover card of a row shows every ask in full, first under the title. Such a thread leaves the Working
+shelf even while work it started goes on, as one with an open question does.
 
 **Agents know about chat tabs** (`packages/shared/src/chatStrip.ts`). For agents every chat tab is a
 thread of its own. When a thread has several, `t3_thread_read` (and `t3_fleet_thread_read`, which
@@ -852,19 +887,24 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `apps/web/src/components/settings/SettingsPanels.tsx`: so is the privacy policy row's.
 - `packages/contracts/src/threadTriage.ts` (new), `index.ts`: the catalog's schema.
 - `packages/contracts/src/orchestrationV2.ts`: `triage` and `triageNudgedAt` on the thread (and its
-  JSON form), `triage` on the shell and its patch, both on `thread.metadata.update`;
+  JSON form), `triage` on the shell and its patch, both and `triageStageMove` on
+  `thread.metadata.update`;
   `orchestrationV2ShellWire.ts`: `triage` kept on the wire; `orchestratorMcp.ts`: `triage` on the
   MCP thread list item and detail.
 - `apps/server/src/orchestration-v2/Orchestrator.ts`: `thread.metadata.update` stores both without
-  moving `updatedAt`; `ProjectionStore.ts`: copies `triage` onto shells;
+  moving `updatedAt`, and a stage move keeps the asks unless it brings its own;
+  `ProjectionStore.ts`: copies `triage` onto shells;
   `apps/server/src/mcp/OrchestratorMcpService.ts`: lists and reads it.
 - `apps/server/src/mcp/McpHttpServer.ts`: registers `t3_thread_triage`;
-  `apps/server/src/orchestration-v2/runtimeLayer.ts`: registers the nudge;
+  `apps/server/src/orchestration-v2/runtimeLayer.ts`: registers the nudge, the stage moves and the
+  request to split;
   `packages/shared/src/t3McpToolPresentation.ts`: the tool's label.
-- `packages/provider-core/src/server/orchestrationInstructions.ts`: the bullet asking for it;
+- `packages/provider-core/src/server/orchestrationInstructions.ts`: the bullet asking for it and for
+  the closing line;
   `apps/server/src/provider/agentContextBudget.json`: the measured sizes.
 - `packages/client-runtime/src/state/threadTriageOrder.ts` (new), `package.json` (its export),
-  `models.ts` (`triage` on client shells), `threadList.ts` (open threads in stage order).
+  `models.ts` (`triage` on client shells), `threadList.ts` (open threads in stage order),
+  `threadInbox.ts` (a thread that asks something leaves Working); test in `threadInbox.test.ts`.
 - `apps/web/src/components/Sidebar.tsx`: stage headings inside each project folder of Active,
   drop renumbering within one rank; `Sidebar.logic.ts`: the `stage-header` marker and its id,
   rank fields on list items, and the drop check; `Sidebar.drag.ts`: keeps stage headings above
@@ -872,11 +912,16 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `Sidebar.tsx` also hides a collapsed stage group's rows and toggles it, and hands each row its
   catalog; `sidebar/SidebarThreadRow.tsx` and `sidebar/SidebarTabSessionRow.tsx` (a row of several
   chat tabs, marked by its most pressing tab): draw `fork/threadTriage/TriageMarker.tsx` on the row;
-  `Sidebar.browser.test.tsx`: the tabbed row's marker.
+  `Sidebar.browser.test.tsx`: the tabbed row's marker. The same two rows draw the first ask under
+  the title and all of them in their hover card (`fork/threadTriage/AskLine.tsx`); `Sidebar.tsx`
+  decides which rows ask, and `Sidebar.logic.ts` keeps it on the list item, since the row is a line
+  taller.
 - `apps/mobile/src/features/threads/threadList.ts`: stage order and `list-stage` headings;
   `useThreadList.ts`, `apps/mobile/src/features/home/useThreadListActions.ts`: moves within one
   rank; `threadSidebarGroups.ts`: stage headings inside each project; `ThreadNavigationSidebar.tsx`,
   `apps/mobile/src/features/home/HomeScreen.tsx`: draw the headings and collapse stage groups.
+  `threadList.ts`: what a row asks, passed on by both screens to `thread-list-items.tsx`, which
+  draws `apps/mobile/src/fork/ThreadAskLine.tsx` under the title.
 - `apps/web/src/components/Sidebar.tsx`: rows memoized again, a sortable context that holds an idle
   strategy between drags, the row layout from its own hook, a stable rename handler, and the open
   thread's key only on its own row, so a sidebar render leaves other rows alone;

@@ -1,7 +1,8 @@
 /**
  * Fork: the server keeps a cataloged thread's stage in step with its runs. A run starting moves
- * it to Doing; a run ending with nothing left running moves it to Waiting on you. Urgency and
- * importance stay the agent's. See FORK.md "Thread triage".
+ * it to Doing; a run ending moves it where its reply's closing line says, to Waiting on you with
+ * the asks or to Done, and without that line to Waiting on you. An ask stays until the user writes.
+ * Urgency and importance stay the agent's. See FORK.md "Thread triage".
  */
 import {
   CommandId,
@@ -13,17 +14,25 @@ import {
   type ThreadTriageStage,
 } from "@t3tools/contracts";
 import {
+  SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  subagentResultForRun,
+} from "@t3tools/provider-core/server/subagentProjection";
+import {
   backgroundWorkHoldsCompletion,
   monitorHoldsWakeCompletion,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as KeepAwake from "../../background/KeepAwake.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../../serverActivation.ts";
+import { closingNeeds, type ThreadNeed } from "./closingLine.ts";
+import { isTypedPrompt } from "./threadLength.ts";
 
 export type RunEdge = "start" | "end";
 
@@ -61,16 +70,23 @@ export function runEdge(
 export type StageMove = {
   readonly from: ReadonlyArray<ThreadTriageStage>;
   readonly to: ThreadTriageStage;
+  readonly needs?: ReadonlyArray<ThreadNeed>;
 };
 
-const START_MOVE: StageMove = { from: ["waiting_on_user", "done", "waiting"], to: "doing" };
-const END_MOVE: StageMove = { from: ["doing"], to: "waiting_on_user" };
+const START_MOVES_FROM: ReadonlyArray<ThreadTriageStage> = ["waiting_on_user", "done", "waiting"];
 
 /**
- * The stage move a run's start or end asks for, or null to leave the thread alone. The
- * orchestrator applies it only if the stage is still one of `from` when the command lands.
+ * What a run's start or end does to the thread's stage and to what it asks, or null to leave both
+ * alone. `closing` is what the ended run's reply asks, null when it does not say. `answered` is
+ * whether the user wrote since the thread asked. The orchestrator applies the move only while the
+ * stage is still the one read here, and keeps the asks when the move has none.
  */
-export function autoStageMove(shell: OrchestrationV2ThreadShell, edge: RunEdge): StageMove | null {
+export function autoStageMove(
+  shell: OrchestrationV2ThreadShell,
+  edge: RunEdge,
+  closing: ReadonlyArray<ThreadNeed> | null = null,
+  answered = false,
+): StageMove | null {
   const triage = shell.triage;
   if (
     triage == null ||
@@ -81,28 +97,94 @@ export function autoStageMove(shell: OrchestrationV2ThreadShell, edge: RunEdge):
   ) {
     return null;
   }
-  if (edge === "start") return START_MOVE.from.includes(triage.stage) ? START_MOVE : null;
-  // Left alone when the agent cataloged another stage during the run, when the next run is
-  // already live, or when the run left work running that holds the thread as the sidebar does.
-  if (
-    triage.stage !== "doing" ||
-    shell.activityRunStatus != null ||
-    backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []) ||
-    monitorHoldsWakeCompletion(shell)
-  ) {
-    return null;
+  const { stage } = triage;
+  if (edge === "end" && shell.activityRunStatus != null) {
+    // The next run is already live, and its end decides the stage. This one only adds what it asks.
+    return closing?.length && !answered ? { from: [stage], to: stage, needs: closing } : null;
   }
-  return END_MOVE;
+  const before = triage.needs ?? [];
+  // An ask stays until the user writes or a reply says how things stand.
+  const after = closing ?? (answered ? [] : before);
+  let to = stage;
+  if (edge === "start") {
+    if (START_MOVES_FROM.includes(stage)) to = "doing";
+  } else if (after.length > 0) {
+    // The answer is needed whatever the stage, and while work the run left is still running.
+    to = "waiting_on_user";
+  } else if (
+    // Any other stage is the agent's choice, and work the run left running holds the thread in
+    // Doing as it does in the sidebar.
+    stage === "doing" &&
+    !backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []) &&
+    !monitorHoldsWakeCompletion(shell)
+  ) {
+    to = closing === null ? "waiting_on_user" : "done";
+  }
+  const replaces = after !== before && after.length + before.length > 0;
+  if (to === stage && !replaces) return null;
+  return { from: [stage], to, ...(replaces && { needs: after }) };
 }
 
+/** What the completed run's last reply asks of the user; null when it does not say. */
+const readNeeds = Effect.fn("fork.threadTriage.readNeeds")(function* (
+  projectId: OrchestrationV2ThreadShell["projectId"],
+  run: OrchestrationV2Run,
+) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const records = yield* threads.getProjectThreadRecords(
+    { projectId, threadId: run.threadId },
+    ["messages", "turnItems"],
+    {
+      messageRoles: ["assistant"],
+      messageRunIds: [run.id],
+      turnItemRunId: run.id,
+      turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+    },
+  );
+  return closingNeeds(subagentResultForRun({ ...records, providerTurns: [] }, run).text);
+});
+
+/** Whether the user typed the run's own prompt or, given a time, any in the thread since then. */
+const userTyped = Effect.fn("fork.threadTriage.userTyped")(function* (
+  run: OrchestrationV2Run,
+  since: DateTime.Utc | null,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const written =
+    since === null
+      ? sql`message_id = ${run.userMessageId}`
+      : sql`thread_id = ${run.threadId} AND created_at >= ${DateTime.formatIso(since)}`;
+  const typed = yield* sql`
+    SELECT 1 FROM orchestration_v2_projection_messages
+    WHERE ${written} AND ${isTypedPrompt(sql)}
+    LIMIT 1
+  `;
+  return typed.length > 0;
+});
+
 export const applyAutoTriage = Effect.fn("fork.threadTriage.autoStage")(function* (
-  run: Pick<OrchestrationV2Run, "id" | "threadId" | "userMessageId">,
+  run: OrchestrationV2Run,
   edge: RunEdge,
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const shell = yield* threads.getThreadShell(run.threadId);
-  if (shell === null) return;
-  const move = autoStageMove(shell, edge);
+  if (shell?.triage == null) return;
+  // An ended run is updated again, as when a task it delegated reports. Once a later run has
+  // ended, what its reply says is past.
+  if (
+    edge === "end" &&
+    run.completedAt != null &&
+    shell.latestRunCompletedAt != null &&
+    DateTime.isGreaterThan(shell.latestRunCompletedAt, run.completedAt)
+  ) {
+    return;
+  }
+  const closing =
+    edge === "end" && run.status === "completed" ? yield* readNeeds(shell.projectId, run) : null;
+  // What this run asks dates from its end. An ask that was open before is older than its start.
+  const since = edge === "start" ? null : closing?.length ? run.completedAt : run.startedAt;
+  const answered = (closing ?? shell.triage.needs)?.length ? yield* userTyped(run, since) : false;
+  const move = autoStageMove(shell, edge, closing, answered);
   if (move === null) return;
   // T3's own idle compaction is no work of the agent's, starting or ending.
   const { messages } = yield* threads.getProjectThreadRecords(
@@ -130,7 +212,6 @@ const isRunEvent = (event: OrchestrationV2DomainEvent): event is RunEvent =>
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const threads = yield* ThreadManagement.ThreadManagementService;
     // One stream in event order, so a run's end is applied before the next run's start.
     const started = new Set<RunId>();
     yield* forkParked(
@@ -146,7 +227,6 @@ export const layer = Layer.effectDiscard(
           return edge === null
             ? Effect.void
             : applyAutoTriage(event.payload, edge).pipe(
-                Effect.provideService(ThreadManagement.ThreadManagementService, threads),
                 Effect.catchCause((cause) =>
                   Effect.logWarning("fork.thread-triage.auto-stage-failed", { cause }),
                 ),

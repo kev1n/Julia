@@ -97,6 +97,7 @@ import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { TriageMarker } from "../../fork/threadTriage/TriageMarker";
+import { ASK_ROW_CLASS_NAME, AskLine, AskList } from "../../fork/threadTriage/AskLine";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
@@ -368,6 +369,7 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
+        <AskList triage={thread.triage} />
         {projectDisplayName ? (
           <div className="flex min-w-0 items-center gap-2">
             {project ? (
@@ -831,6 +833,8 @@ type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   // Fork: the row's catalog, null when uncataloged (fork/threadTriage).
   triage?: ThreadTriage | null;
+  // Fork: what a slim row in "Waiting on you" asks, on a second line (fork/threadTriage).
+  asks?: ThreadTriage["needs"];
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's top and bottom line items under it.
   variant: "card" | "slim" | "folder" | "folder-multiline";
@@ -1825,6 +1829,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         className={cn(
           "list-none transition-opacity duration-150 motion-reduce:transition-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
           metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
+          props.asks && "[contain-intrinsic-size:auto_--spacing(13.5)]",
           props.dimmed && !props.dragPreview && "opacity-30",
           sortable?.isDragging && "relative z-20",
         )}
@@ -1846,6 +1851,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
+              aria-description={props.asks?.[0]?.text}
               aria-current={accessibility.current}
               data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}
               aria-busy={isRegeneratingTitle || undefined}
@@ -1854,6 +1860,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 multiline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 pr-2.5 pl-7",
+                props.asks && ASK_ROW_CLASS_NAME,
                 // Lines titles up with the folder name, past its chevron and icon.
                 inFolder && "ps-9",
               )}
@@ -2083,6 +2090,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {props.sweepAction !== null ? dragDestination : null}
           </div>
           {multiline ? metaLine : null}
+          <AskLine asks={props.asks} />
         </ThreadHoverCardTrigger>
         {childRows}
       </li>

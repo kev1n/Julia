@@ -6319,7 +6319,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.triageStageMove !== undefined &&
             thread.triage != null &&
             command.triageStageMove.from.includes(thread.triage.stage)
-              ? { triage: { ...thread.triage, stage: command.triageStageMove.to } }
+              ? {
+                  triage: {
+                    ...thread.triage,
+                    stage: command.triageStageMove.to,
+                    ...(command.triageStageMove.needs && { needs: command.triageStageMove.needs }),
+                  },
+                }
               : {}),
             ...(command.triageNudgedAt === undefined
               ? {}
