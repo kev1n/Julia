@@ -711,6 +711,38 @@ closed job without an outcome (`crewRules.ts`).
   it leads to; only Enter or the button sends it.
 - The phone (`apps/mobile/src/fork/captains/`) shows the same chat and the same Needs you.
 
+**Outside pages** (`fork/pages/` in `apps/server/src`, `apps/web/src` and `apps/mobile/src`,
+`apps/desktop/src/fork/outsidePages.ts`, `packages/client-runtime/src/state/forkPages.ts`). The user's
+own web apps, one row each under Needs you, in the command palette and on the phone's home screen, open
+over the whole main area at `/pages/<id>`. Each stays where it is served. Machines name them in
+`fork-pages.json` (Configuration); a page several machines name is shown once. `fork.listPages` gives
+the list to signed-in clients; no agent tool or instruction mentions it.
+
+- Address: the page's own, plus `shell=none` (draw no frame of your own), `appearance=light|dark` and
+  `theme=`, URL-encoded JSON of plain colours under `background`, `foreground`, `card`,
+  `card-foreground`, `popover`, `popover-foreground`, `muted`, `muted-foreground`, `accent`,
+  `accent-foreground`, `border`, `input`, `ring`, `primary`, `primary-foreground`, `secondary` and
+  `secondary-foreground`, and of `radius` and `font-sans`.
+- Message: `{type: "host-theme", appearance, theme}` as a `message` event of `window`, after each load
+  and when the theme changes, so what is typed stays. In a browser it is a `postMessage` from the app's
+  origin to the page's exact origin. In the desktop app and on the phone the app runs a script in the
+  page that dispatches a `MessageEvent` with `origin: "t3code://app"` and no `source`.
+- The page's side: let the app's origin frame it (`frame-ancestors`, no `X-Frame-Options`), and send no
+  `Cross-Origin-Resource-Policy: same-origin`, which reads as unreachable. In a browser a login cookie
+  needs the page on the app's own site, or `SameSite=None; Secure`. A link that leaves the page's
+  origin needs `target="_blank"` there, since a browser lets no app catch another site's links; the
+  desktop app and the phone catch them all.
+- Desktop: a `<webview>` in the partition `persist:fork-pages`, which holds the login. The partition is
+  no Browser profile (`isBrowserPartition` is false), gets no preload and never the Browser's debugger.
+  Three rules keep it from agents, and an update must keep them: `DesktopWindow.ts` skips
+  `prepareWebview` for it, `Manager.ts` refuses to register it as a tab, and `CdpRelay.ts` refuses an
+  agent's own tab every `Target.*` command about another target, since Chromium's debugger would
+  otherwise list the page and attach to it. The cookies on disk are protected by file permissions only
+  (Keychain), so an agent with a shell on that same computer could read them.
+- Links between pages stay in the window (the app hands their origins to the main process); any other
+  opens in the default browser, a sign-in on another origin too. Pages get clipboard and
+  notifications, and no other permission.
+
 **Agents know about chat tabs** (`packages/shared/src/chatStrip.ts`). For agents every chat tab is a
 thread of its own. When a thread has several, `t3_thread_read` (and `t3_fleet_thread_read`, which
 uses the same service) lists them all on its first page, last used first: id, title, status, when
@@ -813,6 +845,11 @@ branch and the rest of the message are still checked.
   "link"?, "askedAt"?, "captain"?}]}`; `answer` reads `{"id", "optionId"?, "text"?}` from stdin and
   exits 0 once it is taken. The server runs them as its own user, so only that user may write the
   file. Without it there are none.
+- `fork-pages.json`: the user's own web apps (Outside pages), in the order of their rows:
+  `[{"id": "mail", "label": "Mail", "icon": "mail", "url": "https://tools.example.com/mail"}]`. `icon`
+  is `mail`, `users`, `shop` or `banknotes`; any other, or none, gets a plain window. A page whose
+  address is not http or https is left out. Clients notice a change within a minute. Without the file
+  there are none.
 - `fork-thread-history.json` (mode 600): offloading settled threads.
   `{"store": "azure-keyvault", "keyVault": "<vault name>", "secret": "<secret name>"}`, the same on
   every machine. Put it on every machine before the first deploy that uses it if any thread was
@@ -1069,6 +1106,15 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `auth/RpcAuthorization.ts`, `observability/RpcInstrumentation.ts`: the ask RPCs;
   `provider/agentContextBudget.json`: the measured size. Tests in `ThreadHandoff.test.ts`,
   `PeerForwarding.test.ts`, `toolkits/project/handlers.test.ts` and `OrchestratorMcpService.test.ts`.
+- Outside pages: `packages/contracts/src/forkPages.ts` (new), `index.ts`, `rpc.ts`, `ipc.ts`
+  (`setOutsidePageOrigins`); `packages/client-runtime/package.json` (the export); `ws.ts`,
+  `auth/RpcAuthorization.ts` and `observability/RpcInstrumentation.ts` in `apps/server/src/`: the RPC;
+  in `apps/web/src/`, `components/CommandPalette.tsx`: the pages, `components/sidebar/mainAppLocation.ts`:
+  a page is no place Back leads to, `routes/_chat.pages.$pageId.tsx` (new), `routeTree.gen.ts`;
+  in `apps/desktop/src/`, `window/DesktopWindow.ts`, `preview/Manager.ts` and `preview/CdpRelay.ts`: the
+  partition's rules, `preload.ts`, `ipc/channels.ts` and `ipc/DesktopIpcHandlers.ts`: the origins; tests
+  in `DesktopWindow.test.ts`, `Manager.test.ts` and `CdpRelay.test.ts`; in `apps/mobile/src/`,
+  `Stack.tsx`: the screen, `components/ui/AppSymbol.android.tsx`: three icons; the translations of both.
 - `packages/provider-core/src/server/ProviderAdapter.ts` (`crewInstructions` on the runtime policy),
   `runtimeInstructions.ts` (adds it to the block) and `orchestrationInstructions.ts` (takes it off an
   echoed prompt); `packages/shared/src/t3McpToolPresentation.ts`: the tools' labels;
