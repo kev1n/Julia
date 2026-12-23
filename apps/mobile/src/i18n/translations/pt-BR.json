@@ -14565,5 +14565,8 @@
   "7c5a3071fb7d9f14": "Nada precisa de você",
   "77c66060c64338f3": "Sua resposta não foi enviada",
   "cc1757e88a8e6d3a": "Tem uma pergunta para você",
-  "17f925b37b929c9f": "Aguarda sua aprovação"
+  "17f925b37b929c9f": "Aguarda sua aprovação",
+  "7c8c001471954ea0": "Mais",
+  "baa9c5f39dc08b57": ["Não foi possível carregar ", ["page"], "."],
+  "a8cc38d872948f7b": "Nenhuma das suas máquinas tem esta página."
 }

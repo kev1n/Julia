@@ -14626,5 +14626,8 @@
   "7c5a3071fb7d9f14": "Rien ne vous attend",
   "77c66060c64338f3": "Votre réponse n’a pas été envoyée",
   "cc1757e88a8e6d3a": "A une question pour vous",
-  "17f925b37b929c9f": "Attend votre approbation"
+  "17f925b37b929c9f": "Attend votre approbation",
+  "7c8c001471954ea0": "Plus",
+  "baa9c5f39dc08b57": ["Impossible de charger ", ["page"], "."],
+  "a8cc38d872948f7b": "Aucune de vos machines n’a cette page."
 }
