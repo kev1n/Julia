@@ -739,6 +739,9 @@ the list to signed-in clients; no agent tool or instruction mentions it.
   agent's own tab every `Target.*` command about another target, since Chromium's debugger would
   otherwise list the page and attach to it. The cookies on disk are protected by file permissions only
   (Keychain), so an agent with a shell on that same computer could read them.
+- Way back: there is no toolbar. The row of the open page loads it from its own address again. In the
+  desktop app the user's Back shortcut and the mouse's back button go back in the page first, and in
+  the app once the page has no way back.
 - Links between pages stay in the window (the app hands their origins to the main process); any other
   opens in the default browser, a sign-in on another origin too. Pages get clipboard and
   notifications, and no other permission.
@@ -1107,12 +1110,12 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `provider/agentContextBudget.json`: the measured size. Tests in `ThreadHandoff.test.ts`,
   `PeerForwarding.test.ts`, `toolkits/project/handlers.test.ts` and `OrchestratorMcpService.test.ts`.
 - Outside pages: `packages/contracts/src/forkPages.ts` (new), `index.ts`, `rpc.ts`, `ipc.ts`
-  (`setOutsidePageOrigins`); `packages/client-runtime/package.json` (the export); `ws.ts`,
+  (`setOutsidePages`); `packages/client-runtime/package.json` (the export); `ws.ts`,
   `auth/RpcAuthorization.ts` and `observability/RpcInstrumentation.ts` in `apps/server/src/`: the RPC;
   in `apps/web/src/`, `components/CommandPalette.tsx`: the pages, `components/sidebar/mainAppLocation.ts`:
   a page is no place Back leads to, `routes/_chat.pages.$pageId.tsx` (new), `routeTree.gen.ts`;
   in `apps/desktop/src/`, `window/DesktopWindow.ts`, `preview/Manager.ts` and `preview/CdpRelay.ts`: the
-  partition's rules, `preload.ts`, `ipc/channels.ts` and `ipc/DesktopIpcHandlers.ts`: the origins; tests
+  partition's rules, `preload.ts`, `ipc/channels.ts` and `ipc/DesktopIpcHandlers.ts`: `setOutsidePages`; tests
   in `DesktopWindow.test.ts`, `Manager.test.ts` and `CdpRelay.test.ts`; in `apps/mobile/src/`,
   `Stack.tsx`: the screen, `components/ui/AppSymbol.android.tsx`: three icons; the translations of both.
 - `packages/provider-core/src/server/ProviderAdapter.ts` (`crewInstructions` on the runtime policy),

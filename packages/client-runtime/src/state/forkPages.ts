@@ -23,7 +23,7 @@ export interface OutsidePages {
 }
 
 /** Several machines may name the same page; the first one's word counts. */
-export function mergePages(lists: ReadonlyArray<ForkPages | null>): OutsidePages {
+function mergePages(lists: ReadonlyArray<ForkPages | null>): OutsidePages {
   const pages = new Map<string, ForkPage>();
   for (const list of lists) {
     for (const page of list?.pages ?? []) if (!pages.has(page.id)) pages.set(page.id, page);

@@ -14,6 +14,7 @@ import "./OutsidePage";
 import { PageWebview } from "./PageFrame";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { setAppearanceMode } from "~/hooks/useTheme";
+import { isMacPlatform } from "~/lib/utils";
 import { getRouter } from "~/router";
 import { captainsScene } from "../../../test/captainsScene";
 import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
@@ -82,6 +83,12 @@ it("gives each page a row under Needs you, in the order of the file", async () =
   await vi.waitFor(() => expect(app.router.state.location.pathname).toBe("/pages/mail"));
   await expect.element(row("Mail")).toHaveAttribute("data-active", "true");
   await expect.element(row("Payouts")).not.toHaveAttribute("data-active", "true");
+
+  // Wherever the page went, its own row leads back to its start.
+  const wandered = frame();
+  await userEvent.click(row("Mail"));
+  await vi.waitFor(() => expect(frame()).not.toBe(wandered));
+  expect(new URL(frame().src).pathname).toBe("/mail");
 });
 
 it("hands the page the theme in its address and a later one without a reload", async () => {
@@ -127,12 +134,17 @@ it("shows a desktop page once it has loaded, and tells it the theme", async () =
   const view = screen.container.querySelector("webview")!;
   expect(view.getAttribute("partition")).toBe("persist:fork-pages");
   const executeJavaScript = vi.fn<(code: string) => Promise<unknown>>(async () => undefined);
-  Object.assign(view, { executeJavaScript });
+  const history = { canGoBack: vi.fn(() => true), goBack: vi.fn() };
+  Object.assign(view, { executeJavaScript, ...history });
   // Electron sends both in one go.
   view.dispatchEvent(new Event("did-finish-load"));
   view.dispatchEvent(new Event("did-stop-loading"));
   await vi.waitFor(() => expect(getComputedStyle(view).opacity).toBe("1"));
   expect(onFailed).not.toHaveBeenCalled();
+
+  const back = isMacPlatform(navigator.platform) ? "{Meta>}[[{/Meta}" : "{Control>}[[{/Control}";
+  await userEvent.keyboard(back);
+  expect(history.goBack).toHaveBeenCalledTimes(1);
 
   // The code runs only in a page of the right origin, which this one is not.
   const code = executeJavaScript.mock.calls[0]![0];

@@ -4,6 +4,8 @@
  * agent can drive may ever hold one of these pages: the Browser's code refuses what
  * `isOutsidePage` knows.
  */
+import { DesktopOutsidePages } from "@t3tools/contracts";
+import { matchesKeybindingShortcut } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -11,7 +13,7 @@ import * as Schema from "effect/Schema";
 import * as Electron from "electron";
 
 import { parseWebExternalUrl } from "../electron/ElectronShell.ts";
-import { SET_OUTSIDE_PAGE_ORIGINS_CHANNEL } from "../ipc/channels.ts";
+import { SET_OUTSIDE_PAGES_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 
 /** Must equal PARTITION in apps/web/src/fork/pages/PageFrame.tsx. */
@@ -30,16 +32,18 @@ const webOrigin = (url: string | undefined): string | null =>
   });
 
 let origins: ReadonlySet<string> = new Set();
+let backShortcuts: DesktopOutsidePages["backShortcuts"] = [];
 /** Set once the first page was attached. */
 let pagesSession: Electron.Session | null = null;
 
-export const setOutsidePageOrigins = DesktopIpc.makeIpcMethod({
-  channel: SET_OUTSIDE_PAGE_ORIGINS_CHANNEL,
-  payload: Schema.Array(Schema.String),
+export const setOutsidePages = DesktopIpc.makeIpcMethod({
+  channel: SET_OUTSIDE_PAGES_CHANNEL,
+  payload: DesktopOutsidePages,
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.outsidePages.setOrigins")((list) =>
+  handler: Effect.fn("desktop.ipc.outsidePages.set")((pages) =>
     Effect.sync(() => {
-      origins = new Set(list.map(webOrigin).filter((origin) => origin !== null));
+      origins = new Set(pages.origins.map(webOrigin).filter((origin) => origin !== null));
+      backShortcuts = pages.backShortcuts;
     }),
   ),
 });
@@ -88,9 +92,13 @@ export const reachesPastTab = (
   method !== "Target.detachFromTarget" &&
   !(method === "Target.getTargetInfo" && params?.["targetId"] === undefined);
 
-/** Keeps the page on the origins of the user's pages. Any other link goes to the default browser. */
-export function keepOnPages(
+/**
+ * Keeps the page on the origins of the user's pages; any other link goes to the default browser.
+ * Back, by key or mouse, goes back in the page first, and in the app once the page has no way back.
+ */
+export function prepareOutsidePage(
   contents: Electron.WebContents,
+  platform: NodeJS.Platform,
   openExternal: (url: string) => void,
 ): void {
   const staysHere = (url: string) => {
@@ -108,5 +116,29 @@ export function keepOnPages(
   contents.setWindowOpenHandler(({ url }) => {
     if (staysHere(url)) void contents.loadURL(url).catch(() => {});
     return { action: "deny" };
+  });
+  const history = contents.navigationHistory;
+  contents.on("before-input-event", (event, input) => {
+    if (input.type !== "keyDown") return;
+    const keys = {
+      key: input.key,
+      code: input.code,
+      metaKey: input.meta,
+      ctrlKey: input.control,
+      shiftKey: input.shift,
+      altKey: input.alt,
+    };
+    const matchPlatform = platform === "darwin" ? "MacIntel" : platform;
+    if (!backShortcuts.some((back) => matchesKeybindingShortcut(keys, back, matchPlatform))) return;
+    event.preventDefault();
+    if (history.canGoBack()) history.goBack();
+    else contents.hostWebContents?.navigationHistory.goBack();
+  });
+  contents.on("before-mouse-event", (event, mouse) => {
+    // Electron's typings omit the thumb buttons. Left alone, one goes back in the app.
+    const button: string | undefined = mouse.button;
+    if (button !== "back" || !history.canGoBack()) return;
+    event.preventDefault();
+    if (mouse.type === "mouseUp") history.goBack();
   });
 }

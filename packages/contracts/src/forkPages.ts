@@ -2,6 +2,7 @@
 import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { KeybindingShortcut } from "./keybindings.ts";
 
 export const ForkPage = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -19,3 +20,12 @@ export const ForkPages = Schema.Struct({
   error: Schema.optional(Schema.String),
 });
 export type ForkPages = typeof ForkPages.Type;
+
+/** What the desktop's main process needs to know about the pages it shows. */
+export const DesktopOutsidePages = Schema.Struct({
+  /** Links between these stay in the window. */
+  origins: Schema.Array(Schema.String),
+  /** The user's keys for Back, which a page with the keyboard would keep to itself. */
+  backShortcuts: Schema.Array(KeybindingShortcut),
+});
+export type DesktopOutsidePages = typeof DesktopOutsidePages.Type;

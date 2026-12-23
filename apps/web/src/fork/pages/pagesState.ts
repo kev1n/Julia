@@ -1,4 +1,5 @@
 import { createForkPagesAtom } from "@t3tools/client-runtime/state/fork-pages";
+import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { environmentSummaries } from "../../state/presentation";
@@ -8,3 +9,6 @@ export const pagesAtom = createForkPagesAtom(
   connectionAtomRuntime,
   environmentSummaries.environmentIdsAtom,
 );
+
+/** Counts the loads of the open page from its own address; raising it starts a new one. */
+export const pageLoadsAtom = Atom.make(0);

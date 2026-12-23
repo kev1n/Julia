@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { DesktopSnapShotId } from "@t3tools/contracts";
+import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -48,7 +49,7 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { QUIT_SHORTCUT_CHANNEL, SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
-import { OUTSIDE_PAGES_PARTITION, setOutsidePageOrigins } from "../fork/outsidePages.ts";
+import { OUTSIDE_PAGES_PARTITION, setOutsidePages } from "../fork/outsidePages.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import { QUIT_HOLD_DURATION_MS } from "./QuitHold.ts";
 import {
@@ -924,16 +925,28 @@ describe("DesktopWindow", () => {
         });
         assert.deepEqual(granted, ["clipboard-read", "notifications"]);
 
-        yield* setOutsidePageOrigins.handler([
-          "https://tools.example.com",
-          "https://money.example.com",
-        ]);
-        const listeners = new Map<string, (event: unknown) => void>();
+        yield* setOutsidePages.handler({
+          origins: ["https://tools.example.com", "https://money.example.com"],
+          backShortcuts: [parseKeybindingShortcut("mod+[")],
+        });
+        const listeners = new Map<string, Array<(event: unknown, input?: unknown) => void>>();
+        const emit = (name: string, event: unknown, input?: unknown) => {
+          for (const listener of listeners.get(name) ?? []) listener(event, input);
+        };
         let openWindow: (details: { url: string }) => unknown = () => null;
         const loadURL = vi.fn(async () => {});
+        let canGoBack = true;
+        const wentBack: string[] = [];
         const guest = {
           session,
-          on: (name: string, listener: (event: unknown) => void) => listeners.set(name, listener),
+          navigationHistory: {
+            canGoBack: () => canGoBack,
+            goBack: () => wentBack.push("page"),
+          },
+          hostWebContents: { navigationHistory: { goBack: () => wentBack.push("app") } },
+          isFocused: () => false,
+          on: (name: string, listener: (event: unknown) => void) =>
+            listeners.set(name, [...(listeners.get(name) ?? []), listener]),
           setWindowOpenHandler: (handler: typeof openWindow) => (openWindow = handler),
           loadURL,
         } as unknown as Electron.WebContents;
@@ -944,7 +957,7 @@ describe("DesktopWindow", () => {
 
         const stays = (name: string, url: string) => {
           const preventDefault = vi.fn();
-          listeners.get(name)!({ url, isMainFrame: true, preventDefault });
+          emit(name, { url, isMainFrame: true, preventDefault });
           return preventDefault.mock.calls.length === 0;
         };
         for (const name of ["will-navigate", "will-redirect"]) {
@@ -953,6 +966,29 @@ describe("DesktopWindow", () => {
           assert.isFalse(stays(name, `https://other.example.com/${name}`));
           assert.isFalse(stays(name, "file:///etc/hosts"));
         }
+        const pressBack = () => {
+          const preventDefault = vi.fn();
+          const key = { key: "[", code: "BracketLeft", meta: true, control: false };
+          emit(
+            "before-input-event",
+            { preventDefault },
+            { type: "keyDown", ...key, shift: false, alt: false },
+          );
+          emit("before-mouse-event", { preventDefault }, { type: "mouseDown", button: "back" });
+          emit("before-mouse-event", { preventDefault }, { type: "mouseUp", button: "back" });
+          emit(
+            "before-input-event",
+            { preventDefault },
+            { type: "keyDown", key: "[", code: "BracketLeft" },
+          );
+          return preventDefault.mock.calls.length;
+        };
+        assert.equal(pressBack(), 3);
+        assert.deepEqual(wentBack, ["page", "page"]);
+        canGoBack = false;
+        // Electron itself takes a thumb button that is left alone back in the app.
+        assert.equal(pressBack(), 1);
+        assert.deepEqual(wentBack, ["page", "page", "app"]);
         assert.deepEqual(openWindow({ url: "https://money.example.com/new" }), { action: "deny" });
         assert.deepEqual(openWindow({ url: "https://other.example.com/new" }), { action: "deny" });
         assert.deepEqual(loadURL.mock.calls as unknown, [["https://money.example.com/new"]]);

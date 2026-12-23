@@ -821,8 +821,9 @@ export const make = Effect.gen(function* () {
       installContextMenu(window, contents, true);
       // The Browser's preparation gives agents a way in.
       if (OutsidePages.isOutsidePage(contents)) {
-        OutsidePages.keepOnPages(
+        OutsidePages.prepareOutsidePage(
           contents,
+          environment.platform,
           (url) => void runPromise(electronShell.openExternal(url)),
         );
         return;

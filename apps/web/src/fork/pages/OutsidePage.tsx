@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react";
 import { useEffect, useState } from "react";
 
@@ -6,8 +6,10 @@ import { Button } from "../../components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "../../components/ui/empty";
 import { SidebarInset } from "../../components/ui/sidebar";
 import { isElectron } from "../../env";
+import { effectiveShortcutsForCommand } from "../../keybindings";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import { PageIframe, PageWebview } from "./PageFrame";
-import { pagesAtom } from "./pagesState";
+import { pageLoadsAtom, pagesAtom } from "./pagesState";
 
 /** Keeps the page clear of the sidebar button and the window's own controls, where there are any. */
 function ControlsStrip() {
@@ -21,17 +23,21 @@ export function OutsidePage({ pageId }: { readonly pageId: string }) {
   const gt = useGT();
   const { pages, error, loading } = useAtomValue(pagesAtom);
   const page = pages.find(({ id }) => id === pageId);
-  const [attempt, setAttempt] = useState(0);
-  const [failedAttempt, setFailedAttempt] = useState<string | null>(null);
-  const frameKey = page ? `${attempt} ${page.id} ${page.url}` : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the desktop's main process decides which links stay in the window
+  const [loads, setLoads] = useAtom(pageLoadsAtom);
+  const [failedLoad, setFailedLoad] = useState<string | null>(null);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const frameKey = page ? `${loads} ${page.id} ${page.url}` : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the desktop's main process decides which links stay in the window, and hears a page's keys
   useEffect(() => {
-    void window.desktopBridge?.setOutsidePageOrigins?.(pages.map(({ url }) => new URL(url).origin));
-  }, [pages]);
+    void window.desktopBridge?.setOutsidePages?.({
+      origins: pages.map(({ url }) => new URL(url).origin),
+      backShortcuts: effectiveShortcutsForCommand(keybindings, "navigation.back"),
+    });
+  }, [keybindings, pages]);
 
   const Frame = isElectron ? PageWebview : PageIframe;
   const problem = page
-    ? failedAttempt === frameKey
+    ? failedLoad === frameKey
       ? gt`${{ page: page.label }} could not be loaded.`
       : null
     : loading
@@ -49,7 +55,7 @@ export function OutsidePage({ pageId }: { readonly pageId: string }) {
             </EmptyHeader>
             {page ? (
               <EmptyContent>
-                <Button variant="outline" onClick={() => setAttempt((count) => count + 1)}>
+                <Button variant="outline" onClick={() => setLoads((count) => count + 1)}>
                   <T>Try again</T>
                 </Button>
               </EmptyContent>
@@ -60,7 +66,7 @@ export function OutsidePage({ pageId }: { readonly pageId: string }) {
             key={frameKey}
             url={page.url}
             label={page.label}
-            onFailed={() => setFailedAttempt(frameKey)}
+            onFailed={() => setFailedLoad(frameKey)}
           />
         ) : null}
       </div>

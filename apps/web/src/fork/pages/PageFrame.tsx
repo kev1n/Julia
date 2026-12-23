@@ -7,6 +7,7 @@ import {
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { registerCommands } from "../../shortcuts/dispatcher";
 import { onPageLookChange, readPageLook } from "./pageLook";
 
 interface PageFrameProps {
@@ -65,13 +66,18 @@ export function PageIframe({ url, label, onFailed }: PageFrameProps) {
   );
 }
 
+type PageView = HTMLElementTagNameMap["webview"] & {
+  readonly canGoBack: () => boolean;
+  readonly goBack: () => void;
+};
+
 /** Must equal OUTSIDE_PAGES_PARTITION in apps/desktop/src/fork/outsidePages.ts, or it is refused. */
 const PARTITION = "persist:fork-pages";
 
 /** The desktop app's own origin is no web site, so a page in an iframe there would lose its login. */
 export function PageWebview({ url, label, onFailed }: PageFrameProps) {
   const src = useFirstAddress(url);
-  const viewRef = useRef<HTMLElementTagNameMap["webview"] | null>(null);
+  const viewRef = useRef<PageView | null>(null);
   const [ready, setReady] = useState(false);
   // Electron reports the end of a load twice in a row, before React renders the first.
   const finishedRef = useRef(false);
@@ -103,11 +109,25 @@ export function PageWebview({ url, label, onFailed }: PageFrameProps) {
     const onFinish = () => finished();
     const onStop = () => stopped();
     const onGone = () => failed();
+    // While the app has the keyboard; the desktop hears it while the page does (outsidePages.ts).
+    const unregister = registerCommands(
+      {
+        "navigation.back": (event) => {
+          if (!finishedRef.current || !view.canGoBack()) return false;
+          event.preventDefault();
+          event.stopPropagation();
+          view.goBack();
+          return true;
+        },
+      },
+      { capture: true },
+    );
     view.addEventListener("did-fail-load", onFail);
     view.addEventListener("did-finish-load", onFinish);
     view.addEventListener("did-stop-loading", onStop);
     view.addEventListener("render-process-gone", onGone);
     return () => {
+      unregister();
       view.removeEventListener("did-fail-load", onFail);
       view.removeEventListener("did-finish-load", onFinish);
       view.removeEventListener("did-stop-loading", onStop);
@@ -117,7 +137,7 @@ export function PageWebview({ url, label, onFailed }: PageFrameProps) {
   return (
     <webview
       ref={(node: HTMLElement | null) => {
-        viewRef.current = node as HTMLElementTagNameMap["webview"] | null;
+        viewRef.current = node as PageView | null;
       }}
       // Electron asks the main process about a new window only with this set (outsidePages.ts).
       {...({ allowpopups: "true" } as unknown as { readonly allowpopups?: boolean })}
