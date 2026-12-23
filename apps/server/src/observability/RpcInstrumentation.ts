@@ -234,6 +234,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.forkAnswerThreadAsk]: "orchestration",
   [WS_METHODS.forkListOutsideAsks]: "orchestration",
   [WS_METHODS.forkAnswerOutsideAsk]: "orchestration",
+  [WS_METHODS.forkListPages]: "orchestration",
   [WS_METHODS.assetsCreateUrl]: "workspace",
   [WS_METHODS.assetsPersistChatAttachments]: "orchestration",
   [WS_METHODS.attachmentsCreateUploadUrl]: "workspace",

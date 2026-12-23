@@ -279,6 +279,8 @@ import {
   sourceControlHostIcon,
 } from "./CommandPaletteAddProject";
 import { openCaptainDialog } from "../fork/captains/captainActions";
+import { PageIcon } from "../fork/pages/PageIcon";
+import { pagesAtom } from "../fork/pages/pagesState";
 import { useCommandPaletteThreadActions } from "./CommandPaletteThreadActions";
 import {
   CommandPaletteThreadQueryContext,
@@ -694,6 +696,7 @@ function OpenCommandPaletteDialog(props: {
       )
     : null;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const outsidePages = useAtomValue(pagesAtom).pages;
   const activeThreadHasSubagents = useThreadHasSubagents(
     activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
   );
@@ -2185,6 +2188,18 @@ function OpenCommandPaletteDialog(props: {
       icon: <UserPlusIcon className={ITEM_ICON_CLASS} />,
       run: async () => openCaptainDialog(null),
     },
+  );
+  actionItems.push(
+    ...outsidePages.map(({ id, icon, label }): CommandPaletteActionItem => ({
+      kind: "action",
+      value: `action:page:${id}`,
+      searchTerms: [label],
+      title: label,
+      icon: <PageIcon name={icon} className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/pages/$pageId", params: { pageId: id } });
+      },
+    })),
   );
   if (activeThread?.captain) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);

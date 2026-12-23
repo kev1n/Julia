@@ -159,6 +159,7 @@ import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNo
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
 import { CrewScreen } from "./fork/captains/CrewScreen";
 import { NeedsYouScreen } from "./fork/captains/NeedsYouScreen";
+import { OutsidePageScreen } from "./fork/pages/OutsidePageScreen";
 import { SettingsLabsRouteScreen } from "./features/settings/ThreadSettingsSections";
 import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
 import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
@@ -695,6 +696,12 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: NeedsYouScreen,
       linking: "needs-you",
       options: pageRoute(),
+    }),
+    // Fork: fork/pages.
+    OutsidePage: createNativeStackScreen({
+      screen: OutsidePageScreen,
+      linking: "pages/:pageId",
+      options: pageRoute({ header: "none" }),
     }),
     CaptainCrew: createNativeStackScreen({
       screen: CrewScreen,

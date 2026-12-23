@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { DesktopSnapShotId } from "@t3tools/contracts";
+import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -17,6 +18,7 @@ vi.mock("electron", async (importOriginal) => ({
   session: {
     fromPartition: vi.fn(() => ({
       getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/1.2.3"),
+      setPermissionCheckHandler: vi.fn(),
       setPermissionRequestHandler: vi.fn(),
       setUserAgent: vi.fn(),
     })),
@@ -47,6 +49,7 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { QUIT_SHORTCUT_CHANNEL, SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
+import { OUTSIDE_PAGES_PARTITION, setOutsidePages } from "../fork/outsidePages.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import { QUIT_HOLD_DURATION_MS } from "./QuitHold.ts";
 import {
@@ -243,6 +246,7 @@ function layerTest(input: {
   readonly beforeMainWindowBoundsUpdate?: (
     bounds: DesktopAppSettings.DesktopWindowBounds,
   ) => Effect.Effect<void>;
+  readonly preparedWebviews?: Electron.WebContents[];
   readonly setPreviewMainWindow?: (window: Electron.BrowserWindow) => Effect.Effect<void>;
   readonly destroyAll?: Effect.Effect<void>;
   readonly onWindowCreate?: Effect.Effect<void>;
@@ -377,7 +381,8 @@ function layerTest(input: {
         Layer.mock(PreviewManager.PreviewManager)({
           getBrowserSession: () => Effect.succeed({} as Electron.Session),
           setMainWindow: input.setPreviewMainWindow ?? (() => Effect.void),
-          prepareWebview: () => Effect.void,
+          prepareWebview: (contents) =>
+            Effect.sync(() => void input.preparedWebviews?.push(contents)),
           isBrowserPartition: (partition) => partition.startsWith("persist:t3code-preview-"),
           getBrowserPartition: () => Effect.succeed("persist:t3code-preview-test"),
           reapplyZoom: () =>
@@ -849,6 +854,152 @@ describe("DesktopWindow", () => {
           );
         }).pipe(Effect.provide(layer));
       }),
+  );
+
+  it.effect("gives outside pages a partition of their own, without a way in for the Browser", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const openedExternalUrls: unknown[] = [];
+      const preparedWebviews: Electron.WebContents[] = [];
+      const fromPartition = vi.mocked(Electron.session.fromPartition);
+      fromPartition.mockClear();
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        openedExternalUrls,
+        preparedWebviews,
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const attach = (partition: string, src: string) => {
+          const preventDefault = vi.fn();
+          const webPreferences: Electron.WebPreferences = {
+            preload: "/repo/elsewhere/other.cjs",
+            nodeIntegration: true,
+          };
+          fakeWindow.webContentsListeners.get("will-attach-webview")!(
+            { preventDefault },
+            webPreferences,
+            { partition, src },
+          );
+          return { allowed: preventDefault.mock.calls.length === 0, webPreferences };
+        };
+
+        for (const [partition, src] of [
+          [OUTSIDE_PAGES_PARTITION, "file:///etc/hosts"],
+          [OUTSIDE_PAGES_PARTITION, "javascript:alert(1)"],
+          [OUTSIDE_PAGES_PARTITION, ""],
+          [`${OUTSIDE_PAGES_PARTITION}-2`, "https://tools.example.com/mail"],
+          ["fork-pages", "https://tools.example.com/mail"],
+        ] as const) {
+          assert.isFalse(attach(partition, src).allowed, `${partition} ${src}`);
+        }
+        const { allowed, webPreferences } = attach(
+          OUTSIDE_PAGES_PARTITION,
+          "https://tools.example.com/mail",
+        );
+        assert.isTrue(allowed);
+        assert.deepEqual(webPreferences, {
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          nodeIntegrationInSubFrames: false,
+        });
+
+        assert.deepEqual(fromPartition.mock.calls, [[OUTSIDE_PAGES_PARTITION]]);
+        const session = fromPartition.mock.results[0]!.value as Electron.Session;
+        const answer = vi.mocked(session.setPermissionRequestHandler).mock.calls[0]![0]!;
+        const granted = [
+          "clipboard-read",
+          "notifications",
+          "media",
+          "geolocation",
+          "openExternal",
+        ].filter((permission) => {
+          let allow = false;
+          answer({} as never, permission as never, (value) => (allow = value), {} as never);
+          return allow;
+        });
+        assert.deepEqual(granted, ["clipboard-read", "notifications"]);
+
+        yield* setOutsidePages.handler({
+          origins: ["https://tools.example.com", "https://money.example.com"],
+          backShortcuts: [parseKeybindingShortcut("mod+[")],
+        });
+        const listeners = new Map<string, Array<(event: unknown, input?: unknown) => void>>();
+        const emit = (name: string, event: unknown, input?: unknown) => {
+          for (const listener of listeners.get(name) ?? []) listener(event, input);
+        };
+        let openWindow: (details: { url: string }) => unknown = () => null;
+        const loadURL = vi.fn(async () => {});
+        let canGoBack = true;
+        const wentBack: string[] = [];
+        const guest = {
+          session,
+          navigationHistory: {
+            canGoBack: () => canGoBack,
+            goBack: () => wentBack.push("page"),
+          },
+          hostWebContents: { navigationHistory: { goBack: () => wentBack.push("app") } },
+          isFocused: () => false,
+          on: (name: string, listener: (event: unknown) => void) =>
+            listeners.set(name, [...(listeners.get(name) ?? []), listener]),
+          setWindowOpenHandler: (handler: typeof openWindow) => (openWindow = handler),
+          loadURL,
+        } as unknown as Electron.WebContents;
+        for (const [name, listener] of vi.mocked(fakeWindow.window.webContents.on).mock.calls) {
+          if ((name as string) === "did-attach-webview") listener({} as never, guest as never);
+        }
+        assert.deepEqual(preparedWebviews, []);
+
+        const stays = (name: string, url: string) => {
+          const preventDefault = vi.fn();
+          emit(name, { url, isMainFrame: true, preventDefault });
+          return preventDefault.mock.calls.length === 0;
+        };
+        for (const name of ["will-navigate", "will-redirect"]) {
+          assert.isTrue(stays(name, "https://tools.example.com/mail/2"));
+          assert.isTrue(stays(name, "https://money.example.com/payouts"));
+          assert.isFalse(stays(name, `https://other.example.com/${name}`));
+          assert.isFalse(stays(name, "file:///etc/hosts"));
+        }
+        const pressBack = () => {
+          const preventDefault = vi.fn();
+          const key = { key: "[", code: "BracketLeft", meta: true, control: false };
+          emit(
+            "before-input-event",
+            { preventDefault },
+            { type: "keyDown", ...key, shift: false, alt: false },
+          );
+          emit("before-mouse-event", { preventDefault }, { type: "mouseDown", button: "back" });
+          emit("before-mouse-event", { preventDefault }, { type: "mouseUp", button: "back" });
+          emit(
+            "before-input-event",
+            { preventDefault },
+            { type: "keyDown", key: "[", code: "BracketLeft" },
+          );
+          return preventDefault.mock.calls.length;
+        };
+        assert.equal(pressBack(), 3);
+        assert.deepEqual(wentBack, ["page", "page"]);
+        canGoBack = false;
+        // Electron itself takes a thumb button that is left alone back in the app.
+        assert.equal(pressBack(), 1);
+        assert.deepEqual(wentBack, ["page", "page", "app"]);
+        assert.deepEqual(openWindow({ url: "https://money.example.com/new" }), { action: "deny" });
+        assert.deepEqual(openWindow({ url: "https://other.example.com/new" }), { action: "deny" });
+        assert.deepEqual(loadURL.mock.calls as unknown, [["https://money.example.com/new"]]);
+        yield* Effect.promise(() => Promise.resolve());
+        assert.deepEqual(openedExternalUrls, [
+          "https://other.example.com/will-navigate",
+          "https://other.example.com/will-redirect",
+          "https://other.example.com/new",
+        ]);
+      }).pipe(Effect.provide(layer));
+    }),
   );
 
   it.effect("opens safe off-origin renderer navigations in the system browser", () =>

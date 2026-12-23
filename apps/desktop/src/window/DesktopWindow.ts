@@ -49,6 +49,7 @@ import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as OutsidePages from "../fork/outsidePages.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
@@ -661,6 +662,10 @@ export const make = Effect.gen(function* () {
       void trackHostComposition(window.webContents).catch(() => {});
     });
     window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+      if (params.partition === OutsidePages.OUTSIDE_PAGES_PARTITION) {
+        if (!OutsidePages.allowOutsidePage(webPreferences, params.src)) event.preventDefault();
+        return;
+      }
       if (
         typeof params.partition !== "string" ||
         !previewManager.isBrowserPartition(params.partition)
@@ -814,6 +819,15 @@ export const make = Effect.gen(function* () {
     installContextMenu(window, window.webContents);
     window.webContents.on("did-attach-webview", (_event, contents) => {
       installContextMenu(window, contents, true);
+      // The Browser's preparation gives agents a way in.
+      if (OutsidePages.isOutsidePage(contents)) {
+        OutsidePages.prepareOutsidePage(
+          contents,
+          environment.platform,
+          (url) => void runPromise(electronShell.openExternal(url)),
+        );
+        return;
+      }
       void runPromise(previewManager.prepareWebview(contents));
     });
 

@@ -52,6 +52,40 @@ describe("CDP relay", () => {
     });
   });
 
+  it("keeps a page session from finding or attaching to anything outside its tab", async () => {
+    const send = vi.fn(async () => ({}));
+    const written: Array<Record<string, unknown>> = [];
+    const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
+    const outward = [
+      { method: "Target.getTargets" },
+      { method: "Target.setDiscoverTargets", params: { discover: true } },
+      { method: "Target.getTargetInfo", params: { targetId: "OUTSIDE-PAGE" } },
+      { method: "Target.attachToTarget", params: { targetId: "OUTSIDE-PAGE", flatten: true } },
+      { method: "Target.closeTarget", params: { targetId: "OUTSIDE-PAGE" } },
+    ];
+    for (const sessionId of ["t3-preview-page", "iframe-session"]) {
+      for (const command of outward) {
+        relay.receive(JSON.stringify({ id: written.length + 1, sessionId, ...command }));
+        await settle();
+      }
+    }
+    expect(written.map((message) => "error" in message)).toEqual(Array(10).fill(true));
+    expect(send).not.toHaveBeenCalled();
+
+    // Playwright needs these for a page's own frames and workers.
+    const params = { autoAttach: true };
+    relay.receive(
+      JSON.stringify({
+        id: 1,
+        method: "Target.setAutoAttach",
+        params,
+        sessionId: "t3-preview-page",
+      }),
+    );
+    await settle();
+    expect(send.mock.calls).toEqual([["Target.setAutoAttach", params, undefined, undefined]]);
+  });
+
   it("forwards page commands to the tab and lets a slow one finish last", async () => {
     const pending: Array<() => void> = [];
     const send = vi.fn(

@@ -87,4 +87,5 @@ export * from "./clientRpcPermissions.ts";
 
 export * from "./readAloud.ts";
 export * from "./forkAsks.ts";
+export * from "./forkPages.ts";
 export * from "./forkThreadHistory.ts";

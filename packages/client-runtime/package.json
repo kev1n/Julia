@@ -576,6 +576,10 @@
       "types": "./src/state/forkAsks.ts",
       "default": "./src/state/forkAsks.ts"
     },
+    "./state/fork-pages": {
+      "types": "./src/state/forkPages.ts",
+      "default": "./src/state/forkPages.ts"
+    },
     "./state/thread-triage-order": {
       "types": "./src/state/threadTriageOrder.ts",
       "default": "./src/state/threadTriageOrder.ts"

@@ -232,6 +232,7 @@ import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodi
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as ForkAskSources from "./fork/captains/askSources.ts";
+import * as ForkPages from "./fork/pages/pages.ts";
 import * as ForkThreadAsk from "./fork/captains/threadAsk.ts";
 import * as ThreadHistory from "./fork/threadHistory/ThreadHistory.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
@@ -4384,6 +4385,8 @@ const layerWsRpc = (
             ForkAskSources.listOutsideAsks.pipe(Effect.provideContext(forkAskServices)),
           [WS_METHODS.forkAnswerOutsideAsk]: (input) =>
             ForkAskSources.answerOutsideAsk(input).pipe(Effect.provideContext(forkAskServices)),
+          [WS_METHODS.forkListPages]: () =>
+            ForkPages.listPages.pipe(Effect.provideContext(forkAskServices)),
           [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
             processResourceMonitor.readHistory(input),
           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),

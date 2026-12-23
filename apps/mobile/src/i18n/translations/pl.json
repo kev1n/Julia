@@ -15697,5 +15697,7 @@
   "7c5a3071fb7d9f14": "Nic na ciebie nie czeka",
   "77c66060c64338f3": "Odpowiedź nie została wysłana",
   "cc1757e88a8e6d3a": "Ma do ciebie pytanie",
-  "17f925b37b929c9f": "Czeka na twoją zgodę"
+  "17f925b37b929c9f": "Czeka na twoją zgodę",
+  "baa9c5f39dc08b57": ["Nie udało się wczytać: ", ["page"], "."],
+  "a8cc38d872948f7b": "Żaden z twoich komputerów nie ma tej strony."
 }
