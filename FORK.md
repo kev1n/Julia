@@ -46,6 +46,19 @@ Threads) when their default model (`defaultModelSelection`) runs on that instanc
 replaces the default model only, so set both: without a default, a new thread keeps the model last
 used.
 
+**Delegates held at a usage limit** (`apps/server/src/fork/delegateHubs.ts`). After a usage limit,
+upstream holds every delegated start on that instance until the reset the error named, hours or days
+away, even when another account behind the proxy has room. The fork carries upstream's open fix
+(pingdotgg/t3code#59794), which ends a hold when a newer turn on the instance succeeds or the hub
+reports an account with room, and adds three things it lacks. The hub is the one the instance is
+linked to: a proxy on the same machine has another address than the hub, which is all upstream
+compares. And while a delegate waits, the server reads the hub every 5 minutes: otherwise hubs are
+read only while someone looks at T3, so a machine nobody watches held its delegates until a restart,
+and a waiting update with them. And an account has room by the rule above, so another model's
+cooldown or a used-up extra-spend budget holds nothing. A hold on one of Claude's named weekly
+windows (`seven_day_opus`) ends only with a newer turn on that model or its reset, as upstream has
+it.
+
 **Claude plan tier** (`apps/server/src/fork/claudePlanTier.ts`). Claude Code reports every Max plan
 as `Claude Max`, so upstream's own labels never reach Ultra. The server adds the rate-limit tier
 (`default_claude_max_20x`) from Claude Code's profile file `.claude.json` (no credentials). An
@@ -949,6 +962,14 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   another open thread keep the worktree. Upstream (#59129) counts every thread, archived ones and
   subagents included, so a script that archives a thread and then removes its worktree was always
   refused. A thread that comes back gets its checkout restored. Test in `TaskFolders.test.ts`.
+- pingdotgg/t3code#59794, unmerged, as of its commit 1355fdd26a: `DelegateLaunches.ts`,
+  `RunExecutionService.ts` and `Adapters/CodexAdapter.ts` in `apps/server/src/orchestration-v2/`,
+  `apps/server/src/usage/UsageLimitSources.ts` (`hubRouteOpen`),
+  `packages/provider-core/src/server/ProviderAdapter.ts` (`localCommand`) and
+  `packages/provider-opencode/src/server/v2/adapter.ts`; its tests in `EffectWorker.test.ts`. The
+  fork's own part is `accountStanding` in `hubRouteOpen` and, in `DelegateLaunches.ts`, `turnHubs`
+  in place of the address comparison, and the hub read while a delegate waits
+  (`fork/delegateHubs.test.ts`). Once upstream has merged it, drop everything but that part.
 
 **Commits.** The fork branch starts with one commit per area: scripts and notes, server, web and
 desktop, phone, and the rest. Each file is in exactly one of them, so an update can stop on a file
