@@ -23816,7 +23816,7 @@
   "7807de6009a9dbc5": "Descartado",
   "420495e182c8f41c": ["Mensagem para ", ["name"]],
   "94d3e2c94a11ce9b": "Ainda sem equipe",
-  "62ac698510277107": ["Não foi possível ler as perguntas. ", { "i": 1, "v": "v" }],
+  "f1ff088f6028d502": ["A última leitura falhou. ", { "i": 1, "v": "v" }],
   "7c5a3071fb7d9f14": "Nada precisa de você",
   "1b7c524fccf06537": "Precisa de você",
   "9404a4c69078a7fd": ["Abrir em ", ["source"]],

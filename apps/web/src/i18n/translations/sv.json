@@ -23640,7 +23640,7 @@
   "7807de6009a9dbc5": "Nedlagt",
   "420495e182c8f41c": ["Meddelande till ", ["name"]],
   "94d3e2c94a11ce9b": "Ingen besättning än",
-  "62ac698510277107": ["Frågorna kunde inte läsas. ", { "i": 1, "v": "v" }],
+  "f1ff088f6028d502": ["Den senaste läsningen misslyckades. ", { "i": 1, "v": "v" }],
   "7c5a3071fb7d9f14": "Inget behöver dig",
   "1b7c524fccf06537": "Behöver dig",
   "9404a4c69078a7fd": ["Öppna i ", ["source"]],

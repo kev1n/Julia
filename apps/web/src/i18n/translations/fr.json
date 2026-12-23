@@ -23915,7 +23915,7 @@
   "7807de6009a9dbc5": "Abandonné",
   "420495e182c8f41c": ["Message à ", ["name"]],
   "94d3e2c94a11ce9b": "Pas encore d’équipe",
-  "62ac698510277107": ["Ses demandes n’ont pas pu être lues. ", { "i": 1, "v": "v" }],
+  "f1ff088f6028d502": ["La dernière lecture a échoué. ", { "i": 1, "v": "v" }],
   "7c5a3071fb7d9f14": "Rien ne vous attend",
   "1b7c524fccf06537": "Vous attend",
   "9404a4c69078a7fd": ["Ouvrir dans ", ["source"]],

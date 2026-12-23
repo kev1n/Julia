@@ -23878,7 +23878,7 @@
   "7807de6009a9dbc5": "Verworfen",
   "420495e182c8f41c": ["Nachricht an ", ["name"]],
   "94d3e2c94a11ce9b": "Noch keine Crew",
-  "62ac698510277107": ["Die Fragen konnten nicht gelesen werden. ", { "i": 1, "v": "v" }],
+  "f1ff088f6028d502": ["Der letzte Abruf ist fehlgeschlagen. ", { "i": 1, "v": "v" }],
   "7c5a3071fb7d9f14": "Nichts braucht dich",
   "1b7c524fccf06537": "Braucht dich",
   "9404a4c69078a7fd": ["In ", ["source"], " öffnen"],

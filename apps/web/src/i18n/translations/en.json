@@ -23499,7 +23499,7 @@
   "7807de6009a9dbc5": "Dropped",
   "420495e182c8f41c": ["Message ", ["name"]],
   "94d3e2c94a11ce9b": "No crew yet",
-  "62ac698510277107": ["Its asks could not be read. ", { "i": 1, "v": "v" }],
+  "f1ff088f6028d502": ["The last read failed. ", { "i": 1, "v": "v" }],
   "7c5a3071fb7d9f14": "Nothing needs you",
   "1b7c524fccf06537": "Needs you",
   "9404a4c69078a7fd": ["Open in ", ["source"]],
