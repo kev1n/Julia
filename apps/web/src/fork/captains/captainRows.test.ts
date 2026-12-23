@@ -96,6 +96,17 @@ it("opens the work after a steer from its own reply, and leaves a way in where n
   });
 });
 
+it("keeps the replies of two runs whose work is in one fold", () => {
+  const own = RunId.make("run-2");
+  const rows = [
+    message("asked", "user", "fix it"),
+    fold(false),
+    message("said", "assistant", "Fixed."),
+    message("later", "assistant", "The check passed too.", { runId: own }),
+  ];
+  expect(shown(rows)).toEqual(["fix it", "Fixed.", "The check passed too."]);
+});
+
 it("keeps every reply of turns that have no run", () => {
   expect(
     shown([

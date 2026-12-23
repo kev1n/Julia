@@ -1,183 +1,126 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { type Need, type NeedGroup, needGroups } from "@t3tools/client-runtime/state/needs-you";
-import { T, useGT } from "gt-react-native";
-import { useRef, useState } from "react";
-import { Platform, type ScrollViewProps, SectionList, View } from "react-native";
+import { truncate } from "@t3tools/shared/String";
+import { T, useGT, useMessages } from "gt-react-native";
+import type { ReactNode } from "react";
+import { Platform, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { AnswerField } from "./AnswerField";
-import { AskRow, SourceError } from "./AskRow";
-import { CaptainPortrait } from "./CaptainPortrait";
-import { needsYouAtom, outsideAsksAtom } from "./captainsState";
-import { FoldingHeader } from "./FoldingHeader";
-import { useAnswers } from "./useAnswers";
+import { needsYouAtom, needText, outsideAsksAtom } from "./captainsState";
+import { NeedChat, speakerOf } from "./NeedChat";
+import { Replied, Said, useReplyColor } from "./Texts";
+import { type Answered, useNeedQueue } from "./useNeedQueue";
 
-type Row = Need | { readonly type: "error"; readonly key: string; readonly error: string };
-interface Section {
-  readonly key: string;
-  readonly group: NeedGroup;
-  readonly data: ReadonlyArray<Row>;
-}
+/** Android draws a menu title with "…" on one line, and wraps any other over as many as it takes. */
+const menuTitle = (text: string) => truncate(text, 60).replace(/\.{3}$/, "…");
 
-const toggled = (keys: ReadonlySet<string>, key: string): ReadonlySet<string> => {
-  const next = new Set(keys);
-  if (!next.delete(key)) next.add(key);
-  return next;
-};
-
-/** Where the list has a row. It counts a section's heading as its first item. */
-function placeOf(sections: ReadonlyArray<Section>, key: string) {
-  const sectionIndex = sections.findIndex(({ data }) => data.some((row) => row.key === key));
-  const section = sections[sectionIndex];
-  return section === undefined
-    ? null
-    : { sectionIndex, itemIndex: section.data.findIndex((row) => row.key === key) + 1 };
-}
-
-const rowsOf = ({ key, error, needs }: NeedGroup): ReadonlyArray<Row> =>
-  error === null ? needs : [{ type: "error", key: `${key}:error`, error }, ...needs];
-
-function GroupHeader(props: {
-  readonly group: NeedGroup;
-  readonly expanded: boolean;
-  readonly onToggle: () => void;
-}) {
-  const gt = useGT();
-  const { captain, source, needs } = props.group;
+function AnsweredText({ by, question, answer }: Answered) {
+  const color = useReplyColor();
   return (
-    <FoldingHeader
-      size="large"
-      leading={
-        captain ? (
-          <CaptainPortrait face={captain.captain.face} size={40} radius={11} />
-        ) : (
-          <View className="size-[40px] items-center justify-center rounded-[11px] bg-grouped-card">
-            <SymbolView
-              name={source ? "user.exclamation" : "bubble.left.and.bubble.right"}
-              size={20}
-              tintColorClassName="accent-foreground-muted"
-            />
-          </View>
-        )
-      }
-      title={captain?.captain.name ?? source?.label ?? gt`Threads`}
-      count={needs.length}
-      expanded={props.expanded}
-      onToggle={props.onToggle}
-    />
+    <View className="gap-3.5">
+      <View className="pr-4">
+        <Said by={by} color={color}>
+          <Text selectable className="text-base text-foreground">
+            {question}
+          </Text>
+        </Said>
+      </View>
+      <Replied answer={answer} />
+    </View>
   );
 }
 
-const renderScrollView = (props: ScrollViewProps) => <NativeScrollView {...props} />;
+function Quiet(props: { readonly title: ReactNode; readonly children?: ReactNode }) {
+  return (
+    <View className="flex-1 items-center justify-center gap-4 px-8">
+      <Text className="text-center text-base text-foreground-muted">{props.title}</Text>
+      {props.children}
+    </View>
+  );
+}
 
 /**
- * Fork: everything that waits on the user, over all captains, threads and machines, in one list
- * (FORK.md "Captains"). `captain` is the key of the one whose chat it was opened from: its asks
- * come first, so that another captain's long list is not in the way.
+ * Fork: everything that waits on the user, over all captains, threads and machines, as a chat: one
+ * question at a time, and the next once it is answered or put off (FORK.md "Captains"). `captain` is
+ * the key of the one whose chat it was opened from.
  */
 export function NeedsYouScreen({
   route,
 }: StaticScreenProps<{ readonly captain?: string } | undefined>) {
   const gt = useGT();
+  const m = useMessages();
   const navigation = useNavigation();
-  const insets = useSafeAreaInsets();
-  const needs = useAtomValue(needsYouAtom);
-  const allGroups = needGroups(needs, useAtomValue(outsideAsksAtom));
-  const from = route.params?.captain;
-  const groups = [
-    ...allGroups.filter((group) => group.key === from),
-    ...allGroups.filter((group) => group.key !== from),
-  ];
-  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
-  const { drafts, reply, sending, setReply, send, write } = useAnswers(needs);
-  const listRef = useRef<SectionList<Row, Section>>(null);
-  const sections = groups.map((group): Section => ({
-    key: group.key,
-    group,
-    data: folded.has(group.key) ? [] : rowsOf(group),
-  }));
-
-  const showAsk = (key: string) => {
-    const place = placeOf(sections, key);
-    if (place) listRef.current?.scrollToLocation({ ...place, animated: false });
-  };
-
+  const queue = useNeedQueue(useAtomValue(needsYouAtom), route.params?.captain);
+  const { current } = queue;
+  const failed = useAtomValue(outsideAsksAtom).flatMap(({ environmentId, sources }) =>
+    sources.flatMap(({ id, label, error }) =>
+      error ? [{ key: `${environmentId}:${id}`, label, error }] : [],
+    ),
+  );
+  const errors = failed.map(({ key, label, error }) => (
+    <Text key={key} selectable className="text-center text-sm text-foreground-muted">
+      {label}: {error}
+    </Text>
+  ));
   return (
     <KeyboardAvoidingView
       automaticOffset
       behavior="height"
       className={Platform.OS === "android" ? "flex-1 bg-header" : "flex-1 bg-screen"}
     >
-      <AppBar title={gt`Needs you`} onBack={() => navigation.goBack()} hideBottomBorder />
+      <AppBar
+        title={gt`Needs you`}
+        onBack={() => navigation.goBack()}
+        hideBottomBorder
+        menus={
+          queue.open.length > 0
+            ? [
+                {
+                  title: gt`All questions`,
+                  icon: "list.bullet",
+                  items: queue.open.map((need) => ({
+                    id: need.key,
+                    title: menuTitle(needText(need, m)),
+                    subtitle: speakerOf(need).name,
+                    onPress: () => queue.pick(need.key),
+                  })),
+                },
+              ]
+            : []
+        }
+      />
       <ScreenContent surface="screen">
-        {groups.length === 0 ? (
-          <View className="flex-1 items-center justify-center px-8">
-            <Text className="text-center text-base text-foreground-muted">
-              <T>Nothing needs you</T>
-            </Text>
-          </View>
-        ) : (
-          <View
-            className="flex-1"
-            // The keyboard makes the list shorter; the question being answered stays in it.
-            onLayout={() => {
-              if (reply !== null) showAsk(reply.key);
-            }}
-          >
-            <SectionList<Row, Section>
-              ref={listRef}
-              sections={sections}
-              keyExtractor={(row) => row.key}
-              renderSectionHeader={({ section }) => (
-                <GroupHeader
-                  group={section.group}
-                  expanded={!folded.has(section.key)}
-                  onToggle={() => setFolded(toggled(folded, section.key))}
-                />
-              )}
-              renderItem={({ item }) =>
-                item.type === "error" ? (
-                  <SourceError error={item.error} />
-                ) : (
-                  <AskRow
-                    need={item}
-                    sending={sending.has(item.key)}
-                    draft={drafts[item.key] ?? ""}
-                    onSend={send}
-                    onReply={setReply}
-                  />
-                )
-              }
-              stickySectionHeadersEnabled
-              // A row that was never drawn has no known place; the field repeats its question.
-              onScrollToIndexFailed={() => {}}
-              renderScrollComponent={Platform.OS === "ios" ? renderScrollView : undefined}
-              contentInsetAdjustmentBehavior="automatic"
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 24) }}
-            />
-          </View>
-        )}
-        {reply ? (
-          <AnswerField
-            key={reply.key}
-            question={reply.question}
-            value={drafts[reply.key] ?? ""}
-            onChange={(words) => write(reply.key, words)}
-            onSend={() => {
-              const words = (drafts[reply.key] ?? "").trim();
-              if (words) send(reply.key, () => reply.send({ words }));
-            }}
-            onClose={() => setReply(null)}
+        {current ? (
+          <NeedChat
+            need={current}
+            earlier={
+              <>
+                {errors}
+                {queue.answered.map((answered) => (
+                  <AnsweredText {...answered} key={answered.key} />
+                ))}
+              </>
+            }
+            onAnswered={(answer) =>
+              queue.onAnswered(current, {
+                by: speakerOf(current),
+                question: needText(current, m),
+                answer,
+              })
+            }
+            onSkip={() => queue.onSkip(current)}
           />
-        ) : null}
+        ) : queue.open.length > 0 ? (
+          <Quiet title={<T>The rest waits</T>}>
+            <Button label={gt`Go through them again`} onPress={queue.goAgain} />
+          </Quiet>
+        ) : (
+          <Quiet title={<T>Nothing needs you</T>}>{errors}</Quiet>
+        )}
       </ScreenContent>
     </KeyboardAvoidingView>
   );

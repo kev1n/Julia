@@ -1,0 +1,160 @@
+import {
+  buildThreadFeed,
+  deriveThreadFeedPresentation,
+  type ThreadFeedLatestRun,
+} from "@t3tools/client-runtime/work-log/thread-feed";
+import {
+  MessageId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { expect, it } from "vite-plus/test";
+
+import { captainFeedRows } from "./captainFeedRows";
+
+const threadId = ThreadId.make("ops");
+const run = RunId.make("run-1");
+const at = "2026-01-05T12:00:00.000Z";
+
+const base = (id: string, runId = run) => ({
+  id: TurnItemId.make(id),
+  threadId,
+  runId,
+  nodeId: null,
+  providerThreadId: null,
+  providerTurnId: null,
+  nativeItemRef: null,
+  parentItemId: null,
+  ordinal: 0,
+  status: "completed" as const,
+  title: null,
+  startedAt: DateTime.makeUnsafe(at),
+  completedAt: DateTime.makeUnsafe(at),
+  updatedAt: DateTime.makeUnsafe(at),
+});
+const wrote = (id: string, text: string, scheduledTaskId?: string): OrchestrationV2TurnItem => ({
+  ...base(id),
+  type: "user_message",
+  messageId: MessageId.make(id),
+  createdBy: "user",
+  creationSource: "mobile",
+  inputIntent: "turn_start",
+  text,
+  attachments: [],
+  ...(scheduledTaskId ? { scheduledTaskId: ScheduledTaskId.make(scheduledTaskId) } : {}),
+});
+const said = (id: string, text: string): OrchestrationV2TurnItem => ({
+  ...base(id),
+  type: "assistant_message",
+  messageId: MessageId.make(id),
+  text,
+  streaming: false,
+});
+const ran = (
+  id: string,
+  status: "completed" | "failed" = "completed",
+): OrchestrationV2TurnItem => ({
+  ...base(id),
+  type: "command_execution",
+  status,
+  input: "ls",
+  output: "",
+  exitCode: status === "failed" ? 1 : 0,
+});
+const turn = [
+  wrote("asked", "is it stuck?"),
+  said("looking", "Let me look."),
+  ran("command"),
+  said("reply", "It was. Fixed.\n\nNothing needed from you."),
+];
+
+const latest = (status: ThreadFeedLatestRun["status"]): ThreadFeedLatestRun => ({
+  runId: run,
+  status,
+  startedAt: at,
+  completedAt: status === "running" ? null : at,
+});
+
+/** The rows of a captain's chat, over the feed that any chat on the phone has. */
+function rowsOf(
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+  { open = false, status = "completed" as ThreadFeedLatestRun["status"] } = {},
+) {
+  const feed = buildThreadFeed(
+    items.map((item, position) => ({
+      position,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item: { ...item, ordinal: position },
+    })),
+  );
+  const workingSince = status === "running" ? at : null;
+  const rows = deriveThreadFeedPresentation(
+    feed,
+    latest(status),
+    new Set(open ? [run] : []),
+    new Set(),
+    workingSince,
+  );
+  const show = () => captainFeedRows(rows, { latestRun: latest(status), workingSince });
+  return {
+    show,
+    shown: show().map((row) => (row.type === "message" ? row.message.text : row.type)),
+  };
+}
+
+it("shows a turn's last reply without its closing line, and its work only when opened", () => {
+  const closed = rowsOf(turn);
+  expect(closed.shown).toEqual(["is it stuck?", "It was. Fixed."]);
+  // The list draws a row again when it is another object.
+  expect(closed.show()).toEqual(closed.show());
+  expect(closed.show().at(-1)).toBe(closed.show().at(-1));
+  expect(closed.show().at(-1)).toMatchObject({ captainWork: { runId: run, expanded: false } });
+  expect(rowsOf(turn, { open: true }).shown).toEqual([
+    "is it stuck?",
+    "Let me look.",
+    "activity-group",
+    "It was. Fixed.",
+  ]);
+});
+
+it("types while the captain works, and shows nothing for a turn that has nothing to tell", () => {
+  expect(rowsOf(turn, { status: "running" }).shown).toEqual(["is it stuck?", "thinking"]);
+  expect(
+    rowsOf([
+      wrote("woken", "Look at the queue", "nightly"),
+      said("quiet", "Nothing needed from you."),
+    ]).shown,
+  ).toEqual([]);
+});
+
+it("keeps what failed and what asks the user something, not a command that only failed", () => {
+  const items: OrchestrationV2TurnItem[] = [
+    wrote("asked", "deploy it"),
+    ran("command", "failed"),
+    {
+      ...base("crash"),
+      type: "error",
+      status: "failed",
+      failure: { class: "provider_error", message: "The provider stopped." },
+    } as unknown as OrchestrationV2TurnItem,
+    {
+      ...base("key"),
+      type: "secret_request",
+      status: "waiting",
+      label: "Deploy key",
+      reason: "To deploy",
+    } as unknown as OrchestrationV2TurnItem,
+  ];
+  const kept = rowsOf(items, { status: "failed" })
+    .show()
+    .map((row) =>
+      row.type === "activity-group" ? row.activities[0]!.projectedItem.item.id : row.type,
+    );
+  expect(kept).toEqual(["message", "run-fold", "crash", "key"]);
+});

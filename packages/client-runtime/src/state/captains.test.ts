@@ -12,7 +12,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { captainStatusLine, deriveCaptains, isUnderCaptains, reorderCaptains } from "./captains.ts";
 import { answeredAsk, crewReportLines } from "./crewReports.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
-import { needGroups, needsYou, type OutsideAsks } from "./needsYou.ts";
+import { needsYou, type OutsideAsks } from "./needsYou.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 const NOW = "2026-06-01T12:00:00.000Z";
@@ -130,7 +130,7 @@ describe("deriveCaptains", () => {
 });
 
 describe("needsYou", () => {
-  it("puts one list under its captains, then threads, then sources, and says which failed", () => {
+  it("puts what the captains ask first, then threads, then sources", () => {
     const threads = [
       thread("ops", { captain: captain("Ops", 0), triage: asks("Ship it?", "Pay for it?") }),
       // A captain passes on what its crew asks; the user reads it once.
@@ -150,24 +150,19 @@ describe("needsYou", () => {
         environmentId,
         sources: [
           { id: "a", label: "Decisions", asks: [ask("named", "ops"), ask("nobody", "Ghost")] },
-          { id: "b", label: "Reviews", asks: [], error: "Not signed in." },
         ],
       },
     ];
     const needs = needsYou(deriveCaptains(threads), threads, outside, NOW);
     const words = (need: (typeof needs)[number]) =>
       need.type === "outside" ? need.ask.question : need.ask.key;
-    expect(
-      needGroups(needs, outside).map((group) => [
-        group.captain?.captain.name ?? group.source?.label ?? null,
-        group.needs.map(words),
-        group.error,
-      ]),
-    ).toEqual([
-      ["Ops", ["Ship it?", "Pay for it?", "named"], null],
-      [null, ["First", "Second"], null],
-      ["Decisions", ["nobody"], null],
-      ["Reviews", [], "Not signed in."],
+    expect(needs.map(words)).toEqual([
+      "Ship it?",
+      "Pay for it?",
+      "named",
+      "First",
+      "Second",
+      "nobody",
     ]);
   });
 });

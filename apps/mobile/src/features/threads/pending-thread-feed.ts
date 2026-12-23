@@ -34,6 +34,10 @@ export interface GuestPendingFeedEntry {
 export type PendingThreadFeedEntry = ThreadFeedEntry & {
   readonly pendingMessage?: QueuedThreadMessage;
   readonly acknowledged?: boolean;
+  /** Fork: the fold with the work behind a captain's reply; unset when it has none. */
+  readonly captainWork?: Extract<ThreadFeedEntry, { readonly type: "run-fold" }>;
+  /** Fork: the first text of its day in a captain's chat, which shows the day above it. */
+  readonly startsDay?: boolean;
 };
 
 // An acknowledged row stops being pending once the thread catches up to it,
