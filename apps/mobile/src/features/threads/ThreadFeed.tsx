@@ -344,6 +344,7 @@ import {
   CaptainRowActions,
   captainRowStyle,
   useCaptainFeed,
+  useShowsActions,
 } from "../../fork/captains/CaptainFeed";
 import { captainFeedRows } from "../../fork/captains/captainFeedRows";
 import { useCaptainRecordOfChat } from "../../fork/captains/captainsState";
@@ -2140,6 +2141,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   const m = useMessages();
   const parentGallery = useContext(FilePreviewGallery);
   const { message, detailRef, attachments, showAssistantMeta, failedRun, iconSubtleColor } = props;
+  const showsActions = useShowsActions();
   const itemId = message.projectedItem?.item.id;
   const liveText = useAtomValue(
     message.streaming && detailRef !== null && itemId !== undefined
@@ -2188,44 +2190,42 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         onPressPreview={props.onPressPreview}
         onPlaybackStart={props.onPlaybackStart}
       />
-      {showAssistantMeta ? (
-        <CaptainRowActions>
-          <View className="mt-1 flex-row items-center gap-1">
-            <CopyTextButton
-              accessibilityLabel={m(msg("Copy message"))}
-              text={renderedText}
-              onBeforeCopy={props.onCancelPendingWorkRowCopy}
-              tintColor={iconSubtleColor}
-              buttonSize={props.replyActionSize.button}
-              iconSize={props.replyActionSize.icon}
-            />
-            <AssistantShareButton
-              text={renderedText}
+      {showAssistantMeta && showsActions ? (
+        <View className="mt-1 flex-row items-center gap-1">
+          <CopyTextButton
+            accessibilityLabel={m(msg("Copy message"))}
+            text={renderedText}
+            onBeforeCopy={props.onCancelPendingWorkRowCopy}
+            tintColor={iconSubtleColor}
+            buttonSize={props.replyActionSize.button}
+            iconSize={props.replyActionSize.icon}
+          />
+          <AssistantShareButton
+            text={renderedText}
+            iconColor={iconSubtleColor}
+            buttonSize={props.replyActionSize.button}
+            iconSize={props.replyActionSize.icon}
+          />
+          {message.projectedItem ? (
+            <AssistantForkButton
+              environmentId={props.environmentId}
               iconColor={iconSubtleColor}
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
+              projectedItem={message.projectedItem}
+              sourceTitle={props.threadTitle}
             />
-            {message.projectedItem ? (
-              <AssistantForkButton
-                environmentId={props.environmentId}
-                iconColor={iconSubtleColor}
-                buttonSize={props.replyActionSize.button}
-                iconSize={props.replyActionSize.icon}
-                projectedItem={message.projectedItem}
-                sourceTitle={props.threadTitle}
-              />
-            ) : null}
-            <ReadAloudButton
-              id={readAloudId}
-              text={renderedText}
-              buttonSize={props.replyActionSize.button}
-              iconSize={props.replyActionSize.icon}
-            />
-            <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-              {props.formatMessageTime(message.updatedAt)}
-            </Text>
-          </View>
-        </CaptainRowActions>
+          ) : null}
+          <ReadAloudButton
+            id={readAloudId}
+            text={renderedText}
+            buttonSize={props.replyActionSize.button}
+            iconSize={props.replyActionSize.icon}
+          />
+          <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
+            {props.formatMessageTime(message.updatedAt)}
+          </Text>
+        </View>
       ) : null}
     </Animated.View>
   );
@@ -2301,6 +2301,8 @@ function renderPlainFeedEntry(
     readonly contentWidth: number;
     readonly threadTitle: string;
     readonly workflowOpening: WorkflowOpening | null;
+    /** Fork: a sent message of a captain's chat is only its words (fork/captains). */
+    readonly hidesActions?: boolean;
     readonly m: ReturnType<typeof useMessages>;
   },
 ) {
@@ -2969,83 +2971,81 @@ function renderPlainFeedEntry(
               ) : null}
             </View>
           ) : null}
-          {bubbleBodyVisible ? (
-            <CaptainRowActions always={entry.pendingMessage !== undefined}>
-              <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
-                {foldRowId !== null && senderRef ? (
-                  <OpenSenderThreadButton
-                    environmentId={senderRef.environmentId}
-                    senderThreadId={senderRef.threadId}
-                    linked={message.linkedSender !== undefined}
-                  />
-                ) : null}
-                {intentBadge ? (
-                  <View
-                    accessible
-                    accessibilityLabel={intentBadge.accessibilityLabel}
-                    className="flex-row items-center gap-1"
-                  >
-                    <SymbolView name="arrow.uturn.forward" size={12} tintColor={iconSubtleColor} />
-                    <Text className="font-t3-medium text-xs text-foreground-secondary">
-                      {intentBadge.label}
-                    </Text>
-                  </View>
-                ) : null}
-                {intentBadge ? (
-                  <Text
-                    accessible={false}
-                    accessibilityElementsHidden
-                    importantForAccessibility="no"
-                    className="font-t3-medium text-xs text-foreground-secondary"
-                  >
-                    ·
+          {bubbleBodyVisible && (!props.hidesActions || entry.pendingMessage) ? (
+            <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
+              {foldRowId !== null && senderRef ? (
+                <OpenSenderThreadButton
+                  environmentId={senderRef.environmentId}
+                  senderThreadId={senderRef.threadId}
+                  linked={message.linkedSender !== undefined}
+                />
+              ) : null}
+              {intentBadge ? (
+                <View
+                  accessible
+                  accessibilityLabel={intentBadge.accessibilityLabel}
+                  className="flex-row items-center gap-1"
+                >
+                  <SymbolView name="arrow.uturn.forward" size={12} tintColor={iconSubtleColor} />
+                  <Text className="font-t3-medium text-xs text-foreground-secondary">
+                    {intentBadge.label}
                   </Text>
-                ) : null}
-                <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-                  {entry.pendingMessage &&
-                  !entry.acknowledged &&
-                  entry.id !== props.pendingFoldMessageId
-                    ? m(msg({ context: "message not yet sent" })`Pending`)
-                    : props.formatMessageTime(message.createdAt)}
+                </View>
+              ) : null}
+              {intentBadge ? (
+                <Text
+                  accessible={false}
+                  accessibilityElementsHidden
+                  importantForAccessibility="no"
+                  className="font-t3-medium text-xs text-foreground-secondary"
+                >
+                  ·
                 </Text>
-                {props.onEditPendingMessage !== null &&
-                entry.pendingMessage &&
+              ) : null}
+              <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
+                {entry.pendingMessage &&
                 !entry.acknowledged &&
-                !entry.pendingMessage.creation &&
-                entry.pendingMessage.messageId !== props.dispatchingMessageId ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={m(msg("Edit pending message"))}
-                    hitSlop={8}
-                    className="size-7 items-center justify-center"
-                    onPress={() => {
-                      if (entry.pendingMessage && props.onEditPendingMessage) {
-                        props.onEditPendingMessage(entry.pendingMessage);
-                      }
-                    }}
-                  >
-                    <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
-                  </Pressable>
-                ) : null}
-                {renderedText.trim().length > 0 ? (
-                  <UserMessageCopyButton
-                    text={renderedText}
-                    onBeforeCopy={props.onCancelPendingWorkRowCopy}
-                    onCopy={
-                      message.context && presentation.attribution !== "guest"
-                        ? () =>
-                            writeComposerContextClipboard(message.text, {
-                              version: 1,
-                              source: { environmentId: props.environmentId, messageId: message.id },
-                              records: message.context!.records,
-                            })
-                        : undefined
+                entry.id !== props.pendingFoldMessageId
+                  ? m(msg({ context: "message not yet sent" })`Pending`)
+                  : props.formatMessageTime(message.createdAt)}
+              </Text>
+              {props.onEditPendingMessage !== null &&
+              entry.pendingMessage &&
+              !entry.acknowledged &&
+              !entry.pendingMessage.creation &&
+              entry.pendingMessage.messageId !== props.dispatchingMessageId ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={m(msg("Edit pending message"))}
+                  hitSlop={8}
+                  className="size-7 items-center justify-center"
+                  onPress={() => {
+                    if (entry.pendingMessage && props.onEditPendingMessage) {
+                      props.onEditPendingMessage(entry.pendingMessage);
                     }
-                    tintColor={iconSubtleColor}
-                  />
-                ) : null}
-              </View>
-            </CaptainRowActions>
+                  }}
+                >
+                  <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
+                </Pressable>
+              ) : null}
+              {renderedText.trim().length > 0 ? (
+                <UserMessageCopyButton
+                  text={renderedText}
+                  onBeforeCopy={props.onCancelPendingWorkRowCopy}
+                  onCopy={
+                    message.context && presentation.attribution !== "guest"
+                      ? () =>
+                          writeComposerContextClipboard(message.text, {
+                            version: 1,
+                            source: { environmentId: props.environmentId, messageId: message.id },
+                            records: message.context!.records,
+                          })
+                      : undefined
+                  }
+                  tintColor={iconSubtleColor}
+                />
+              ) : null}
+            </View>
           ) : null}
         </Animated.View>
       );

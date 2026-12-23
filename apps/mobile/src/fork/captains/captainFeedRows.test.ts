@@ -115,6 +115,8 @@ it("shows a turn's last reply without its closing line, and its work only when o
   expect(closed.show()).toEqual(closed.show());
   expect(closed.show().at(-1)).toBe(closed.show().at(-1));
   expect(closed.show().at(-1)).toMatchObject({ captainWork: { runId: run, expanded: false } });
+  // The day stands above its first text only.
+  expect(closed.show().map((row) => row.startsDay === true)).toEqual([true, false]);
   expect(rowsOf(turn, { open: true }).shown).toEqual([
     "is it stuck?",
     "Let me look.",

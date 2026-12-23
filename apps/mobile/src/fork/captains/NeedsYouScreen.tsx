@@ -100,6 +100,7 @@ export function NeedsYouScreen({
             earlier={
               <>
                 {errors}
+                <View className="grow" />
                 {queue.answered.map((answered) => (
                   <AnsweredText {...answered} key={answered.key} />
                 ))}

@@ -105,7 +105,11 @@ function isOwnMessage(row: Row): boolean {
 export function captainRowStyle(feed: CaptainFeed | null, row: Row) {
   if (feed === null) return undefined;
   if (isOwnMessage(row))
-    return { userBubbleColor: feed.accent, markdownStyles: feed.markdownStyles };
+    return {
+      userBubbleColor: feed.accent,
+      markdownStyles: feed.markdownStyles,
+      hidesActions: true,
+    };
   if (isReply(row)) return { markdownContentWidth: feed.bubbleWidth - BUBBLE_PADDING * 2 };
   return undefined;
 }
@@ -118,17 +122,12 @@ interface Reply {
 }
 
 const ReplyContext = createContext<Reply | null>(null);
-/** Whether a message shows its time and its buttons. */
+/** Whether a reply shows its time and its buttons: in a captain's chat, with what is behind it. */
 const ActionsContext = createContext(true);
+export const useShowsActions = () => use(ActionsContext);
 
-/** The buttons and the time under a message. In a captain's chat they come with what is behind it. */
-export function CaptainRowActions(props: {
-  /** For one that says more than that, such as a message that is not sent yet. */
-  readonly always?: boolean;
-  readonly children: ReactNode;
-}) {
-  return use(ActionsContext) || props.always ? props.children : null;
-}
+export const CaptainRowActions = (props: { readonly children: ReactNode }) =>
+  useShowsActions() ? props.children : null;
 
 interface CaptainFeedRowProps {
   readonly feed: CaptainFeed | null;
@@ -205,9 +204,7 @@ function dressed(props: CaptainFeedRowProps & { readonly feed: CaptainFeed }): R
       </View>
     );
   return isOwnMessage(row) ? (
-    <ActionsContext value={false}>
-      <ScopedVariables variables={feed.variables}>{children}</ScopedVariables>
-    </ActionsContext>
+    <ScopedVariables variables={feed.variables}>{children}</ScopedVariables>
   ) : (
     children
   );
