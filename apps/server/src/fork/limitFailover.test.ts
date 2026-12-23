@@ -137,6 +137,7 @@ describe("continueLimitedThreadElsewhere", () => {
       const source = {
         title: "Fix the sync",
         providerInstanceId: LIMITED,
+        modelSelection: OPUS,
         lineage: { parentThreadId: null, relationshipToParent, rootThreadId: threadId },
       } as unknown as OrchestrationV2AppThread;
       const continued = yield* continueLimitedThreadElsewhere(
@@ -187,6 +188,8 @@ describe("continueLimitedThreadElsewhere", () => {
       assert.isUndefined(fork.destination);
       // A snoozed routine's continuation stays snoozed, through its first message too.
       assert.isTrue(fork.keepSnoozed);
+      // Codex only stands in, so the tab knows which Claude selection to go back to.
+      assert.deepEqual(fork.limitReturnTo, OPUS);
       assert.ok(message?.type === "message.dispatch");
       assert.equal(message.threadId, fork.targetThreadId);
       assert.isTrue(message.keepSnoozed);

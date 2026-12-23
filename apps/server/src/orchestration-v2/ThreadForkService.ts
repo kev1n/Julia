@@ -1,6 +1,7 @@
 import { chatStripId } from "@t3tools/shared/chatStrip";
 import {
   ContextTransferId,
+  ModelSelection,
   OrchestrationV2Actor,
   OrchestrationV2AppThread,
   OrchestrationV2ContextSourcePoint,
@@ -84,6 +85,8 @@ export interface ThreadForkServiceV2Shape {
     readonly chatGroupId?: ThreadId | null;
     /** Keep the source's snooze while it lasts; a fork otherwise starts visible (fork). */
     readonly keepSnoozed?: boolean;
+    /** Set by a usage-limit failover only (fork). */
+    readonly limitReturnTo?: ModelSelection;
     readonly createdBy: OrchestrationV2Actor;
     readonly creationSource: OrchestrationV2CreationSource;
     readonly createdAt: DateTime.Utc;
@@ -129,6 +132,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         delegatedFrom: _delegatedFrom,
         workflowRun: _workflowRun,
         handoff: _handoff,
+        // Only the tab a failover made goes back by itself, never a fork of it.
+        limitReturnTo: _limitReturnTo,
         // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
         group: _group,
         ...inherited
@@ -137,6 +142,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
         ...(input.group === undefined ? {} : { group: input.group }),
+        ...(input.limitReturnTo === undefined ? {} : { limitReturnTo: input.limitReturnTo }),
         // PR context follows the conversation; watches and review ownership stay with the source.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(
           ({ watch: _watch, reviewTarget: _reviewTarget, ...link }) => link,

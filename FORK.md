@@ -91,6 +91,19 @@ survives restarts; its command ids derive from the failed run, so a sweep cut sh
 same commands, except the tab's first message, which gets a new command id per attempt (a rejected
 command id stays rejected) under one fixed message id. The phone has the switch (Settings > Threads); the model list is on desktop and web.
 
+A tab moved from Claude to Codex goes back by itself (`apps/server/src/fork/limitFailoverReturn.ts`).
+The tab keeps the Claude selection it left (`limitReturnTo`). Once a usage reading taken after the
+move shows that account with at least 10% left, the same sweep sets the tab's selection back,
+within about ten minutes and without sending anything, so its next turn runs on Claude. Only an
+untouched tab at rest goes back: a pick on the tab (even of the same model) or a message sent on
+another model keeps it where it is, and it waits while anything runs, is queued or held, waits for
+an answer or is owed by a delegate, after a turn that did not complete, and until T3 has let the
+tab's idle Codex session go (so a background command or an agent's dev server is never cut off).
+Settled and archived tabs stay. Unknown usage is no proof, so an account that reports
+none never gets its tabs back. With the switch off, as on a machine that must keep its work on one
+provider, nothing moves in either direction. Tabs from before this existed have no `limitReturnTo`
+and stay.
+
 **Machines** (`apps/web/src/fork/machines/`, `apps/mobile/src/fork/machines.tsx`). Usage > **Machines**, beside Limits, shows one card per paired
 environment (respecting the page's environment filter) with its picture, name and three bars: CPU
 %, memory used of total, disk used of total (the home volume). The numbers are each server's own
@@ -712,7 +725,12 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
 - `packages/contracts/src/settings.ts` (again): `continueLimitedThreadsElsewhere` (on by default) and
   `limitFailoverModelSelections` (default Claude Opus 5.5, then GPT-6.2 Sol).
 - `apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts`: its sweep offers each newly
-  limited thread to `fork/limitFailover.ts` first.
+  limited thread to `fork/limitFailover.ts` first, and ends by letting `fork/limitFailoverReturn.ts`
+  send stand-in tabs back to Claude.
+- `limitReturnTo` on the thread and on `thread.fork` (`packages/contracts/src/orchestrationV2.ts`):
+  `ThreadForkService.ts` sets it on the failover's own tab and never copies it to another fork;
+  `Orchestrator.ts` drops it on an explicit model pick, and `setModelSelectionIf` there changes a
+  selection only if a check still holds under the thread's lock.
 - `apps/web/src/components/settings/SettingsPanels.tsx`, `settingsSearch.ts` (again): its row
   (`LimitFailoverRow` in `ModelOrderSettings.tsx`) and restore entry.
 - `apps/mobile/src/features/settings/ThreadSettingsSections.tsx`: its switch.

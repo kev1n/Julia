@@ -552,6 +552,11 @@ export interface OrchestratorV2Shape {
     readonly threadId: ThreadId;
     readonly limitRecovery: OrchestrationV2LimitRecoveryUpdate;
   }) => Effect.Effect<void, OrchestratorV2Error>;
+  /** Fork: sets the selection only if `allowed` still holds under the thread lock; returns whether it did. */
+  readonly setModelSelectionIf: (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.model-selection.set" }>,
+    allowed: Effect.Effect<boolean>,
+  ) => Effect.Effect<boolean, OrchestratorV2Error>;
   /** Recheck explicit unsettle and new PR watches under the thread lock before settling. */
   readonly settleThreadIfUnchanged: (input: {
     readonly commandId: CommandId;
@@ -6769,6 +6774,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             providerInstanceId: command.modelSelection.instanceId,
             modelSelection: command.modelSelection,
+            // Fork: a pick, even of the same model, keeps a failover's tab where it is.
+            limitReturnTo: undefined,
             updatedAt: now,
           };
       }
@@ -7501,6 +7508,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.destination === undefined ? {} : { destination: command.destination }),
         ...(resolvedForkChatGroupId === undefined ? {} : { chatGroupId: resolvedForkChatGroupId }),
         ...(command.keepSnoozed === undefined ? {} : { keepSnoozed: command.keepSnoozed }),
+        ...(command.limitReturnTo === undefined ? {} : { limitReturnTo: command.limitReturnTo }),
         createdBy: command.createdBy,
         creationSource: command.creationSource,
         createdAt: now,
@@ -8193,6 +8201,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...input.projection.thread,
             providerInstanceId: input.modelSelection.instanceId,
             modelSelection: input.modelSelection,
+            // Fork: the run takes the new model too, so only this records the change.
+            limitReturnTo: undefined,
             updatedAt: now,
           },
         });
@@ -8534,6 +8544,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...input.projection.thread,
           providerInstanceId: input.modelSelection.instanceId,
           modelSelection: input.modelSelection,
+          // Fork: the restarted run takes the new model too, so only this records the change.
+          limitReturnTo: undefined,
           updatedAt: now,
         },
       });
@@ -21513,6 +21525,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
     }),
+    setModelSelectionIf: Effect.fn("OrchestratorV2.setModelSelectionIf")(
+      function (command, allowed) {
+        return threadDispatch.withLock(
+          command.threadId,
+          Effect.flatMap(allowed, (holds) =>
+            holds ? Effect.as(dispatchWithReceiptEffect(command), true) : Effect.succeed(false),
+          ),
+        );
+      },
+    ),
     settleThreadIfUnchanged: Effect.fn("OrchestratorV2.settleThreadIfUnchanged")(function* (input) {
       // Fork: a chat strip settles together, as a direct thread.settle dispatch does.
       const siblingIds = yield* liveStripSiblingsForThread(input.threadId);

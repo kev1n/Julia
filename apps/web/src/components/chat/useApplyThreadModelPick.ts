@@ -1,4 +1,5 @@
 import { useMessages, msg } from "gt-react";
+import type { ModelSelection } from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { RegistryContext } from "@effect/atom-react";
@@ -14,19 +15,25 @@ import { environmentThreadShells, threadEnvironment } from "../../state/threads"
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
-/** Sets an existing thread's composer pick on the thread, so any next turn runs on it. */
+/**
+ * Sets an existing thread's composer pick on the thread, so any next turn runs on it. `repicked` is
+ * the model already shown, saved when no other pick is waiting: choosing it again is a choice too,
+ * and it keeps a usage-limit failover's tab on its model (fork).
+ */
 export function useApplyThreadModelPick() {
   const m = useMessages();
   const registry = useContext(RegistryContext);
   const setModelSelection = useOrchestrationCommand(threadEnvironment.setModelSelection, {
     label: "change model",
   });
-  return async (target: ComposerThreadTarget) => {
+  return async (target: ComposerThreadTarget, repicked?: ModelSelection) => {
     if (typeof target === "string") return;
     const store = useComposerDraftStore.getState();
     const draft = store.draftsByThreadKey[scopedThreadKey(target)];
-    if (!draft?.modelSelectionExplicit || !draft.activeProvider) return;
-    const pick = draft.modelSelectionByProvider[draft.activeProvider];
+    const pick =
+      draft?.modelSelectionExplicit && draft.activeProvider
+        ? draft.modelSelectionByProvider[draft.activeProvider]
+        : repicked;
     const thread = registry.get(environmentThreadShells.threadShellAtom(target));
     if (!pick || !thread || store.draftThreadsByThreadKey[scopedThreadKey(target)]) return;
     // Another instance replaces the live session, which may hold an open question; that pick

@@ -203,7 +203,8 @@ it("keeps a started thread's hidden model when its checked row is picked again",
     .getState()
     .getComposerDraft(scopeThreadRef(environmentId, thread.id));
   expect(draft?.modelSelectionByProvider[codex]?.model).not.toBe("gpt-6-astra");
-  for (const [call] of setModelSelection.mock.calls) {
-    expect(call).not.toMatchObject({ input: { modelSelection: { model: "gpt-6-astra" } } });
-  }
+  // The re-pick reaches the server unchanged: it keeps a failover's tab on this model.
+  expect(setModelSelection.mock.calls).toEqual([
+    [{ environmentId, input: { threadId: thread.id, modelSelection: sol } }],
+  ]);
 });

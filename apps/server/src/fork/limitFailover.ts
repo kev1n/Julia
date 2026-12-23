@@ -118,6 +118,12 @@ export const continueLimitedThreadElsewhere = Effect.fn("LimitFailover.continue"
   );
   if (!modelSelection) return false;
   const moved = yield* compactionHandover(candidate.id, runId, runs, projections);
+  const driverOf = (instanceId: ProviderInstanceId) =>
+    providers.find((provider) => provider.instanceId === instanceId)?.driver;
+  // Codex only stands in for Claude (limitFailoverReturn.ts); other moves stay where they went.
+  const standsInForClaude =
+    driverOf(source.providerInstanceId) === "claudeAgent" &&
+    driverOf(modelSelection.instanceId) === "codex";
 
   // Hashed because thread and run ids embed their source's id: a failover of a
   // failover would otherwise nest every id and grow past filename limits.
@@ -135,6 +141,7 @@ export const continueLimitedThreadElsewhere = Effect.fn("LimitFailover.continue"
     title: source.title,
     // A routine's thread was snoozed to keep it out of the inbox; its continuation is too.
     keepSnoozed: true,
+    ...(standsInForClaude ? { limitReturnTo: source.modelSelection } : {}),
     createdBy: "system",
     creationSource: "server",
   });
