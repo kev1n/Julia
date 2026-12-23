@@ -24,7 +24,7 @@ const MAX_MESSAGE_CHARS = 100_000;
 
 const WITHHELD = "Claude-only, so its reply and asks are left out here.";
 
-export function reportText(
+function reportText(
   captain: Pick<OrchestrationV2ThreadShell, "tags">,
   reports: ReadonlyArray<CrewReport>,
 ): string {

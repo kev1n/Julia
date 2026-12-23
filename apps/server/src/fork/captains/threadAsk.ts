@@ -15,7 +15,7 @@ import * as Effect from "effect/Effect";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import { withoutAsk } from "./crewRules.ts";
 
-export function answerText(
+function answerText(
   triage: ThreadTriage,
   { ask, answer }: Pick<ForkAnswerThreadAskInput, "ask" | "answer">,
 ): string {

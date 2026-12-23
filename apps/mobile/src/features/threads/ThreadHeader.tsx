@@ -46,7 +46,7 @@ export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
   /** Fork: the part of the subtitle a captain's header keeps (fork/captains). */
-  readonly statusLabel: string | null;
+  readonly statusLabel?: string | null;
   readonly subtitleAccent?: boolean;
   readonly gitControls: ThreadGitControlsProps;
   readonly activityMenu?: AppBarMenu | null;
@@ -180,7 +180,7 @@ export function ThreadHeader(props: {
           <CaptainTitle captain={captain.captain} status={props.statusLabel ?? ""} />
         ) : undefined
       }
-      subtitle={captain ? props.statusLabel : props.subtitle}
+      subtitle={captain ? (props.statusLabel ?? null) : props.subtitle}
       subtitleAccent={props.subtitleAccent}
       onBackToList={goBack}
       backInSplitView={

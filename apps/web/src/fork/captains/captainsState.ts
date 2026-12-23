@@ -72,7 +72,7 @@ export const needsYouAtom = Atom.make((get) => {
 const NO_NEEDS: ReadonlyArray<Need> = Object.freeze([]);
 
 /** By the captain's key. Built once from the list, so a portrait's count is a lookup. */
-export const needsByCaptainAtom = Atom.make((get) => {
+const needsByCaptainAtom = Atom.make((get) => {
   const byCaptain = new Map<string, Need[]>();
   for (const need of get(needsYouAtom)) {
     if (need.captain === null) continue;

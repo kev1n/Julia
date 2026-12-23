@@ -40,7 +40,7 @@ import { openStore } from "./crewStore.ts";
 import { crewRound } from "./crewWorker.ts";
 
 export const instanceId = ProviderInstanceId.make("codex");
-export const projectId = ProjectId.make("captains-project");
+const projectId = ProjectId.make("captains-project");
 /** A second account of the same provider, for work that moves at a usage limit. */
 export const otherInstanceId = ProviderInstanceId.make("codex_other");
 const adapterFor = (id: ProviderInstanceId) =>

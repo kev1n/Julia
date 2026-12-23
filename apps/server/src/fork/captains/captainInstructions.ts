@@ -32,7 +32,7 @@ export const captainText = ({ name, role, home }: Captain) =>
     "</captain>",
   ].join("\n");
 
-export function crewText(
+function crewText(
   captain: CaptainBrief | undefined,
   ref: CrewThreadRef,
   rulesPath: string | undefined,

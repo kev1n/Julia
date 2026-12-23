@@ -17,7 +17,7 @@ type Records = Pick<OrchestrationV2AppThread, "id" | "captain" | "crew">;
 export const sameThread = (left: CrewThreadRef, right: CrewThreadRef) =>
   left.environmentId === right.environmentId && left.threadId === right.threadId;
 
-export const isClosed = (job: CrewJob) => job.state !== "open";
+const isClosed = (job: CrewJob) => job.state !== "open";
 
 /** Why the update may not be applied, or null. */
 export function captainRefusal(

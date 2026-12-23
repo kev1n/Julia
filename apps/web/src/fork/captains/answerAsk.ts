@@ -20,7 +20,7 @@ import { threadEnvironment } from "../../state/threads";
 import type { AskAnswer } from "./AskCard";
 import { forkAsks } from "./captainsState";
 
-export async function reportAnswer(result: AtomCommandResult<unknown, unknown>): Promise<boolean> {
+async function reportAnswer(result: AtomCommandResult<unknown, unknown>): Promise<boolean> {
   if (result._tag === "Success") return true;
   if (isAtomCommandInterrupted(result)) return false;
   const m = await getMessages();

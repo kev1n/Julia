@@ -50,7 +50,7 @@ export type CrewThreadRef = typeof CrewThreadRef.Type;
  * `open` until its captain has checked the outcome. A finished turn never closes a job: work can be
  * written and not shipped.
  */
-export const CREW_JOB_STATES = ["open", "delivered", "dropped"] as const;
+const CREW_JOB_STATES = ["open", "delivered", "dropped"] as const;
 export const CrewJobState = Schema.Literals(CREW_JOB_STATES);
 export type CrewJobState = typeof CrewJobState.Type;
 

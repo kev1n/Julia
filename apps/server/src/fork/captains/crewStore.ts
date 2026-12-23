@@ -71,7 +71,6 @@ export const openStore = (userdataDir: string, environmentId: EnvironmentId) => 
 };
 /** This machine, once its records are open. */
 export const thisMachine = () => here;
-export const storeIsOpen = () => path !== null;
 
 export const refKey = (ref: CrewThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
