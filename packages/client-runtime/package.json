@@ -556,6 +556,10 @@
       "types": "./src/state/askOptions.ts",
       "default": "./src/state/askOptions.ts"
     },
+    "./state/ask-drafts": {
+      "types": "./src/state/askDrafts.ts",
+      "default": "./src/state/askDrafts.ts"
+    },
     "./state/captain-rows": {
       "types": "./src/state/captainRows.ts",
       "default": "./src/state/captainRows.ts"

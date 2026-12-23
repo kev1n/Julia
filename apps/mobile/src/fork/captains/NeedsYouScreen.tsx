@@ -13,6 +13,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { needsYouAtom, needText, outsideAsksAtom } from "./captainsState";
 import { NeedChat, speakerOf } from "./NeedChat";
 import { Replied, Said, useReplyColor } from "./Texts";
+import { useAskDrafts } from "./useAskDrafts";
 import { type Answered, useNeedQueue } from "./useNeedQueue";
 
 /** Android draws a menu title with "…" on one line, and wraps any other over as many as it takes. */
@@ -54,7 +55,9 @@ export function NeedsYouScreen({
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
-  const queue = useNeedQueue(useAtomValue(needsYouAtom), route.params?.captain);
+  const needs = useAtomValue(needsYouAtom);
+  const queue = useNeedQueue(needs, route.params?.captain);
+  const drafts = useAskDrafts(needs);
   const { current } = queue;
   const failed = useAtomValue(outsideAsksAtom).flatMap(({ environmentId, sources }) =>
     sources.flatMap(({ id, label, error }) =>
@@ -106,13 +109,8 @@ export function NeedsYouScreen({
                 ))}
               </>
             }
-            onAnswered={(answer) =>
-              queue.onAnswered(current, {
-                by: speakerOf(current),
-                question: needText(current, m),
-                answer,
-              })
-            }
+            drafts={drafts}
+            onAnswered={(said) => queue.onAnswered(current, { by: speakerOf(current), ...said })}
             onSkip={() => queue.onSkip(current)}
           />
         ) : queue.open.length > 0 ? (

@@ -1,3 +1,4 @@
+import { askBox, type AskDraftStore } from "@t3tools/client-runtime/state/ask-drafts";
 import type { AskOption } from "@t3tools/client-runtime/state/ask-options";
 import { T, useGT } from "gt-react";
 import { ArrowUpIcon } from "lucide-react";
@@ -72,6 +73,10 @@ export function Replied({ text }: { text: string }) {
  * A reply that is picked goes into the box with what it leads to, and leaves with Enter.
  */
 export function AskChat(props: {
+  /** Names the question; words written for one never go to the next. */
+  readonly askKey: string;
+  readonly needKey: string;
+  readonly drafts: AskDraftStore;
   readonly by: Speaker;
   readonly question: string;
   /** What it rests on, told when the user asks. */
@@ -81,7 +86,7 @@ export function AskChat(props: {
   readonly allowWords: boolean;
   /** Null where only the thread itself can answer. */
   readonly onAnswer: ((answer: AskAnswer) => Promise<boolean>) | null;
-  readonly onAnswered: (answer: string) => void;
+  readonly onAnswered: (said: { readonly question: string; readonly answer: string }) => void;
   readonly onSkip: () => void;
   /** The user is at it, so no other question may take its place. */
   readonly onTouch: () => void;
@@ -94,18 +99,9 @@ export function AskChat(props: {
   const gt = useGT();
   const { by, onAnswer, options } = props;
   const [told, setTold] = useState(false);
-  const [picked, setPicked] = useState<AskOption | null>(null);
-  const [words, setWords] = useState("");
-  const [sending, setSending] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
-  const text = words.trim();
-  const send = async () => {
-    if (!onAnswer || sending || text === "") return;
-    setSending(true);
-    // A failed answer stays in the box.
-    if (await onAnswer(picked ? { option: picked } : { words: text })) props.onAnswered(text);
-    else setSending(false);
-  };
+  const ask = askBox(props.drafts, { ...props, send: onAnswer });
+  const { picked, sending } = ask;
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="ask">
       <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto px-5">
@@ -129,17 +125,18 @@ export function AskChat(props: {
                 key={option.value}
                 type="button"
                 disabled={sending || !onAnswer}
-                aria-pressed={picked === option}
+                aria-pressed={picked?.value === option.value}
                 onClick={() => {
                   props.onTouch();
-                  setPicked(option);
-                  setWords(option.label);
+                  ask.pick(option);
                   // Enter then sends it.
                   box.current?.focus();
                 }}
                 className={cn(
                   "cursor-pointer rounded-2xl border px-3.5 py-2 text-left text-sm wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-                  picked === option ? "border-current bg-accent" : "border-border hover:bg-accent",
+                  picked?.value === option.value
+                    ? "border-current bg-accent"
+                    : "border-border hover:bg-accent",
                   ACCENT_TEXT,
                 )}
                 dir={textDirection(option.label)}
@@ -172,7 +169,7 @@ export function AskChat(props: {
           className="px-5 pb-5"
           onSubmit={(event) => {
             event.preventDefault();
-            void send();
+            ask.send();
           }}
         >
           <ComposerSurface.Shell>
@@ -196,26 +193,25 @@ export function AskChat(props: {
                   dir="auto"
                   aria-label={gt`Your answer`}
                   placeholder={gt`Message ${{ name: by.name }}`}
-                  value={words}
+                  value={ask.words}
                   readOnly={!props.allowWords}
                   disabled={sending}
                   onChange={(event) => {
                     props.onTouch();
-                    setWords(event.target.value);
-                    setPicked(null);
+                    ask.write(event.target.value);
                   }}
                   onKeyDown={(event) => {
                     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
                       return;
                     event.preventDefault();
-                    void send();
+                    ask.send();
                   }}
                 />
                 <Button
                   type="submit"
                   size="icon-sm"
                   aria-label={gt`Send answer`}
-                  disabled={sending || text === ""}
+                  disabled={!ask.canSend}
                 >
                   <ArrowUpIcon />
                 </Button>

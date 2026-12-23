@@ -1,7 +1,8 @@
+import { askBox, type AskDraftStore } from "@t3tools/client-runtime/state/ask-drafts";
 import type { AskOption } from "@t3tools/client-runtime/state/ask-options";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import { T, useGT } from "gt-react-native";
-import { useRef, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   Pressable,
   ScrollView,
@@ -25,7 +26,6 @@ import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import type { SendAnswer } from "./answerAsk";
 import { Said, type Speaker, useReplyColor } from "./Texts";
-import { useAsk } from "./useAsk";
 
 export function QuietButton(props: {
   readonly label: ReactNode;
@@ -121,6 +121,8 @@ function useReadingPlace(place: string, told: boolean) {
 export function AskChat(props: {
   /** Names the question; words written for one never go to the next. */
   readonly askKey: string;
+  readonly needKey: string;
+  readonly drafts: AskDraftStore;
   readonly by: Speaker;
   readonly question: string;
   /** What it rests on, told when the user asks. */
@@ -130,7 +132,7 @@ export function AskChat(props: {
   readonly allowWords: boolean;
   /** Null where only the thread itself can answer. */
   readonly send: SendAnswer | null;
-  readonly onAnswered: (answer: string) => void;
+  readonly onAnswered: (said: { readonly question: string; readonly answer: string }) => void;
   readonly onSkip: () => void;
   /** What was asked and answered before it. */
   readonly earlier: ReactNode;
@@ -143,8 +145,10 @@ export function AskChat(props: {
   const keyboardVisible = useKeyboardState((keyboard) => keyboard.isVisible);
   const color = useReplyColor();
   const { by, options } = props;
-  const ask = useAsk({ key: props.askKey, send: props.send, onAnswered: props.onAnswered });
-  const { picked, sending, told } = ask;
+  const ask = askBox(props.drafts, props);
+  const { picked, sending } = ask;
+  const [toldKey, setToldKey] = useState<string | null>(null);
+  const told = toldKey === props.askKey;
   const { scrollProps, onToldLayout } = useReadingPlace(`${props.askKey}:${told}`, told);
   return (
     <View className="flex-1" testID="ask">
@@ -204,7 +208,7 @@ export function AskChat(props: {
         ) : null}
         <View className="-mr-2 flex-row flex-wrap justify-end gap-x-2">
           {props.more && !told ? (
-            <QuietButton label={<T>Tell me more</T>} onPress={ask.tell} />
+            <QuietButton label={<T>Tell me more</T>} onPress={() => setToldKey(props.askKey)} />
           ) : null}
           {props.aside}
           <QuietButton label={<T>Not now</T>} disabled={sending} onPress={props.onSkip} />

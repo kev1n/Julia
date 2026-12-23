@@ -149,6 +149,7 @@ import {
 } from "./TimelineWorkGroupRows";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { CaptainTimelineRow } from "../../fork/captains/CaptainTimelineRow";
+import { captainChatToolCalls } from "@t3tools/client-runtime/state/captain-rows";
 import { captainRows } from "../../fork/captains/captainRows";
 import { useIsCaptainChat } from "../../fork/captains/captainsState";
 import { UserMessageRow } from "./TimelineUserMessageRow";
@@ -670,8 +671,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const screenReaderAnnouncements = useClientSettings(
     (settings) => settings.screenReaderAnnouncements,
   );
-  const toolCallVisibility =
-    findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
+  // Fork: a captain's chat shows texts, not the work behind them (fork/captains).
+  const isCaptainChat = useIsCaptainChat(citationThreadRef);
+  const toolCallVisibility = captainChatToolCalls(
+    isCaptainChat,
+    findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility,
+  );
   const revealedMessageId = citationRequest?.citation.messageId ?? null;
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
@@ -797,8 +802,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     toolCallVisibility,
     revealedMessageId,
   });
-  // Fork: a captain's chat shows texts, not the work behind them (fork/captains).
-  const isCaptainChat = useIsCaptainChat(citationThreadRef);
   const rows = useStableRows(
     isCaptainChat ? captainRows(rawRows, { runningRunId, pendingApprovalRequestIds }) : rawRows,
     listIdentityKey,

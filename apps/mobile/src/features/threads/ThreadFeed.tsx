@@ -346,6 +346,7 @@ import {
   useCaptainFeed,
   useShowsActions,
 } from "../../fork/captains/CaptainFeed";
+import { captainChatToolCalls } from "@t3tools/client-runtime/state/captain-rows";
 import { captainFeedRows } from "../../fork/captains/captainFeedRows";
 import { useCaptainRecordOfChat } from "../../fork/captains/captainsState";
 import { useDeferredWork } from "./useDeferredWork";
@@ -3433,6 +3434,7 @@ function useThreadFeedPresentation(
   expandedTurnIds: ReadonlySet<RunId>,
   expandedWorkGroups: Record<string, boolean>,
   revealedMessageId: MessageId | null,
+  isCaptainChat: boolean,
 ) {
   const [feedCache] = useState(createThreadFeedCache);
   const messages = useMessages();
@@ -3454,7 +3456,10 @@ function useThreadFeedPresentation(
         hasSubagents: props.onOpenAgents !== undefined,
         environmentId: props.environmentId,
         childThreadInputs: props.childThreadInputs,
-        toolCallVisibility: props.toolCallVisibility ?? "showAll",
+        toolCallVisibility: captainChatToolCalls(
+          isCaptainChat,
+          props.toolCallVisibility ?? "showAll",
+        ),
         revealedMessageId,
         windowsHost: props.windowsHost ?? false,
       },
@@ -4500,6 +4505,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     expandedTurnIds,
     expandedWorkGroups,
     revealedMessageId,
+    isCaptainChat,
   );
   // Keep these derivations separate so React Compiler can reuse extraData. A fresh
   // extraData makes LegendList recheck fixed sizes for every row, including offscreen ones.

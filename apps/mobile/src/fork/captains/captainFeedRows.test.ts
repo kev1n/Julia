@@ -1,3 +1,4 @@
+import { captainChatToolCalls } from "@t3tools/client-runtime/state/captain-rows";
 import {
   buildThreadFeed,
   deriveThreadFeedPresentation,
@@ -11,6 +12,7 @@ import {
   TurnItemId,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 
@@ -82,7 +84,11 @@ const latest = (status: ThreadFeedLatestRun["status"]): ThreadFeedLatestRun => (
 /** The rows of a captain's chat, over the feed that any chat on the phone has. */
 function rowsOf(
   items: ReadonlyArray<OrchestrationV2TurnItem>,
-  { open = false, status = "completed" as ThreadFeedLatestRun["status"] } = {},
+  {
+    open = false,
+    status = "completed" as ThreadFeedLatestRun["status"],
+    toolCalls = "showAll" as ToolCallVisibility,
+  } = {},
 ) {
   const feed = buildThreadFeed(
     items.map((item, position) => ({
@@ -100,6 +106,9 @@ function rowsOf(
     new Set(open ? [run] : []),
     new Set(),
     workingSince,
+    false,
+    undefined,
+    { toolCallVisibility: captainChatToolCalls(true, toolCalls), revealedMessageId: null },
   );
   const show = () => captainFeedRows(rows, { latestRun: latest(status), workingSince });
   return {
@@ -123,6 +132,12 @@ it("shows a turn's last reply without its closing line, and its work only when o
     "activity-group",
     "It was. Fixed.",
   ]);
+});
+
+it("opens the work where tool calls are hidden", () => {
+  const toolCalls = "zen";
+  expect(rowsOf(turn, { toolCalls }).show().at(-1)).toMatchObject({ captainWork: { runId: run } });
+  expect(rowsOf(turn, { toolCalls, open: true }).shown).toContain("activity-group");
 });
 
 it("types while the captain works, and shows nothing for a turn that has nothing to tell", () => {

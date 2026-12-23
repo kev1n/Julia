@@ -1,0 +1,90 @@
+/**
+ * Fork: the unfinished answers of Needs you, by question, for as long as its page is open (FORK.md
+ * "Captains"). The page keeps them, since the message box shows one question at a time.
+ */
+import type { AskOption } from "./askOptions.ts";
+
+interface AskDraft {
+  /** The list entry the question belongs to; a thread's next question has the same one. */
+  readonly needKey: string;
+  readonly words: string;
+  readonly picked: AskOption | null;
+  /** An answered question can stand in the list until that is read again. */
+  readonly state: "open" | "sending" | "answered";
+}
+
+export type AskDrafts = Readonly<Record<string, AskDraft>>;
+
+export interface AskDraftStore {
+  readonly drafts: AskDrafts;
+  readonly update: (change: (drafts: AskDrafts) => AskDrafts) => void;
+  /** Questions whose answer is on its way. Two taps can come before a draft says so. */
+  readonly onWay: Set<string>;
+}
+
+const fresh = (needKey: string): AskDraft => ({ needKey, words: "", picked: null, state: "open" });
+
+/**
+ * The drafts of what is still listed, the same object when that is all. A question that left the
+ * list is over; an answer on its way still keeps it from being sent twice if it comes back.
+ */
+export function listedDrafts(drafts: AskDrafts, listed: ReadonlySet<string>): AskDrafts {
+  const entries = Object.entries(drafts);
+  const over = ([, draft]: (typeof entries)[number]) =>
+    !listed.has(draft.needKey) && (draft.state !== "sending" || draft.words !== "");
+  if (!entries.some(over)) return drafts;
+  return Object.fromEntries(
+    entries.flatMap(([key, draft]) =>
+      !over([key, draft])
+        ? [[key, draft]]
+        : draft.state === "sending"
+          ? [[key, { ...fresh(draft.needKey), state: draft.state }]]
+          : [],
+    ),
+  );
+}
+
+/** The message box under the question `askKey`. Only `send` sends, and once. */
+export function askBox(
+  { drafts, update, onWay }: AskDraftStore,
+  ask: {
+    readonly askKey: string;
+    readonly needKey: string;
+    /** As the user reads it, which is what the history repeats. */
+    readonly question: string;
+    readonly send:
+      | ((answer: { readonly option: AskOption } | { readonly words: string }) => Promise<boolean>)
+      | null;
+    readonly onAnswered: (said: { readonly question: string; readonly answer: string }) => void;
+  },
+) {
+  const { askKey, needKey, question } = ask;
+  const draft = drafts[askKey] ?? fresh(needKey);
+  const change = (next: Partial<AskDraft>) =>
+    update((current) => ({
+      ...current,
+      [askKey]: { ...(current[askKey] ?? fresh(needKey)), ...next },
+    }));
+  const answer = draft.words.trim();
+  const canSend = ask.send !== null && answer !== "" && draft.state === "open";
+  const send = async () => {
+    if (!ask.send || !canSend || onWay.has(askKey)) return;
+    onWay.add(askKey);
+    change({ state: "sending" });
+    const arrived = await ask.send(draft.picked ? { option: draft.picked } : { words: answer });
+    onWay.delete(askKey);
+    // A failed answer stays in the box.
+    if (!arrived) return change({ state: "open" });
+    change({ words: "", picked: null, state: "answered" });
+    ask.onAnswered({ question, answer });
+  };
+  return {
+    words: draft.words,
+    picked: draft.picked,
+    sending: draft.state !== "open",
+    canSend,
+    pick: (picked: AskOption) => change({ picked, words: picked.label }),
+    write: (words: string) => change({ words, picked: null }),
+    send: () => void send(),
+  };
+}

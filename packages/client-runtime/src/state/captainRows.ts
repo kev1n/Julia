@@ -4,6 +4,7 @@
  * The web and the phone each say what their own rows are, and what is kept is decided here.
  */
 import type { RunId } from "@t3tools/contracts";
+import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { withoutClosingLines } from "@t3tools/shared/closingLine";
 import * as DateTime from "effect/DateTime";
 
@@ -29,6 +30,12 @@ export interface CaptainText<Row, Message> {
   /** The fold with the work behind a reply, which its portrait opens instead. */
   readonly work: Row | null;
 }
+
+/** The work behind a captain's reply opens from its portrait, also where tool calls are hidden. */
+export const captainChatToolCalls = (
+  isCaptainChat: boolean,
+  setting: ToolCallVisibility,
+): ToolCallVisibility => (isCaptainChat ? "showAll" : setting);
 
 /** One object per message, so that an unchanged row stays unchanged. */
 const texts = new WeakMap<CaptainMessage, CaptainMessage>();

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { AskDraftStore } from "@t3tools/client-runtime/state/ask-drafts";
 import { askOptions } from "@t3tools/client-runtime/state/ask-options";
 import type { ThreadAsk } from "@t3tools/client-runtime/state/captains";
 import type { Need, OutsideNeed, ThreadNeed } from "@t3tools/client-runtime/state/needs-you";
@@ -24,7 +25,8 @@ export const speakerOf = (need: Need): Speaker =>
 interface NeedChatProps<Asked extends Need = Need> {
   readonly need: Asked;
   readonly earlier: ReactNode;
-  readonly onAnswered: (answer: string) => void;
+  readonly drafts: AskDraftStore;
+  readonly onAnswered: (said: { readonly question: string; readonly answer: string }) => void;
   readonly onSkip: () => void;
 }
 
@@ -35,6 +37,7 @@ function OutsideAsk({ need, ...chat }: NeedChatProps<OutsideNeed>) {
     <AskChat
       {...chat}
       askKey={need.key}
+      needKey={need.key}
       by={speakerOf(need)}
       question={ask.question}
       more={[ask.detail, ask.context].filter(Boolean).join("\n\n")}
@@ -83,6 +86,7 @@ function RequestAsk({ need, ...chat }: NeedChatProps<ThreadNeed>) {
     <AskChat
       {...chat}
       askKey={`${need.key}:${request?.requestId ?? ""}`}
+      needKey={need.key}
       by={speakerOf(need)}
       question={
         request ? request.questions.map((each) => each.question).join("\n\n") : askText(ask, m)
@@ -120,6 +124,7 @@ function SentenceAsk({
     <AskChat
       {...chat}
       askKey={need.key}
+      needKey={need.key}
       by={speakerOf(need)}
       question={ask.text}
       more=""
