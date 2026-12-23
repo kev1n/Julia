@@ -31,11 +31,11 @@ const message = (
   showAssistantCopyButton: false,
   assistantCopyStreaming: false,
 });
-const fold = (expanded: boolean): MessagesTimelineRow => ({
+const fold = (expanded: boolean, foldId: string = run): MessagesTimelineRow => ({
   kind: "turn-fold",
-  id: "fold",
+  id: `fold:${foldId}`,
   createdAt: at,
-  runId: run,
+  runId: RunId.make(foldId),
   label: "Worked for 2m",
   expanded,
 });
@@ -45,17 +45,27 @@ const turn = (expanded: boolean) => [
   message("looking", "assistant", "Let me look."),
   message("said", "assistant", "It was. Fixed.\n\nNothing needed from you."),
 ];
+const chat = (runningRunId: RunId | null = null) => ({
+  runningRunId,
+  pendingApprovalRequestIds: new Set(["held"]),
+});
 const shown = (rows: ReadonlyArray<MessagesTimelineRow>, running: RunId | null = null) =>
-  captainRows(rows, running).map((row) => (row.kind === "message" ? row.message.text : row.kind));
+  captainRows(rows, chat(running)).map((row) =>
+    row.kind === "message" ? row.message.text : row.kind,
+  );
 
 it("shows a turn's last message without its closing line, and the work only when opened", () => {
   expect(shown(turn(false))).toEqual(["is it stuck?", "It was. Fixed."]);
   expect(shown(turn(true))).toEqual(["is it stuck?", "Let me look.", "It was. Fixed."]);
-  expect(captainRows(turn(false), null).at(-1)).toMatchObject({ captainWork: "hidden" });
+  expect(captainRows(turn(false), chat()).at(-1)).toMatchObject({
+    captainWork: { foldId: run, shown: false },
+  });
 });
 
 it("says nothing while the captain works, and nothing for a turn that has nothing to tell", () => {
-  expect(shown(turn(false), run)).toEqual(["is it stuck?"]);
+  // A turn gets its fold when it ends.
+  const working = turn(false).filter(({ kind }) => kind !== "turn-fold");
+  expect(shown(working, run)).toEqual(["is it stuck?"]);
   expect(
     shown([
       message("woken", "user", "Look at the queue", {
@@ -68,6 +78,49 @@ it("says nothing while the captain works, and nothing for a turn that has nothin
 
 it("keeps a row's message the same object while nothing changes", () => {
   const rows = turn(false);
-  const last = () => captainRows(rows, null).at(-1) as { message: ChatMessage };
+  const last = () => captainRows(rows, chat()).at(-1) as { message: ChatMessage };
   expect(last().message).toBe(last().message);
+});
+
+it("opens the work after a steer from its own reply, and leaves a way in where no reply came", () => {
+  const steered = [
+    message("asked", "user", "fix it"),
+    fold(false),
+    message("steer", "user", "and the other one"),
+    fold(false, "run-1:steer:1"),
+    message("said", "assistant", "Both fixed."),
+  ];
+  expect(shown(steered)).toEqual(["fix it", "turn-fold", "and the other one", "Both fixed."]);
+  expect(captainRows(steered, chat()).at(-1)).toMatchObject({
+    captainWork: { foldId: "run-1:steer:1", shown: false },
+  });
+});
+
+it("keeps every reply of turns that have no run", () => {
+  expect(
+    shown([
+      message("q1", "user", "one?", { runId: null }),
+      message("a1", "assistant", "One.", { runId: null }),
+      message("q2", "user", "two?", { runId: null }),
+      message("a2", "assistant", "Two.", { runId: null }),
+    ]),
+  ).toEqual(["one?", "One.", "two?", "Two."]);
+});
+
+it("keeps what holds or ended the turn, and drops a command that only failed", () => {
+  const work = (id: string, entry: object) =>
+    ({
+      kind: "work",
+      id,
+      createdAt: at,
+      isExpandedToolGroup: false,
+      groupedEntries: [{ id, createdAt: at, label: id, tone: "error", ...entry }],
+    }) as unknown as MessagesTimelineRow;
+  const rows = [
+    message("asked", "user", "deploy it"),
+    work("command", { itemType: "command_execution", toolLifecycleStatus: "failed" }),
+    work("approval", { projectedItem: { item: { type: "approval_request", requestId: "held" } } }),
+    work("crash", { sourceActivityKind: "runtime.error" }),
+  ];
+  expect(captainRows(rows, chat(run)).map(({ id }) => id)).toEqual(["asked", "approval", "crash"]);
 });

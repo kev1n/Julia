@@ -23,14 +23,24 @@ function textOf(message: ChatMessage): ChatMessage {
   return said;
 }
 
+interface CaptainChatState {
+  readonly runningRunId: RunId | null;
+  readonly pendingApprovalRequestIds: ReadonlySet<string>;
+}
+
 /** What is neither said nor work: it failed, or it waits for the user. */
-function isKept(row: MessagesTimelineRow): boolean {
+function isKept(row: MessagesTimelineRow, chat: CaptainChatState): boolean {
   switch (row.kind) {
     case "work":
-      return row.groupedEntries.some(
-        ({ projectedItem }) =>
-          projectedItem?.item.type === "error" && projectedItem.item.status === "failed",
-      );
+      // A command that failed is work; an error that ended or held the turn is not.
+      return row.groupedEntries.some((entry) => {
+        const item = entry.projectedItem?.item;
+        return (
+          (entry.itemType === "error" && entry.toolLifecycleStatus === "failed") ||
+          entry.sourceActivityKind === "runtime.error" ||
+          (item?.type === "approval_request" && chat.pendingApprovalRequestIds.has(item.requestId))
+        );
+      });
     case "context-compaction":
       return row.failed === true;
     case "event":
@@ -49,19 +59,25 @@ function isKept(row: MessagesTimelineRow): boolean {
   }
 }
 
+/** The row of each turn's last reply. A turn without a run ends where the user speaks next. */
+function lastReplies(rows: ReadonlyArray<MessagesTimelineRow>): ReadonlySet<string> {
+  const byTurn = new Map<string, string>();
+  let part = 0;
+  for (const row of rows) {
+    if (row.kind !== "message") continue;
+    if (row.message.role === "user") part += 1;
+    else byTurn.set(row.message.runId ?? `part ${part}`, row.id);
+  }
+  return new Set(byTurn.values());
+}
+
 export function captainRows(
   rows: ReadonlyArray<MessagesTimelineRow>,
-  runningRunId: RunId | null,
+  chat: CaptainChatState,
 ): MessagesTimelineRow[] {
-  const work = new Map<RunId, "hidden" | "shown">();
-  const lastReply = new Map<RunId | null, string>();
-  for (const row of rows) {
-    if (row.kind === "turn-fold") work.set(row.runId, row.expanded ? "shown" : "hidden");
-    if (row.kind === "message" && row.message.role === "assistant")
-      lastReply.set(row.message.runId, row.id);
-  }
+  const replies = lastReplies(rows);
   const kept: MessagesTimelineRow[] = [];
-  let shownRunId: RunId | null = null;
+  let fold: Extract<MessagesTimelineRow, { kind: "turn-fold" }> | null = null;
   let day = "";
   const say = (row: MessageRow) => {
     const rowDay = new Date(row.createdAt).toDateString();
@@ -70,36 +86,39 @@ export function captainRows(
   };
   for (const row of rows) {
     if (row.kind === "turn-fold") {
-      shownRunId = row.expanded ? row.runId : null;
+      // It goes once a reply takes it over. Work that led to no reply keeps its own way in.
+      fold = row;
+      kept.push(row);
       continue;
     }
     if (row.kind !== "message") {
-      if (shownRunId !== null || isKept(row)) kept.push(row);
+      if (fold?.expanded || isKept(row, chat)) kept.push(row);
       continue;
     }
-    const { runId, role } = row.message;
-    if (runId !== shownRunId) shownRunId = null;
-    if (role === "user") {
+    if (row.message.role === "user") {
+      fold = null;
       // Nobody wrote the text a schedule wakes the captain with.
-      if (row.message.scheduledTaskId === undefined || shownRunId !== null) say(row);
+      if (row.message.scheduledTaskId === undefined) say(row);
       continue;
     }
-    if (lastReply.get(runId) !== row.id) {
-      if (shownRunId !== null) kept.push(row);
+    if (!replies.has(row.id)) {
+      if (fold?.expanded) kept.push(row);
       continue;
     }
-    if (runId !== null && runId === runningRunId) continue;
+    const { runId } = row.message;
+    if (runId !== null && runId === chat.runningRunId) continue;
+    const work = fold;
+    if (work) kept.splice(kept.indexOf(work), 1);
     const message = textOf(row.message);
     // A turn with nothing to tell says nothing.
     if (message.text.trim() === "" && message !== row.message) continue;
-    const captainWork = runId === null ? undefined : work.get(runId);
     say({
       ...row,
       message,
       ...(row.assistantMetaBelow
         ? { showAssistantMeta: true, showAssistantCopyButton: true, assistantMetaBelow: false }
         : {}),
-      ...(captainWork ? { captainWork } : {}),
+      ...(work ? { captainWork: { foldId: work.runId, shown: work.expanded } } : {}),
     });
   }
   return kept;

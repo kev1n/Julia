@@ -114,11 +114,17 @@ export function NeedsYouPage() {
   );
   const { captain } = useSearch({ from: "/_chat/needs-you" });
   const [answered, setAnswered] = useState<ReadonlyArray<Answered>>([]);
+  const [sent, setSent] = useState<ReadonlyArray<string>>([]);
   const [putOff, setPutOff] = useState<ReadonlySet<string>>(new Set());
   const [pickedKey, setPickedKey] = useState<string | null>(null);
 
-  // A machine's list still holds what was just answered until it is read again.
-  const open = needs.filter(({ key }) => !answered.some((each) => each.key === key));
+  // A list still holds what was just answered until it is read again. A question that left the list
+  // and comes back is a new one.
+  const listed = new Set(needs.map(({ key }) => key));
+  if (sent.some((key) => !listed.has(key))) setSent(sent.filter((key) => listed.has(key)));
+  if ([...putOff].some((key) => !listed.has(key)))
+    setPutOff(new Set([...putOff].filter((key) => listed.has(key))));
+  const open = needs.filter(({ key }) => !sent.includes(key));
   const inTurn = open.filter(({ key }) => !putOff.has(key));
   const current =
     open.find(({ key }) => key === pickedKey) ??
@@ -158,10 +164,13 @@ export function NeedsYouPage() {
             earlier={earlier}
             onAnswered={(answer) => {
               setPickedKey(null);
+              // What holds a thread's run has one key for each thread; its next question follows at once.
+              if (current.type === "outside" || current.ask.type === "sentence")
+                setSent((before) => [...before, current.key]);
               setAnswered((before) => [
                 ...before,
                 {
-                  key: current.key,
+                  key: `${before.length}:${current.key}`,
                   by: speakerOf(current),
                   question: needText(current, m),
                   answer,

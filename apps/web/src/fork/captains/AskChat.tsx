@@ -135,7 +135,7 @@ export function AskChat(props: {
                   box.current?.focus();
                 }}
                 className={cn(
-                  "cursor-pointer rounded-2xl border px-3.5 py-2 text-left text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                  "cursor-pointer rounded-2xl border px-3.5 py-2 text-left text-sm wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
                   picked === option ? "border-current bg-accent" : "border-border hover:bg-accent",
                   ACCENT_TEXT,
                 )}
@@ -170,7 +170,8 @@ export function AskChat(props: {
             <ComposerSurface.Host className="p-3">
               {picked?.description ? (
                 <p
-                  className="px-1 pb-2 text-xs/4.5 text-muted-foreground wrap-anywhere"
+                  tabIndex={0}
+                  className="max-h-40 overflow-y-auto px-2.5 pb-1.5 text-xs/4.5 text-muted-foreground wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                   dir={textDirection(picked.description)}
                 >
                   {picked.description}

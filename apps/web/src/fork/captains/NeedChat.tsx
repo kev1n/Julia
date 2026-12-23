@@ -98,6 +98,8 @@ function RequestAsk({ need, ...chat }: NeedChatProps<ThreadNeed>) {
   const approvals = ask.type === "approval" ? (pending?.approvals ?? []) : [];
   return (
     <AskChat
+      // Words written for one question never go to the next.
+      key={request?.requestId}
       {...chat}
       by={speakerOf(need)}
       question={

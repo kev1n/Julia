@@ -800,7 +800,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // Fork: a captain's chat shows texts, not the work behind them (fork/captains).
   const isCaptainChat = useIsCaptainChat(citationThreadRef);
   const rows = useStableRows(
-    isCaptainChat ? captainRows(rawRows, runningRunId) : rawRows,
+    isCaptainChat ? captainRows(rawRows, { runningRunId, pendingApprovalRequestIds }) : rawRows,
     listIdentityKey,
   );
   // A long turn can page its user message out; that thread opens at the end like any other.

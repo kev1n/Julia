@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { answeredAsk, isCrewReport } from "@t3tools/client-runtime/state/crew-reports";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
-import type { Captain, RunId } from "@t3tools/contracts";
+import type { Captain } from "@t3tools/contracts";
 import { T, useGT, useLocale } from "gt-react";
 import { use, useState, type ComponentProps, type ReactNode } from "react";
 
@@ -76,7 +76,7 @@ function ReplyPortrait({ captain, work }: { captain: Captain; work?: TurnWork | 
             type="button"
             aria-label={label}
             aria-expanded={work.shown}
-            onClick={() => onToggleTurnFold(work.runId)}
+            onClick={() => onToggleTurnFold(work.foldId)}
             className="cursor-pointer rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           >
             {portrait}
@@ -88,10 +88,7 @@ function ReplyPortrait({ captain, work }: { captain: Captain; work?: TurnWork | 
   );
 }
 
-interface TurnWork {
-  readonly runId: RunId;
-  readonly shown: boolean;
-}
+type TurnWork = NonNullable<Extract<TimelineRow, { kind: "message" }>["captainWork"]>;
 
 function CaptainReply(props: {
   captain: Captain;
@@ -214,11 +211,7 @@ function dressed(row: TimelineRow, captain: Captain, children: ReactNode): React
       <CaptainReply
         captain={captain}
         hasActions={row.kind === "message" && row.showAssistantMeta === true}
-        work={
-          row.kind === "message" && row.captainWork && row.message.runId
-            ? { runId: row.message.runId, shown: row.captainWork === "shown" }
-            : undefined
-        }
+        work={row.kind === "message" ? row.captainWork : undefined}
       >
         {children}
       </CaptainReply>
