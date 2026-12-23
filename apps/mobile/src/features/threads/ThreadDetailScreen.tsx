@@ -222,6 +222,7 @@ import {
   selectPendingAcknowledgedMessages,
 } from "./pending-thread-feed";
 import { PendingApprovalCard } from "./PendingApprovalCard";
+import { CaptainPill, useCaptainPlaceholder } from "../../fork/captains/CaptainChat";
 import { ThreadHistoryNotice } from "../../fork/ThreadHistoryNotice";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
@@ -664,7 +665,11 @@ function ThreadDetailBody(
   // Fork: follow limit failover into the new tab when it happens while this
   // thread is open. Reopening a thread that already moved on stays put.
   const selectDetail = useSelectWorkspaceDetail();
-  const visibleChatTabs = useVisibleChatStripTabs(props.draftMode ? null : props.selectedThread);
+  // Fork: a captain has one chat, and its header already names it (fork/captains).
+  const captainPlaceholder = useCaptainPlaceholder(props.selectedThreadDetailRef);
+  const visibleChatTabs = useVisibleChatStripTabs(
+    props.draftMode || captainPlaceholder !== null ? null : props.selectedThread,
+  );
   const continuedInThreadId = props.selectedThread.limitRecovery?.continuedIn;
   const continuedInShell = useThreadShell(
     continuedInThreadId === undefined
@@ -2279,6 +2284,7 @@ function ThreadDetailBody(
                         ) : null}
                       </Animated.View>
                     ) : null}
+                    <CaptainPill threadRef={props.selectedThreadDetailRef} />
                   </ComposerPanels>
                 </View>
 
@@ -2343,7 +2349,7 @@ function ThreadDetailBody(
                             ? props.activePendingApproval.supportsFeedback
                               ? gt`Send feedback to decline this request`
                               : gt`Send a message to decline and redirect the agent`
-                            : gt`Ask anything`
+                            : (captainPlaceholder ?? gt`Ask anything`)
                         }
                         contentMaxWidth={contentMaxWidth}
                         draftControls={props.draftMode?.controls(draftViewportHeight)}

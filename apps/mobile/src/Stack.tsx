@@ -157,6 +157,8 @@ import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
+import { CrewScreen } from "./fork/captains/CrewScreen";
+import { NeedsYouScreen } from "./fork/captains/NeedsYouScreen";
 import { SettingsLabsRouteScreen } from "./features/settings/ThreadSettingsSections";
 import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
 import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
@@ -687,6 +689,17 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: ThreadRouteScreen,
       linking: { path: "threads/:environmentId?/:threadId?", alias: ["new/draft"] },
       options: pageRoute({ duoMinimize: "onScrollUp" }),
+    }),
+    // Fork: fork/captains.
+    NeedsYou: createNativeStackScreen({
+      screen: NeedsYouScreen,
+      linking: "needs-you",
+      options: pageRoute(),
+    }),
+    CaptainCrew: createNativeStackScreen({
+      screen: CrewScreen,
+      linking: `${THREAD_LINKING_PREFIX}/crew`,
+      options: pageRoute(),
     }),
     NewTaskProject: createNativeStackScreen({
       screen: NewTaskRouteScreen,

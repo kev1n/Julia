@@ -86,7 +86,9 @@ import {
   PlugIcon,
   SquarePenIcon,
   TextSearchIcon,
+  InboxIcon,
   UserPlusIcon,
+  UsersIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
@@ -276,6 +278,7 @@ import {
   remoteProjectSourceIcon,
   sourceControlHostIcon,
 } from "./CommandPaletteAddProject";
+import { openCaptainDialog } from "../fork/captains/captainActions";
 import { useCommandPaletteThreadActions } from "./CommandPaletteThreadActions";
 import {
   CommandPaletteThreadQueryContext,
@@ -2161,6 +2164,39 @@ function OpenCommandPaletteDialog(props: {
       );
     },
   });
+
+  // Fork: fork/captains.
+  actionItems.push(
+    {
+      kind: "action",
+      value: "action:needs-you",
+      searchTerms: ["needs you", "asks", "questions", "decisions", "waiting", "captains"],
+      title: gt`Needs you`,
+      icon: <InboxIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/needs-you" });
+      },
+    },
+    {
+      kind: "action",
+      value: "action:new-captain",
+      searchTerms: ["new captain", "captain", "crew", "create"],
+      title: gt`New captain`,
+      icon: <UserPlusIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openCaptainDialog(null),
+    },
+  );
+  if (activeThread?.captain) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:open-crew",
+      searchTerms: ["crew", "captain", "threads", "panel"],
+      title: gt`Show crew`,
+      icon: <UsersIcon className={ITEM_ICON_CLASS} />,
+      run: async () => useRightPanelStore.getState().open(threadRef, "crew"),
+    });
+  }
 
   if (workflowsReachable) {
     actionItems.push({
