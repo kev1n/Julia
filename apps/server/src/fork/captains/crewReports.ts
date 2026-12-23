@@ -24,7 +24,7 @@ import * as Schema from "effect/Schema";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import { isClaudeOnly } from "../claudeOnly.ts";
-import { closingNeeds } from "../threadTriage/closingLine.ts";
+import { closingNeeds } from "@t3tools/shared/closingLine";
 import { applyAutoTriage, runEdge } from "../threadTriage/triageAutoStage.ts";
 import { briefFor } from "./captainBrief.ts";
 import { askOwner } from "./crewFleet.ts";

@@ -54,7 +54,7 @@ export function CaptainPill({ threadRef }: { threadRef: ScopedThreadRef | null }
         <button
           type="button"
           className={PILL_CLASS}
-          onClick={() => void navigate({ to: "/needs-you" })}
+          onClick={() => void navigate({ to: "/needs-you", search: { captain: entry.key } })}
         >
           <AskCount count={needs.length} className="shrink-0" />
           <span className={cn("min-w-0 truncate", ACCENT_TEXT)} dir={textDirection(text)}>

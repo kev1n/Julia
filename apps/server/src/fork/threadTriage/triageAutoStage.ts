@@ -31,7 +31,7 @@ import * as KeepAwake from "../../background/KeepAwake.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../../serverActivation.ts";
-import { closingNeeds, type ThreadNeed } from "./closingLine.ts";
+import { closingNeeds, type ThreadNeed } from "@t3tools/shared/closingLine";
 import { isTypedPrompt } from "./threadLength.ts";
 
 export type RunEdge = "start" | "end";

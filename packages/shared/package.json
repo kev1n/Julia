@@ -394,6 +394,10 @@
       "types": "./src/promptLinks.ts",
       "import": "./src/promptLinks.ts"
     },
+    "./closingLine": {
+      "types": "./src/closingLine.ts",
+      "import": "./src/closingLine.ts"
+    },
     "./threadLinks": {
       "types": "./src/threadLinks.ts",
       "import": "./src/threadLinks.ts"
