@@ -1,7 +1,8 @@
 /**
  * Fork: on a crew thread's machine, tells its captain each time a run ends with no next one live.
  * It compares the thread's runs with `crewReportedAt` rather than trusting the event that woke it,
- * so a run that ended while the server was down is reported too.
+ * so a run that ended while the server was down is reported too. What it owes stays in the machine's
+ * records until the captain's machine took it.
  */
 import {
   CommandId,
@@ -29,7 +30,14 @@ import { briefFor } from "./captainBrief.ts";
 import { askOwner } from "./crewFleet.ts";
 import { linkTo } from "./crewHandlers.ts";
 import { type CrewReport, CrewReportReply } from "./crewModel.ts";
-import { keepBrief } from "./crewStore.ts";
+import {
+  keepBrief,
+  type OwedReport,
+  oweReports,
+  readStore,
+  settleReport,
+  whereNow,
+} from "./crewStore.ts";
 
 export type CrewShell = OrchestrationV2ThreadShell & { readonly crew: CrewJob };
 
@@ -39,29 +47,7 @@ const stateOf = (shell: CrewShell) =>
 /** Runs that end within it reach their captain together, and by then the next queued one is live. */
 export const GATHER_MS = 1_000;
 
-/** The last run the captain has not heard of, leaving out T3's own idle compactions. */
-const unreportedRun = Effect.fn("captains.unreportedRun")(function* (shell: CrewShell) {
-  const threads = yield* ThreadManagement.ThreadManagementService;
-  const { thread, runs } = yield* threads.getThreadRecords(shell.id, ["runs"]);
-  const since = thread.crewReportedAt == null ? -1 : DateTime.toEpochMillis(thread.crewReportedAt);
-  const ended = runs
-    .flatMap((run) =>
-      run.completedAt !== null &&
-      runEdge(run, new Set()) === "end" &&
-      DateTime.toEpochMillis(run.completedAt) > since
-        ? [{ run, endedAt: DateTime.toEpochMillis(run.completedAt) }]
-        : [],
-    )
-    .toSorted((left, right) => right.endedAt - left.endedAt);
-  if (ended.length === 0) return undefined;
-  const { messages } = yield* threads.getThreadRecords(shell.id, ["messages"], {
-    messageIds: ended.map(({ run }) => run.userMessageId),
-  });
-  const compactions = new Set(
-    messages.flatMap((message) => (idleCompactionOf(message) === undefined ? [] : [message.id])),
-  );
-  return ended.find(({ run }) => !compactions.has(run.userMessageId));
-});
+const millis = DateTime.toEpochMillis;
 
 const lastReply = Effect.fn("captains.lastReply")(function* (run: OrchestrationV2Run) {
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -79,32 +65,125 @@ const lastReply = Effect.fn("captains.lastReply")(function* (run: OrchestrationV
   return subagentResultForRun(records, run).text;
 });
 
-const decodeReply = Schema.decodeUnknownEffect(CrewReportReply);
+/** What a run asks. The thread's stored asks speak for its last run only. */
+const asksAfter = (
+  run: OrchestrationV2Run,
+  reply: string | null,
+  shell: Pick<OrchestrationV2ThreadShell, "latestRunCompletedAt" | "triage">,
+) => {
+  const isLast =
+    shell.latestRunCompletedAt == null ||
+    run.completedAt === null ||
+    millis(shell.latestRunCompletedAt) <= millis(run.completedAt);
+  return (
+    (run.status === "completed" ? closingNeeds(reply ?? "") : null) ??
+    (isLast ? shell.triage?.needs : undefined) ??
+    []
+  );
+};
 
-/** Reports the thread's last ended run once; false while it owes a report it cannot give yet. */
-const reportThread = Effect.fn("captains.reportThread")(function* (before: CrewShell) {
+/** Whether the thread's last run is over for its captain: nothing runs, and nothing it left does. */
+const isOver = Effect.fn("captains.isOver")(function* (run: OrchestrationV2Run) {
   const threads = yield* ThreadManagement.ThreadManagementService;
-  const unreported = yield* unreportedRun(before);
-  if (unreported === undefined) return true;
-  const { run, endedAt } = unreported;
-  if ((yield* Clock.currentTimeMillis) - endedAt < GATHER_MS) return false;
+  if ((yield* Clock.currentTimeMillis) - millis(run.completedAt!) < GATHER_MS) return false;
   // Another listener stores what the run asks. Its command has a fixed id, so this waits for it.
   yield* applyAutoTriage(run, "end");
-  const shell = yield* threads.getThreadShell(before.id);
-  if (shell?.crew == null || shell.activityRunStatus != null) return false;
-  const reply = yield* lastReply(run);
-  const asks =
-    (run.status === "completed" ? closingNeeds(reply ?? "") : null) ?? shell.triage?.needs ?? [];
+  const shell = yield* threads.getThreadShell(run.threadId);
+  if (shell === null || shell.activityRunStatus != null) return false;
   // As it holds the stage (`triageAutoStage.ts`): an ask is needed whatever still runs.
-  if (
-    asks.length === 0 &&
-    (backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []) ||
-      monitorHoldsWakeCompletion(shell))
-  ) {
-    return false;
+  return (
+    asksAfter(run, yield* lastReply(run), shell).length > 0 ||
+    !(
+      backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []) ||
+      monitorHoldsWakeCompletion(shell)
+    )
+  );
+});
+
+/**
+ * Notes every run that ended since the last look and that the captain must hear of. A run whose next
+ * one was there as it ended, or was woken by the work it left, goes on in that one. False while the
+ * last run is not over.
+ */
+const noteEndedRuns = Effect.fn("captains.noteEndedRuns")(function* (shell: CrewShell) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const { thread, runs } = yield* threads.getThreadRecords(shell.id, ["runs"]);
+  const since = thread.crewReportedAt == null ? -1 : millis(thread.crewReportedAt);
+  const candidates = [
+    ...runs
+      .filter(
+        (run) =>
+          run.completedAt !== null &&
+          millis(run.completedAt) > since &&
+          runEdge(run, new Set()) === "end",
+      )
+      .toSorted((left, right) => millis(left.completedAt!) - millis(right.completedAt!)),
+    ...runs.filter(ThreadManagement.isActiveRun),
+  ];
+  if (candidates.length === 0) return true;
+  const { messages } = yield* threads.getThreadRecords(shell.id, ["messages"], {
+    messageIds: candidates.map((run) => run.userMessageId),
+  });
+  const prompts = new Map(messages.map((message) => [message.id, message]));
+  // T3's own idle compactions are no work of the agent's.
+  const turns = candidates.filter((run) => {
+    const prompt = prompts.get(run.userMessageId);
+    return prompt === undefined || idleCompactionOf(prompt) === undefined;
+  });
+  const goesOnIn = (run: OrchestrationV2Run, next: OrchestrationV2Run) => {
+    const prompt = prompts.get(next.userMessageId);
+    return (
+      millis(next.requestedAt) < millis(run.completedAt!) + GATHER_MS ||
+      prompt?.creationSource === "provider" ||
+      prompt?.notification !== undefined ||
+      prompt?.delegatedCompletion !== undefined
+    );
+  };
+  const due: Array<OrchestrationV2Run> = [];
+  let through: OrchestrationV2Run | undefined;
+  let settled = true;
+  for (const [index, run] of turns.entries()) {
+    if (run.completedAt === null) break;
+    const next = turns[index + 1];
+    if (next === undefined && !(yield* isOver(run))) {
+      settled = false;
+      break;
+    }
+    if (next === undefined || !goesOnIn(run, next)) due.push(run);
+    through = run;
   }
+  if (through === undefined) return settled;
   const { captain, state: job } = shell.crew;
+  oweReports(
+    due.map((run) => ({
+      threadId: shell.id,
+      runId: run.id,
+      endedAt: millis(run.completedAt!),
+      captain,
+      job,
+    })),
+  );
+  yield* threads.dispatch({
+    type: "thread.metadata.update",
+    commandId: CommandId.make(`fork:crew-reported:${shell.id}:${through.id}`),
+    threadId: shell.id,
+    crewReportedAt: DateTime.formatIso(through.completedAt!),
+  });
+  return settled;
+});
+
+const decodeReply = Schema.decodeUnknownEffect(CrewReportReply);
+
+const send = Effect.fn("captains.sendReport")(function* (owed: OwedReport) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const shell = yield* threads.getThreadShell(owed.threadId);
+  if (shell === null || shell.deletedAt !== null) return;
+  const { runs } = yield* threads.getThreadRecords(shell.id, ["runs"]);
+  const run = runs.find(({ id }) => id === owed.runId);
+  if (run === undefined) return;
+  const captain = whereNow(owed.captain);
   const here = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+  const reply = yield* lastReply(run);
   // Left out before it leaves this machine, unless the captain is claude-only too.
   const claudeOnly = isClaudeOnly(shell);
   const withheld =
@@ -112,40 +191,52 @@ const reportThread = Effect.fn("captains.reportThread")(function* (before: CrewS
   const answer = yield* askOwner(captain.environmentId, "peer/crew-report", {
     captainThreadId: captain.threadId,
     thread: { environmentId: here, threadId: shell.id },
-    endedAt,
+    endedAt: owed.endedAt,
     link: linkTo(here, shell),
     status: run.status,
-    job,
+    job: owed.job,
     reply: withheld ? null : reply,
-    asks: withheld ? [] : asks,
+    asks: withheld ? [] : asksAfter(run, reply, shell),
     claudeOnly,
   } satisfies CrewReport).pipe(Effect.flatMap(decodeReply));
   if (answer.brief !== null) keepBrief(captain, answer.brief);
-  yield* threads.dispatch({
-    type: "thread.metadata.update",
-    commandId: CommandId.make(`fork:crew-reported:${shell.id}:${run.id}`),
-    threadId: shell.id,
-    crewReportedAt: DateTime.formatIso(DateTime.makeUnsafe(endedAt)),
-  });
-  return true;
+});
+
+/** The captain takes a thread's reports only in order, so one that fails holds the later ones. */
+const sendOwedReports = Effect.gen(function* () {
+  const held = new Set<string>();
+  for (const owed of readStore().owed) {
+    if (held.has(owed.threadId)) continue;
+    yield* send(owed).pipe(
+      Effect.andThen(Effect.sync(() => settleReport(owed.runId))),
+      // Its captain's machine may be away. The next look tries again.
+      Effect.catchCause((cause) => {
+        held.add(owed.threadId);
+        return Effect.logWarning("fork.captains.report-failed", {
+          threadId: owed.threadId,
+          cause,
+        });
+      }),
+    );
+  }
 });
 
 export const reportEndedRuns = Effect.fn("captains.reportEndedRuns")(function* (
   crew: ReadonlyArray<CrewShell>,
-  /** The state of each thread that owed no report, so an unchanged one is not read again. */
+  /** The state of each thread whose runs are all noted, so an unchanged one is not read again. */
   settled: Map<string, string>,
 ) {
   for (const shell of crew) {
     const state = stateOf(shell);
-    if (shell.activityRunStatus != null || settled.get(shell.id) === state) continue;
-    const done = yield* reportThread(shell).pipe(
-      // Its captain's machine may be away. The next look tries again.
+    if (settled.get(shell.id) === state) continue;
+    const done = yield* noteEndedRuns(shell).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning("fork.captains.report-failed", { threadId: shell.id, cause }).pipe(
+        Effect.logWarning("fork.captains.note-failed", { threadId: shell.id, cause }).pipe(
           Effect.as(false),
         ),
       ),
     );
     if (done) settled.set(shell.id, state);
   }
+  yield* sendOwedReports;
 });

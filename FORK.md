@@ -652,25 +652,31 @@ closed job without an outcome (`crewRules.ts`).
   could come back.
 - Reports: one loop (`crewWorker.ts`) compares each crew thread's runs with its `crewReportedAt`, so
   a run that ended while the server was down is reported too; events only start a round early, and
-  every 30 s one runs anyway. A run is reported when no next one is live and nothing it left running
-  holds the stage (Thread triage); an open ask is reported at once. The captain's machine keeps the
-  reports in `fork-captains.json` until the captain is idle, then sends all of them as one message.
+  every 30 s one runs anyway. A run is reported when no next one was there as it ended and nothing it left
+  running holds the stage (Thread triage); an open ask is reported at once. The crew thread's machine
+  notes each such run in its `fork-captains.json` until the captain's machine took the report, so every
+  turn that ends while that machine is away is told once it is back, in order. The captain's machine
+  keeps the reports in its own file until the captain is idle, then sends all of them as one message.
   That message is fixed in the file before it is sent, and a thread's reports are ordered by when
   the run ended, so a restart or a repeated request adds nothing. Reports do not release messages
   held by Stop.
+  `notifyOnCompletion` sends no notice of its own for a launch that joins a crew.
 
   ```
   crew thread's machine                          captain's machine
-  run ends ─ round ─ POST peer/crew-report ───▶  fork-captains.json ─ captain idle ─▶ one message
-  crewReportedAt ◀── who the captain is now ──
+  run ends ─ round ─ fork-captains.json
+             POST peer/crew-report ─────────▶  fork-captains.json ─ captain idle ─▶ one message
+  taken off the file ◀─ who the captain is ──
   ```
 
 - Waiting: `waitsOn` names jobs on any machine. When none of them is open, the thread gets one message
-  with the outcome of each, once for each set of jobs. A thread that has no job any more blocks nothing.
+  with the outcome of each, once for each set of jobs, and `waitsOn` leaves the job, so a move does
+  not wake it again. A thread that has no job any more blocks nothing.
 - Moving: a usage-limit failover moves the captain's record, or the job, to the new tab in the commit
   that makes the tab, and a move to another machine takes it along, so in the end one of the two threads
   holds it. The new captain gets the reports the old one had not read, every machine's crew is pointed at it
-  (`crewMoves.ts`; a machine that is away when it is back), and `waitsOn` follows a moved job. An
+  (`crewMoves.ts`; a machine that is away when it is back, and it keeps the moves it heard of, so they
+  may come in any order), archived threads too, and `waitsOn` follows a moved job. An
   ordinary fork is no captain and has no job. A captain's `home` stays the path it was, so after a move
   to another machine its folder has to be there too.
 - Instructions (`captainInstructions.ts`) ride the runtime block that providers get for each thread
@@ -784,7 +790,8 @@ branch and the rest of the message are still checked.
 - `fork-remote-tasks.json`, `fork-fleet-snapshots.json`: remote tasks this machine runs until their
   parent takes the result, and the code it holds for its own Auto children until their work is
   back (or 7 days). Written by the server; nothing to configure.
-- `fork-captains.json`: crew reports a captain here has not read, who the captains on other machines
+- `fork-captains.json`: crew reports a captain here has not read, runs whose captain has not heard of
+  them yet, who the captains on other machines
   are, and where captains and jobs moved. Written by the server; nothing to configure.
 - `fork-ask-sources.json`: asks from outside T3 that this machine shows (Captains). A list of
   `{"id", "label", "list": [argv], "answer": [argv]}`. `list` prints `{"asks": [{"id", "question",

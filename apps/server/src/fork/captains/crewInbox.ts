@@ -45,7 +45,8 @@ export function reportText(
       }`,
     ].join("\n\n");
   });
-  return `[Crew report: ${reports.length === 1 ? "1 thread" : `${reports.length} threads`}]\n\n${parts.join("\n\n")}`;
+  const threads = new Set(reports.map(({ thread }) => refKey(thread))).size;
+  return `[Crew report: ${threads === 1 ? "1 thread" : `${threads} threads`}]\n\n${parts.join("\n\n")}`;
 }
 
 const deliver = Effect.fn("captains.deliver")(function* (captainThreadId: string) {

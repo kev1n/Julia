@@ -33,6 +33,9 @@ export const crewOfStarter = (
   return captain === undefined ? {} : { crew: { captain, state: "open" } };
 };
 
+/** Whether what it launches joins a crew. The captain's report is then the one word of its end. */
+export const startsCrew = (starter: Starter) => starter.captain != null || starter.crew != null;
+
 /** What goes with a launch in a linked environment. */
 export const crewForLinkedLaunch = Effect.fn("captains.crewForLinkedLaunch")(function* <E>(
   getThreadShell: ReadShell<E>,

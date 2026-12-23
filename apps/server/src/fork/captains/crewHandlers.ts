@@ -37,7 +37,15 @@ import {
 } from "./crewModel.ts";
 import { sameThread } from "./crewRules.ts";
 import { wakeCrewWorker } from "./crewSignal.ts";
-import { keepBrief, keepReport, readStore, refKey, thisMachine } from "./crewStore.ts";
+import {
+  keepBrief,
+  keepMove,
+  keepReport,
+  readStore,
+  refKey,
+  thisMachine,
+  whereNow,
+} from "./crewStore.ts";
 
 const fail = (code: OrchestratorMcpFailure["code"], message: string) =>
   new OrchestratorMcpFailure({ code, message });
@@ -188,22 +196,25 @@ const repoint = Effect.fn("captains.repoint")(function* ({
   brief,
 }: typeof PeerCrewRepoint.Type) {
   const threads = yield* ThreadManagement.ThreadManagementService;
-  yield* Effect.sync(() => keepBrief(to, brief));
-  for (const location of ["active", "archive"] as const) {
-    const { threads: shells } = yield* threads
-      .getShellSnapshot({ location })
-      .pipe(Effect.mapError(unavailable));
-    for (const { id, crew } of shells) {
-      if (crew == null || !sameThread(crew.captain, from)) continue;
-      yield* threads
-        .dispatch({
-          type: "thread.metadata.update",
-          commandId: CommandId.make(`fork:crew-repoint:${id}:${to.threadId}`),
-          threadId: id,
-          crew: { ...crew, captain: to },
-        })
-        .pipe(Effect.mapError(dispatchFailure));
-    }
+  yield* Effect.sync(() => {
+    keepBrief(to, brief);
+    // Kept, since a later move of the same captain may have been told here before this one.
+    if (readStore().moves[refKey(from)] === undefined) keepMove({ from, to, told: [] });
+  });
+  const captain = whereNow(from);
+  const { threads: active, archivedThreads } = yield* threads
+    .getShellSnapshot()
+    .pipe(Effect.mapError(unavailable));
+  for (const { id, crew } of [...active, ...archivedThreads]) {
+    if (crew == null || !sameThread(crew.captain, from)) continue;
+    yield* threads
+      .dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make(`fork:crew-repoint:${id}:${captain.threadId}`),
+        threadId: id,
+        crew: { ...crew, captain },
+      })
+      .pipe(Effect.mapError(dispatchFailure));
   }
   return {};
 });

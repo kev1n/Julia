@@ -23,7 +23,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
-import { crewOfLaunch } from "../../../fork/captains/crewLaunch.ts";
+import { crewOfLaunch, startsCrew } from "../../../fork/captains/crewLaunch.ts";
 import { launchTags, refuseClaudeOnlyOffClaude } from "../../../fork/claudeOnly.ts";
 import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
@@ -715,7 +715,12 @@ const launchesThread = McpToolAccess.startsThreads(
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
-      if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
+      if (
+        input.notifyOnCompletion === true &&
+        caller !== undefined &&
+        run !== undefined &&
+        !startsCrew(caller)
+      )
         yield* notifyWhenLaunchEnds({
           callerId: caller.id,
           threadId: thread.id,
@@ -743,7 +748,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       Effect.gen(function* () {
         const { scope, threads, caller } = yield* loadCaller();
         const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
-        if (input.notifyOnCompletion === true && caller !== undefined && launched.runId !== null)
+        if (
+          input.notifyOnCompletion === true &&
+          caller !== undefined &&
+          launched.runId !== null &&
+          !startsCrew(caller)
+        )
           yield* notifyWhenLaunchEnds(
             {
               callerId: caller.id,

@@ -201,6 +201,59 @@ describe("crew reports", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "are all kept for a captain whose machine is away, in one message once it is back",
+    () =>
+      Effect.gen(function* () {
+        const [desk, box] = yield* makeMachines("desk", "box");
+        yield* desk!.on(crewOf("captain"));
+        yield* box!.on(createThread("crew", { crew: jobFor("desk", "captain") }));
+        const memory = new Map<string, string>();
+        desk!.away = true;
+        yield* box!.on(turn("crew", "First done.\n\nNeeds you (money): Buy it?"));
+        yield* box!.on(round(memory));
+        // Two that end before the next look, and a restart, lose none either.
+        yield* box!.on(turn("crew", "Second done."));
+        yield* TestClock.adjust("5 seconds");
+        yield* box!.on(turn("crew", "Third done."));
+        yield* box!.on(round(memory));
+        desk!.away = false;
+        yield* box!.on(round());
+        yield* box!.on(round());
+        yield* desk!.on(round());
+
+        const messages = yield* desk!.on(told("captain"));
+        assert.lengthOf(messages, 1);
+        assert.include(messages[0], "[Crew report: 1 thread]");
+        const places = ["First done.", "Second done.", "Third done."].map((reply) => {
+          assert.lengthOf(messages[0]!.split(`Last reply:\n\n${reply}`), 2, reply);
+          return messages[0]!.indexOf(reply);
+        });
+        assert.deepEqual(
+          places,
+          places.toSorted((left, right) => left - right),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("leave out a run whose next one was there as it ended", () =>
+    Effect.gen(function* () {
+      const [desk] = yield* makeMachines("desk");
+      yield* desk!.on(
+        Effect.gen(function* () {
+          yield* crewOf("captain", "crew");
+          yield* turn("crew", "Half of it.");
+          yield* turn("crew", "All of it.");
+          yield* round();
+          const messages = yield* told("captain");
+          assert.lengthOf(messages, 1);
+          assert.include(messages[0], "All of it.");
+          assert.notInclude(messages[0], "Half of it.");
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("carry no text of a claude-only thread to a captain that is not", () =>
     Effect.gen(function* () {
       const [desk, box] = yield* makeMachines("desk", "box");

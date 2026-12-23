@@ -21,7 +21,9 @@ import {
   startRun,
   told,
   turn,
+  update,
 } from "./captains.testkit.ts";
+import { recordMoveAway } from "./crewMoves.ts";
 
 const model = "test-model";
 const freeAccount = {
@@ -144,6 +146,78 @@ describe("a usage-limit failover", () => {
           const reports = (yield* told(next)).filter((text) => text.includes("[Crew report"));
           assert.lengthOf(reports, 1);
           assert.include(reports[0], "Done while you were busy.");
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reaches archived crew, and in either order after two moves", () =>
+    Effect.gen(function* () {
+      const [desk, box, late] = yield* makeMachines("desk", "box", "late");
+      yield* desk!.on(createThread("captain", { captain: captainRecord("Ada") }));
+      for (const [machine, id] of [
+        [desk!, "shelved"],
+        [late!, "crew"],
+      ] as const) {
+        yield* machine.on(createThread(id, { crew: jobFor("desk", "captain") }));
+      }
+      yield* desk!.on(
+        ThreadManagement.ThreadManagementService.pipe(
+          Effect.flatMap((threads) =>
+            threads.dispatch({
+              type: "thread.archive",
+              commandId: CommandId.make("shelve"),
+              threadId: ThreadId.make("shelved"),
+            }),
+          ),
+        ),
+      );
+
+      // From the desk to the box, and there to a new tab, while a crew machine is away.
+      late!.away = true;
+      const onBox = ref("box", "captain-on-box");
+      yield* desk!.on(
+        ThreadManagement.ThreadManagementService.pipe(
+          Effect.flatMap((threads) =>
+            recordMoveAway(ThreadId.make("captain"), onBox, threads.getThreadShell),
+          ),
+        ),
+      );
+      yield* desk!.on(update("captain", { captain: null }));
+      yield* box!.on(createThread("captain-on-box", { captain: captainRecord("Ada") }));
+      yield* desk!.on(round());
+      assert.deepEqual((yield* desk!.on(shellOf("shelved")))?.crew?.captain, onBox);
+      const next = yield* box!.on(failOver("captain-on-box"));
+
+      // The box's word, the later move, comes first.
+      late!.away = false;
+      yield* box!.on(round());
+      yield* desk!.on(round());
+      const now = ref("box", next);
+      assert.deepEqual((yield* late!.on(shellOf("crew")))?.crew?.captain, now);
+      assert.deepEqual((yield* desk!.on(shellOf("shelved")))?.crew?.captain, now);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not wake a job again for what it waited on before", () =>
+    Effect.gen(function* () {
+      const [desk] = yield* makeMachines("desk");
+      yield* desk!.on(
+        Effect.gen(function* () {
+          const crew = jobFor("desk", "captain");
+          const closed = { ...crew, state: "delivered" as const, outcome: "Live." };
+          yield* createThread("captain", { captain: captainRecord("Ada") });
+          yield* createThread("first", { crew: closed });
+          yield* createThread("waiting", { crew: { ...crew, waitsOn: [ref("desk", "first")] } });
+          yield* round();
+          assert.lengthOf(yield* told("waiting"), 1);
+          // What a move takes along, to a new tab or to another machine.
+          assert.deepEqual((yield* shellOf("waiting"))?.crew, crew);
+          yield* endRun("waiting", "Going on.");
+          const next = yield* failOver("waiting");
+          const before = yield* told(next);
+          yield* round();
+          assert.deepEqual(yield* told(next), before);
         }),
       );
     }).pipe(Effect.scoped),

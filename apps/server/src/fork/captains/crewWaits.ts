@@ -1,4 +1,7 @@
-/** Fork: a job that waits on other jobs gets one message when the last of them has closed. */
+/**
+ * Fork: a job that waits on other jobs gets one message when the last of them has closed. The wait
+ * then leaves the job, so a job that moves to another thread does not take it along.
+ */
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the message id is derived synchronously
 import * as NodeCrypto from "node:crypto";
 
@@ -36,17 +39,32 @@ const outcomeLine = (outcome: CrewOutcome, forClaudeOnly: boolean) => {
   return `- ${outcome.link} ${outcome.job}: ${said}`;
 };
 
+/** Names what a thread waits on, so it is woken once for each set of jobs. */
+const setOf = (waitsOn: ReadonlyArray<CrewThreadRef>) =>
+  NodeCrypto.createHash("sha256")
+    .update(waitsOn.map(refKey).toSorted().join("\n"))
+    .digest("hex")
+    .slice(0, 32);
+
 const wake = Effect.fn("captains.wakeWaiting")(function* (shell: CrewShell) {
   const waitsOn = shell.crew.waitsOn ?? [];
   if (shell.crew.state !== "open" || waitsOn.length === 0) return;
   const threads = yield* ThreadManagement.ThreadManagementService;
-  // Named by what it waits on, so the thread is woken once for each set of jobs.
-  const set = NodeCrypto.createHash("sha256")
-    .update(waitsOn.map(refKey).toSorted().join("\n"))
-    .digest("hex")
-    .slice(0, 32);
+  const set = setOf(waitsOn);
   const id = `fork:crew-ready:${shell.id}:${set}`;
-  if (yield* threads.hasReceipt(CommandId.make(id))) return;
+  const endWait = Effect.gen(function* () {
+    // Read again: the captain may have changed the job while the others were asked.
+    const crew = (yield* threads.getThreadShell(shell.id))?.crew;
+    if (crew == null || setOf(crew.waitsOn ?? []) !== set) return;
+    const { waitsOn: _, ...job } = crew;
+    yield* threads.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make(`${id}:over`),
+      threadId: shell.id,
+      crew: job,
+    });
+  });
+  if (yield* threads.hasReceipt(CommandId.make(id))) return yield* endWait;
   const outcomes: Array<CrewOutcome> = [];
   for (const ref of waitsOn) {
     const outcome = yield* outcomeOf(ref);
@@ -66,6 +84,7 @@ const wake = Effect.fn("captains.wakeWaiting")(function* (shell: CrewShell) {
     createdBy: "agent",
     creationSource: "server",
   });
+  yield* endWait;
 });
 
 export const wakeWaitingJobs = Effect.fn("captains.wakeWaitingJobs")(function* (

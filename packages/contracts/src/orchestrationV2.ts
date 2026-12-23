@@ -685,7 +685,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   crew: Schema.optional(StoredCrewJob),
   /** When the server asked its agent to record `triage`; it asks once (fork). */
   triageNudgedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
-  /** The captain has heard of every run that ended by then; set when the thread joins (fork). */
+  /** Every run that ended by then is reported to the captain or noted for it; set on joining (fork). */
   crewReportedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */

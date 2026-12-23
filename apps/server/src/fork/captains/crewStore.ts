@@ -1,12 +1,20 @@
 // oxlint-disable effecttsgo/node-builtin-import -- persists fork records with Node built-ins outside the Effect runtime
 /**
  * Fork: a machine's own captain records, in `fork-captains.json`: the crew reports its captains have
- * not read yet, and who the captains of its crew threads are when they live on other machines.
+ * not read yet, those its crew threads still owe a captain, and who the captains of its crew threads
+ * are when they live on other machines.
  */
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { CaptainBrief, CrewThreadRef, EnvironmentId } from "@t3tools/contracts";
+import type {
+  CaptainBrief,
+  CrewJobState,
+  CrewThreadRef,
+  EnvironmentId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 
 import type { CrewReport } from "./crewModel.ts";
 
@@ -20,25 +28,39 @@ interface Inbox {
   readonly batch?: { readonly count: number; readonly attempt: number };
 }
 
+/** A run whose end a captain must still hear of. It is told from the thread when it is sent. */
+export interface OwedReport {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly endedAt: number;
+  readonly captain: CrewThreadRef;
+  readonly job: CrewJobState;
+}
+
 interface CrewFile {
+  /** Oldest first, and of one thread sent in that order. */
+  readonly owed: ReadonlyArray<OwedReport>;
   /** By the captain's thread id. */
   readonly inbox: Record<string, Inbox>;
   /** The end of the last run each crew thread reported to a captain here, so a repeat is dropped. */
   readonly seen: Record<string, number>;
   readonly briefs: Record<string, CaptainBrief>;
-  /** Captains and crew threads that went on in another thread, by the one they left. */
+  /**
+   * Captains and crew threads that went on in another thread, by the one they left: those from here,
+   * and the captains other machines told of.
+   */
   readonly moves: Record<string, CrewMoved>;
 }
 
 interface CrewMoved {
   readonly from: CrewThreadRef;
   readonly to: CrewThreadRef;
-  /** For a captain: whose crew must be told, and the machines that were. */
+  /** For a captain that left from here: whose crew must be told, and the machines that were. */
   readonly brief?: CaptainBrief;
   readonly told: ReadonlyArray<string>;
 }
 
-const EMPTY: CrewFile = { inbox: {}, seen: {}, briefs: {}, moves: {} };
+const EMPTY: CrewFile = { owed: [], inbox: {}, seen: {}, briefs: {}, moves: {} };
 
 let path: string | null = null;
 let here: EnvironmentId | null = null;
@@ -66,6 +88,16 @@ function updateStore(update: (file: CrewFile) => CrewFile) {
   NodeFS.writeFileSync(`${path}.tmp`, JSON.stringify(after), { mode: 0o600 });
   NodeFS.renameSync(`${path}.tmp`, path);
 }
+
+export const oweReports = (reports: ReadonlyArray<OwedReport>) =>
+  updateStore((file) => {
+    const known = new Set(file.owed.map(({ runId }) => runId));
+    const added = reports.filter(({ runId }) => !known.has(runId));
+    return added.length === 0 ? file : { ...file, owed: [...file.owed, ...added] };
+  });
+
+export const settleReport = (runId: RunId) =>
+  updateStore((file) => ({ ...file, owed: file.owed.filter((report) => report.runId !== runId) }));
 
 /** Keeps the report for its captain, unless this run, or a later one, was reported already. */
 export const keepReport = (report: CrewReport) =>
@@ -106,3 +138,11 @@ export const keepBrief = (captain: CrewThreadRef, brief: CaptainBrief) =>
 
 export const keepMove = (move: CrewMoved) =>
   updateStore((file) => ({ ...file, moves: { ...file.moves, [refKey(move.from)]: move } }));
+
+/** Where the captain is now, after every move this machine has heard of, in whatever order. */
+export function whereNow(captain: CrewThreadRef): CrewThreadRef {
+  const { moves } = readStore();
+  let ref = captain;
+  for (let move = moves[refKey(ref)]; move !== undefined; move = moves[refKey(ref)]) ref = move.to;
+  return ref;
+}
