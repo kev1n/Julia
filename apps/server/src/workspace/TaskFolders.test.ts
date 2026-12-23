@@ -614,6 +614,51 @@ it.live("refuses a forced retry after another thread takes the worktree", () =>
   ),
 );
 
+it.live("removes a finished thread's worktree unless another open thread uses it", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const cwd = yield* repository("shop");
+      state.workspaceRoot = cwd;
+      const worktreePath = path.join(tmp, "feature");
+      yield* run(cwd, "worktree", "add", "-q", "-b", "feature", worktreePath);
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const attach = (id: ThreadId, archivedAt: DateTime.Utc | null) =>
+        projections.apply(
+          threadCreatedEvent(id, makeThread(id, now, { worktreePath, archivedAt })),
+        );
+      const subagentId = ThreadId.make("thread:subagent");
+      const otherId = ThreadId.make("thread:other");
+      yield* attach(threadId, now);
+      // Archiving a thread leaves its subagents open, and an earlier fork of it archived.
+      yield* attach(subagentId, null);
+      yield* attach(ThreadId.make("thread:archived-fork"), now);
+      const remove = (finishedThreadIds?: ReadonlyArray<ThreadId>) =>
+        taskFolders.removeWorktree({
+          cwd,
+          path: worktreePath,
+          force: false,
+          finishedThreadIds,
+          projectCommands: "permitted",
+        });
+      const refused = (finishedThreadIds?: ReadonlyArray<ThreadId>) =>
+        Effect.gen(function* () {
+          const error = yield* Effect.flip(remove(finishedThreadIds));
+          assert.include(error.message, "still used by a thread");
+          assert.isTrue(yield* fileSystem.exists(worktreePath));
+        });
+      yield* refused();
+      yield* refused([threadId]);
+      yield* attach(otherId, null);
+      yield* refused([threadId, subagentId]);
+      yield* remove([threadId, subagentId, otherId]);
+      assert.isFalse(yield* fileSystem.exists(worktreePath));
+    }),
+  ),
+);
+
 it.live("keeps a nested checkout until the thread using its task folder is deleted", () =>
   withState((state) =>
     Effect.gen(function* () {
