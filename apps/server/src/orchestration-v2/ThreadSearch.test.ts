@@ -86,6 +86,7 @@ const thread = (
     readonly departed?: boolean;
     readonly createdBy?: "user" | "agent" | "system";
     readonly title?: string;
+    readonly tags?: ReadonlyArray<string>;
     readonly settledAt?: DateTime.Utc;
     readonly linkedPullRequest?: ThreadLinkedPullRequest;
     readonly branchPullRequest?: ThreadLinkedPullRequest;
@@ -112,6 +113,7 @@ const thread = (
     linkedPullRequest: overrides.linkedPullRequest ?? null,
     branchPullRequest: overrides.branchPullRequest ?? null,
     ...(overrides.issues === undefined ? {} : { issues: overrides.issues }),
+    ...(overrides.tags === undefined ? {} : { tags: overrides.tags }),
     activeProviderThreadId: null,
     ...(overrides.delegatedFrom === undefined ? {} : { delegatedFrom: overrides.delegatedFrom }),
     ...(overrides.departed === true
@@ -364,6 +366,38 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       yield* projections.apply(message(threadId, "sync", "assistant", "edited reply"));
       assert.deepEqual(yield* threadIds("finished"), []);
       assert.deepEqual(yield* threadIds("edited"), [threadId]);
+    }),
+  );
+
+  it.effect("leaves out the title and the messages of threads with the hidden tag", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:search-hidden-tag");
+      const [open, titled, worded] = ["open", "titled", "worded"].map((name) =>
+        ThreadId.make(`thread:heron-${name}`),
+      ) as [ThreadId, ThreadId, ThreadId];
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(open, project, { title: "Heron plan", tags: ["other"] }),
+          thread(titled, project, { title: "Mail - Heron", tags: ["private"] }),
+          thread(worded, project, { title: "Mail", tags: ["private"] }),
+          message(worded, "heron-worded", "user", "my heron order is late"),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      const found = (hiddenTag?: string) =>
+        search
+          .searchThreads({
+            query: "heron",
+            projectId: project,
+            ...(hiddenTag === undefined ? {} : { hiddenTag }),
+          })
+          .pipe(Effect.map(({ matches }) => matches.map((match) => match.threadId).toSorted()));
+      assert.deepEqual(yield* found(), [open, titled, worded]);
+      assert.deepEqual(yield* found("private"), [open]);
     }),
   );
 

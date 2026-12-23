@@ -73,6 +73,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as CommandOutputHub from "./CommandOutputHub.ts";
+import { publicTitle } from "../fork/claudeOnly.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { providerTurnCapabilities } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -1795,7 +1796,7 @@ const make = Effect.gen(function* () {
         return yield* new Orchestrator.OrchestratorDispatchError({
           commandId: input.commandId,
           commandType: "thread.settle",
-          cause: `Not settled: "${busy.title}", another chat tab of this thread, is not finished, and settling takes every tab. Settle again once it is.`,
+          cause: `Not settled: "${publicTitle(busy)}", another chat tab of this thread, is not finished, and settling takes every tab. Settle again once it is.`,
         });
       }
       yield* dispatch({

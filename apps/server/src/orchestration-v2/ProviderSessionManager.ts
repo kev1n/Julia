@@ -863,6 +863,10 @@ export const layerWithOptions = (
             ]);
             if (browserToolsAvailable) capabilities.add("preview");
             if (deviceToolsAvailable) capabilities.add("device");
+            const driver = yield* registry.get(providerInstanceId).pipe(
+              Effect.map((adapter) => adapter.driver),
+              Effect.orElseSucceed(() => undefined),
+            );
             const backgroundWait = yield* registry.get(providerInstanceId).pipe(
               Effect.flatMap((adapter) => adapter.getCapabilities()),
               Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
@@ -942,6 +946,7 @@ export const layerWithOptions = (
             const credential = yield* mcpSessionRegistry.issue({
               threadId,
               providerInstanceId,
+              driver,
               browserToolsAvailable,
               capabilities,
               subagent,

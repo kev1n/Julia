@@ -2,6 +2,7 @@ import type { ResolvedTarget } from "../pullRequest/pullRequestTarget.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import { isClaudeOnly } from "../fork/claudeOnly.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -30,6 +31,7 @@ import {
   type GitCommandError,
   TaskFolderError,
   ThreadId,
+  type ThreadTag,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -127,6 +129,8 @@ export interface ThreadLaunchInput {
   readonly toolOverrides?: ThreadToolOverrides;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
+  /** Tags a new thread starts with (fork). */
+  readonly tags?: ReadonlyArray<ThreadTag> | undefined;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   /** Start the thread snoozed; its initial message keeps it snoozed (fork). */
   readonly snoozedUntil?: string;
@@ -175,6 +179,7 @@ export const launchInputFromWire = (
   interactionMode: input.interactionMode,
   workspaceStrategy,
   ...(input.group === undefined ? {} : { group: input.group }),
+  ...(input.tags === undefined ? {} : { tags: input.tags }),
   ...(input.snoozedUntil === undefined ? {} : { snoozedUntil: input.snoozedUntil }),
   ...(input.initialMessage === undefined
     ? {}
@@ -841,7 +846,13 @@ const make = Effect.gen(function* () {
           ? input.workspaceStrategy.worktreePath
           : null;
       // The agent waits for this LLM call; start it now so it overlaps fetch, checkout and setup.
+      // Fork: the name is made from the first message, and any provider can end up writing it.
+      const namesBranch = yield* threads.getThreadShell(threadId).pipe(
+        Effect.map((shell) => shell !== null && !isClaudeOnly(shell)),
+        Effect.orElseSucceed(() => false),
+      );
       const branchName =
+        namesBranch &&
         reused === undefined &&
         initialMessage !== undefined &&
         (input.workspaceStrategy.type === "worktree" || worktreePath !== null) &&
@@ -1121,6 +1132,7 @@ const make = Effect.gen(function* () {
       }
 
       if (
+        namesBranch &&
         reused === undefined &&
         worktreePath !== null &&
         branch !== null &&
@@ -1754,6 +1766,7 @@ const make = Effect.gen(function* () {
                 : { reviewPullRequest: input.reviewPullRequest }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
+              ...(input.tags === undefined ? {} : { tags: input.tags }),
               ...(input.chatGroupId === undefined ? {} : { chatGroupId: input.chatGroupId }),
               ...(input.snoozedUntil === undefined ? {} : { snoozedUntil: input.snoozedUntil }),
               ...(input.remoteParentThreadId === undefined

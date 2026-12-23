@@ -33,6 +33,8 @@ export interface McpThreadCaller {
   readonly threadId: ThreadId;
   readonly providerSessionId: string;
   readonly providerInstanceId: ProviderInstanceId;
+  /** What the caller runs on; unset when unknown (fork, `fork/claudeOnly.ts`). */
+  readonly driver?: string | undefined;
   /** A delegated child task; its parent owns the work it hands back. */
   readonly subagent?: boolean;
 }
@@ -41,6 +43,8 @@ export interface McpClientCaller {
   readonly sessionId: string;
   readonly label: string;
   readonly access: AuthMcpClientAccess;
+  /** What the agent on another machine runs on, as that machine says (fork, `fork/fleet/peer.ts`). */
+  readonly driver?: string | undefined;
   /**
    * Another T3 Code environment's peer link. What it starts here carries its
    * session as `linkOrigin`, and it changes only that work (`linkOrigin.ts`).
