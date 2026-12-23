@@ -62,7 +62,8 @@ async function openApp(path: string) {
   return { router, [Symbol.asyncDispose]: () => resources.disposeAsync() };
 }
 
-const row = (name: string) => page.getByTestId("sidebar-captains").getByRole("button", { name });
+const row = (name: string | RegExp) =>
+  page.getByTestId("sidebar-captains").getByRole("button", { name });
 const frame = () => document.querySelector<HTMLIFrameElement>("main iframe")!;
 
 it("gives each page a row under Needs you, in the order of the file", async () => {
@@ -89,6 +90,21 @@ it("gives each page a row under Needs you, in the order of the file", async () =
   await userEvent.click(row("Mail"));
   await vi.waitFor(() => expect(frame()).not.toBe(wandered));
   expect(new URL(frame().src).pathname).toBe("/mail");
+});
+
+it("folds the pages under Needs you, all but the open one, and stays that way", async () => {
+  {
+    await using _app = await openApp("/pages/mail");
+    await userEvent.click(row("Hide pages"));
+    await expect.element(row("Payouts")).not.toBeInTheDocument();
+    await expect.element(row("Mail")).toBeVisible();
+    await expect.element(row(/^Needs you/)).toBeVisible();
+  }
+  await using _app = await openApp("/needs-you");
+  await expect.element(row("Show pages")).toBeVisible();
+  await expect.element(row("Mail")).not.toBeInTheDocument();
+  await userEvent.click(row("Show pages"));
+  await expect.element(row("Payouts")).toBeVisible();
 });
 
 it("hands the page the theme in its address and a later one without a reload", async () => {

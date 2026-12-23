@@ -15,6 +15,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { attachSidebarTree } from "../../lib/sidebarTree";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
+import { pagesAtom } from "../pages/pagesState";
 import { SidebarPages } from "../pages/SidebarPages";
 import { moveCaptain, openCaptainDialog } from "./captainActions";
 import { AskCount } from "./CaptainPortrait";
@@ -22,9 +23,11 @@ import { needsYouAtom, useCaptains } from "./captainsState";
 import { CaptainRow, CaptainTile, type CaptainItemProps } from "./SidebarCaptainItem";
 
 const EXPANDED_KEY = "t3code:sidebar:captains-expanded";
+const PAGES_EXPANDED_KEY = "t3code:sidebar:pages-expanded";
 const TILE_COUNT = 3;
 
-function NeedsYouRow() {
+/** The way into Needs you. At its end it folds the pages under it, when there are any. */
+function NeedsYouRow({ pages }: { readonly pages: ListToggle | null }) {
   const gt = useGT();
   const count = useAtomValue(needsYouAtom, (asks) => asks.length);
   const navigate = useNavigate();
@@ -32,7 +35,7 @@ function NeedsYouRow() {
   const isOpen = useMatches({
     select: (matches) => matches.some((match) => match.pathname.startsWith("/needs-you")),
   });
-  return (
+  const row = (
     <SidebarMenuButton
       isActive={isOpen}
       data-sidebar-row="needs-you"
@@ -44,14 +47,38 @@ function NeedsYouRow() {
       <InboxIcon />
       <span className="min-w-0 flex-1">{gt`Needs you`}</span>
       <AskCount count={count} />
+      {pages ? <span aria-hidden className="w-5 shrink-0" /> : null}
     </SidebarMenuButton>
   );
+  if (!pages) return row;
+  return (
+    <div className="relative">
+      {row}
+      <button
+        type="button"
+        aria-label={pages.expanded ? gt`Hide pages` : gt`Show pages`}
+        aria-expanded={pages.expanded}
+        onClick={pages.onToggle}
+        className="absolute inset-y-0 end-1 flex w-7 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+      >
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("size-3.5 transition-transform", !pages.expanded && "-rotate-90")}
+        />
+      </button>
+    </div>
+  );
+}
+
+interface ListToggle {
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
 }
 
 /** A heading of the sidebar's own two lists, Captains and Threads. */
 export function SidebarListHeading(props: {
   readonly children: ReactNode;
-  readonly toggle?: { readonly expanded: boolean; readonly onToggle: () => void };
+  readonly toggle?: ListToggle;
   readonly actions?: ReactNode;
 }) {
   const { toggle } = props;
@@ -107,6 +134,12 @@ export function SidebarCaptains({
   const gt = useGT();
   const { captains, captainByKey, captainByCrewKey } = useCaptains();
   const [expanded, setExpanded] = useLocalStorage(EXPANDED_KEY, true, Schema.Boolean);
+  const hasPages = useAtomValue(pagesAtom, ({ pages }) => pages.length > 0);
+  const [pagesExpanded, setPagesExpanded] = useLocalStorage(
+    PAGES_EXPANDED_KEY,
+    true,
+    Schema.Boolean,
+  );
   const navigate = useNavigate();
   const openCaptain =
     openThreadKey === null
@@ -162,8 +195,14 @@ export function SidebarCaptains({
       aria-label={gt`Captains`}
       data-testid="sidebar-captains"
     >
-      <NeedsYouRow />
-      <SidebarPages />
+      <NeedsYouRow
+        pages={
+          hasPages
+            ? { expanded: pagesExpanded, onToggle: () => setPagesExpanded(!pagesExpanded) }
+            : null
+        }
+      />
+      <SidebarPages expanded={pagesExpanded} />
       <SidebarListHeading
         toggle={{ expanded, onToggle: () => setExpanded(!expanded) }}
         actions={

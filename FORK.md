@@ -715,7 +715,7 @@ closed job without an outcome (`crewRules.ts`).
 `apps/desktop/src/fork/outsidePages.ts`, `packages/client-runtime/src/state/forkPages.ts`). The user's
 own web apps, one row each under Needs you, in the command palette and on the phone's home screen, open
 over the whole main area at `/pages/<id>`. Each stays where it is served. Machines name them in
-`fork-pages.json` (Configuration); a page several machines name is shown once. `fork.listPages` gives
+`fork-pages.json` (Configuration); a page several machines name is shown once. In the sidebar the arrow on Needs you folds the rows away, all but the open one. `fork.listPages` gives
 the list to signed-in clients; no agent tool or instruction mentions it.
 
 - Address: the page's own, plus `shell=none` (draw no frame of your own), `appearance=light|dark` and
