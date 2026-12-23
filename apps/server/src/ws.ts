@@ -4924,6 +4924,7 @@ const layerWsRpc = (
                 cwd: input.cwd,
                 path: input.path,
                 force: input.force === true,
+                finishedThreadIds: input.finishedThreadIds,
                 projectCommands,
               })
               .pipe(

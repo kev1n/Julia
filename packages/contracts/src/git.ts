@@ -188,6 +188,11 @@ export const VcsRemoveWorktreeInput = Schema.Struct({
   cwd: NonBlankString,
   path: NonBlankString,
   force: Schema.optional(Schema.Boolean),
+  /**
+   * Fork: the threads the caller is finishing. With it only another open thread keeps the
+   * worktree; without it any thread does, archived ones included.
+   */
+  finishedThreadIds: Schema.optional(Schema.Array(ThreadId)),
 });
 export type VcsRemoveWorktreeInput = typeof VcsRemoveWorktreeInput.Type;
 

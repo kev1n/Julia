@@ -899,6 +899,11 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
 - `apps/server/src/orchestration-v2/ThreadManagementService.ts` (again): `settleThread` asks
   `Orchestrator.ts`'s `findTabBlockingSettle` before it promises an agent to settle at the turn's
   end; tests in `ChatStrip.test.ts`.
+- `packages/contracts/src/git.ts`: optional `finishedThreadIds` on `VcsRemoveWorktreeInput`;
+  `apps/server/src/ws.ts` passes it on and `apps/server/src/workspace/TaskFolders.ts` then lets only
+  another open thread keep the worktree. Upstream (#59129) counts every thread, archived ones and
+  subagents included, so a script that archives a thread and then removes its worktree was always
+  refused. A thread that comes back gets its checkout restored. Test in `TaskFolders.test.ts`.
 
 **Commits.** The fork branch starts with one commit per area: scripts and notes, server, web and
 desktop, phone, and the rest. Each file is in exactly one of them, so an update can stop on a file
