@@ -149,6 +149,8 @@ import {
 } from "./TimelineWorkGroupRows";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { CaptainTimelineRow } from "../../fork/captains/CaptainTimelineRow";
+import { captainRows } from "../../fork/captains/captainRows";
+import { useIsCaptainChat } from "../../fork/captains/captainsState";
 import { UserMessageRow } from "./TimelineUserMessageRow";
 import {
   AssistantTimelineRow,
@@ -795,7 +797,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     toolCallVisibility,
     revealedMessageId,
   });
-  const rows = useStableRows(rawRows, listIdentityKey);
+  // Fork: a captain's chat shows texts, not the work behind them (fork/captains).
+  const isCaptainChat = useIsCaptainChat(citationThreadRef);
+  const rows = useStableRows(
+    isCaptainChat ? captainRows(rawRows, { runningRunId, pendingApprovalRequestIds }) : rawRows,
+    listIdentityKey,
+  );
   // A long turn can page its user message out; that thread opens at the end like any other.
   const anchorLastUserMessage =
     openAtLastUserMessage &&
@@ -1975,7 +1982,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
             />
-            {timelineScrollNode ? (
+            {timelineScrollNode && !isCaptainChat ? (
               <TimelineMinimap
                 ref={minimapRef}
                 scrollNode={timelineScrollNode}

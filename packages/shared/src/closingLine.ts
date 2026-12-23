@@ -32,10 +32,21 @@ export function closingNeeds(reply: string): ReadonlyArray<ThreadNeed> | null {
     .filter((line) => line !== "");
   if (NOTHING.test(lines.at(-1) ?? "")) return [];
   const needs: Array<ThreadNeed> = [];
-  for (const line of lines.toReversed()) {
+  for (const line of [...lines].reverse()) {
     const [, kind, text] = NEEDS.exec(line) ?? [];
     if (kind === undefined || text === undefined) break;
     needs.unshift({ kind: kind.trim().toLowerCase(), text: text.slice(0, MAX_TEXT) });
   }
   return needs.length === 0 ? null : needs;
+}
+
+/** The reply without the lines `closingNeeds` reads, for a reader who sees its asks elsewhere. */
+export function withoutClosingLines(reply: string): string {
+  const lines = reply.split("\n");
+  while (lines.length > 0) {
+    const last = bare(lines.at(-1)!);
+    if (last !== "" && !NOTHING.test(last) && !NEEDS.test(last)) break;
+    lines.pop();
+  }
+  return lines.join("\n");
 }

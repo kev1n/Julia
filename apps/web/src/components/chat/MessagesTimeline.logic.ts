@@ -716,6 +716,10 @@ type MessagesTimelineRowContent =
       groupedWithPrevious?: boolean;
       /** Set when the message above is a steer too, so the label shows once. */
       continuesSteer?: boolean;
+      /** Fork: the fold with the work behind a captain's reply; unset when it has none. */
+      captainWork?: { readonly foldId: RunId; readonly shown: boolean };
+      /** Fork: the first text of its day in a captain's chat, which shows the day above it. */
+      startsDay?: boolean;
     }
   | {
       kind: "assistant-meta";
@@ -3509,7 +3513,9 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.revertTurnCount === bm.revertTurnCount &&
         a.groupedWithNext === bm.groupedWithNext &&
         a.groupedWithPrevious === bm.groupedWithPrevious &&
-        a.continuesSteer === bm.continuesSteer
+        a.continuesSteer === bm.continuesSteer &&
+        shallow(a.captainWork, bm.captainWork) &&
+        a.startsDay === bm.startsDay
       );
     }
   }

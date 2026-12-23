@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 
-import { closingNeeds, type ThreadNeed } from "./closingLine.ts";
+import { closingNeeds, type ThreadNeed, withoutClosingLines } from "./closingLine.ts";
 
 const money = { kind: "money", text: "Approve $341.04 to the US seller?" };
 const taste = { kind: "taste", text: "Pick a picture; I would take B." };
@@ -33,4 +33,18 @@ const cases: ReadonlyArray<readonly [string, string, ReadonlyArray<ThreadNeed> |
 
 it("reads what the end of a reply asks of the user", () => {
   for (const [name, reply, needs] of cases) assert.deepEqual(closingNeeds(reply), needs, name);
+});
+
+it("takes the closing lines off a reply and leaves its words", () => {
+  assert.strictEqual(
+    withoutClosingLines(
+      "The wallet is empty.\n\n- **Needs you (money):** Refill it?\nNeeds you (choice): Which card?\n",
+    ),
+    "The wallet is empty.",
+  );
+  assert.strictEqual(withoutClosingLines("Nothing needed from you."), "");
+  assert.strictEqual(
+    withoutClosingLines("Needs you (x): a?\n\nDone."),
+    "Needs you (x): a?\n\nDone.",
+  );
 });
