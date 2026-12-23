@@ -16,7 +16,7 @@ import { scopedThreadKey, scopeThreadRef } from "../environment/scoped.ts";
 import { firstSentenceLine } from "./captains.ts";
 
 const REPORT_PREFIX = "[Crew report: ";
-const REPORT_HEAD = /^## (?=[[<])(.+): run [a-z_]+$/m;
+const REPORT_HEAD = /^## (?=[[<])(.+): run [a-z_]+, job [a-z]+$/m;
 const ASK_LINE = /^- \([^)\n]*\) (.+)$/;
 
 export interface CrewReportLine {

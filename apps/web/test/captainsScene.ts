@@ -170,7 +170,7 @@ export const captainsScene = (): ReadonlyArray<FakeThread> => [
       },
       {
         from: "crew",
-        text: `[Crew report: 2 threads]\n\n## ${link("form-fix", "Form fix")}: run completed\n\nOpen asks:\n- (choice) Kept inputs on 409, need field errors from the API?\n- (choice) Ship it behind a flag?\n- (public) Announce it?\n\nLast reply:\n\nDone.\n\n## ${link("form-audit", "Check the other forms")}: run completed\n\nLast reply:\n\nThe other nine forms keep their values. **Nothing** to change there.`,
+        text: `[Crew report: 2 threads]\n\n## ${link("form-fix", "Form fix")}: run completed, job open\n\nOpen asks:\n- (choice) Kept inputs on 409, need field errors from the API?\n- (choice) Ship it behind a flag?\n- (public) Announce it?\n\nLast reply:\n\nDone.\n\n## ${link("form-audit", "Check the other forms")}: run completed, job open\n\nLast reply:\n\nThe other nine forms keep their values. **Nothing** to change there.`,
       },
       {
         from: "agent",

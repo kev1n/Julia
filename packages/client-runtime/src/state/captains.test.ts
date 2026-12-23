@@ -180,12 +180,12 @@ describe("messages the server writes to a captain", () => {
   it("reads a crew report as one line for each thread", () => {
     const text = [
       "[Crew report: 3 threads]",
-      `## ${link("fix", "Form fix")}: run completed`,
+      `## ${link("fix", "Form fix")}: run completed, job open`,
       "Open asks:\n- (choice) Ship it?\n- (money) Pay for it?",
-      "Last reply:\n\n## Done: run completed\n\nMerged.",
-      `## ${link("audit", "Other [forms]")}: run failed`,
+      "Last reply:\n\n## Done: run completed, job open\n\nMerged.",
+      `## ${link("audit", "Other [forms]")}: run failed, job open`,
       "Last reply:\n\n**Nothing** to change.\n\nMore below.",
-      `## ${link("audit", "Other [forms]")}: run completed`,
+      `## ${link("audit", "Other [forms]")}: run completed, job open`,
       "Last reply:\n\nAll clean.",
     ].join("\n\n");
     expect(crewReportLines({ text, creationSource: "server" }, environmentId)).toEqual([

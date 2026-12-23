@@ -84,7 +84,7 @@ function Options(props: {
       className={cn(
         "gap-2",
         stacked
-          ? "grid grid-cols-[fit-content(50%)_minmax(0,1fr)] items-center gap-x-3"
+          ? "grid grid-cols-[fit-content(50%)_minmax(0,1fr)] items-start gap-x-3"
           : "flex flex-wrap",
       )}
     >
@@ -104,7 +104,7 @@ function Options(props: {
             <span
               className={cn(
                 "min-w-0 text-xs/4.5 text-muted-foreground wrap-anywhere",
-                stacked ? "col-start-2 line-clamp-2" : "ms-2",
+                stacked ? "col-start-2 pt-1.5" : "ms-2",
               )}
               dir={textDirection(option.description ?? "")}
             >
