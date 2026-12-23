@@ -177,6 +177,7 @@ export function NeedsYouPage() {
                 },
               ]);
             }}
+            onTouch={() => setPickedKey(current.key)}
             onSkip={() => {
               setPickedKey(null);
               setPutOff((before) => new Set(before).add(current.key));

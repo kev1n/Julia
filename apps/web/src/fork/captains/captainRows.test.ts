@@ -56,7 +56,12 @@ const shown = (rows: ReadonlyArray<MessagesTimelineRow>, running: RunId | null =
 
 it("shows a turn's last message without its closing line, and the work only when opened", () => {
   expect(shown(turn(false))).toEqual(["is it stuck?", "It was. Fixed."]);
-  expect(shown(turn(true))).toEqual(["is it stuck?", "Let me look.", "It was. Fixed."]);
+  expect(shown(turn(true))).toEqual([
+    "is it stuck?",
+    "turn-fold",
+    "Let me look.",
+    "It was. Fixed.",
+  ]);
   expect(captainRows(turn(false), chat()).at(-1)).toMatchObject({
     captainWork: { foldId: run, shown: false },
   });

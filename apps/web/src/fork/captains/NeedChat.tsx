@@ -26,6 +26,7 @@ interface NeedChatProps<Asked extends Need = Need> {
   readonly earlier: ReactNode;
   readonly onAnswered: (answer: string) => void;
   readonly onSkip: () => void;
+  readonly onTouch: () => void;
 }
 
 const answerWords = (answer: AskAnswer) =>

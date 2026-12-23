@@ -155,3 +155,15 @@ it("puts a picked reply in the box with what it leads to, and sends it with Ente
     expect(answers).toEqual([{ sourceId: "tracker", askId: "1", optionId: "yes" }]),
   );
 });
+
+it("keeps the question that is being answered when a new one comes before it", async () => {
+  await using _app = await openNeedsYou();
+  const box = page.getByRole("textbox", { name: "Your answer" });
+  await userEvent.type(box, "Merge");
+  updateFakeThread("ops", ({ triage }) => ({
+    triage: { ...triage!, needs: [{ kind: "money", text: "Pay the invoice?" }, ...triage!.needs!] },
+  }));
+  await expect.element(page.getByTestId("sidebar-captains").getByText("4").first()).toBeVisible();
+  await expect.element(box).toHaveValue("Merge");
+  await expect.element(page.getByTestId("ask").getByText(OPS_ASKS[0])).toBeVisible();
+});

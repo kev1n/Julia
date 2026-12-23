@@ -69,6 +69,8 @@ export function captainRows<
     readonly roleOf: (row: Row) => CaptainRowRole<Message>;
     /** The row of a message as a text. */
     readonly say: (row: Row, text: CaptainText<Row, Message>) => Row;
+    /** An open fold keeps its row, where that row is what loads work the server left out. */
+    readonly openFoldLoads?: boolean;
   },
 ): Row[] {
   const replies = lastReplies(rows, chat.roleOf);
@@ -110,7 +112,7 @@ export function captainRows<
     if (message.runId !== null && message.runId === chat.runningRunId) continue;
     // A fold can hold the work of two runs, and the reply of the first has then taken it.
     const foldAt = fold === null ? -1 : kept.indexOf(fold.row);
-    if (foldAt >= 0) kept.splice(foldAt, 1);
+    if (foldAt >= 0 && !(fold?.open && chat.openFoldLoads)) kept.splice(foldAt, 1);
     const said = textOf(message);
     // A turn with nothing to tell says nothing.
     if (said !== message && said.text.trim() === "" && !message.attachments?.length) continue;

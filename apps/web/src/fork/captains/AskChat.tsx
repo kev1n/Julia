@@ -83,6 +83,8 @@ export function AskChat(props: {
   readonly onAnswer: ((answer: AskAnswer) => Promise<boolean>) | null;
   readonly onAnswered: (answer: string) => void;
   readonly onSkip: () => void;
+  /** The user is at it, so no other question may take its place. */
+  readonly onTouch: () => void;
   /** What was asked and answered before it. */
   readonly earlier: ReactNode;
   /** Another way to answer or to read on, beside "Not now". */
@@ -129,6 +131,7 @@ export function AskChat(props: {
                 disabled={sending || !onAnswer}
                 aria-pressed={picked === option}
                 onClick={() => {
+                  props.onTouch();
                   setPicked(option);
                   setWords(option.label);
                   // Enter then sends it.
@@ -147,7 +150,13 @@ export function AskChat(props: {
           </div>
           <div className="flex justify-end gap-4 text-xs">
             {props.more && !told ? (
-              <InlineButton tone="muted" onClick={() => setTold(true)}>
+              <InlineButton
+                tone="muted"
+                onClick={() => {
+                  props.onTouch();
+                  setTold(true);
+                }}
+              >
                 <T>Tell me more</T>
               </InlineButton>
             ) : null}
@@ -191,6 +200,7 @@ export function AskChat(props: {
                   readOnly={!props.allowWords}
                   disabled={sending}
                   onChange={(event) => {
+                    props.onTouch();
                     setWords(event.target.value);
                     setPicked(null);
                   }}

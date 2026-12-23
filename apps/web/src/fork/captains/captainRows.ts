@@ -59,6 +59,7 @@ export function captainRows(
         : { is: "other", kept: isKept(row, chat) };
   return textRows(rows, {
     runningRunId: chat.runningRunId,
+    openFoldLoads: true,
     roleOf,
     say: (row, { message, startsDay, work }) =>
       row.kind !== "message"
