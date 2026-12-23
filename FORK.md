@@ -699,7 +699,7 @@ closed job without an outcome (`crewRules.ts`).
   and no title, reply or ask, unless its captain is claude-only too. The crew list and the messages to
   waiting jobs leave the same out.
 
-- The chat (`apps/web/src/fork/captains/captainRows.ts`): a captain's chat shows texts. Of a turn it
+- The chat (`packages/client-runtime/src/state/captainRows.ts`): a captain's chat shows texts. Of a turn it
   keeps what the user wrote, a line for each crew report, and the last reply without its closing line
   (`packages/shared/src/closingLine.ts`), which Needs you and the count above the message box say. While
   the captain works it shows a typing bubble. The portrait beside a reply opens the turn's fold; a fold
@@ -709,6 +709,7 @@ closed job without an outcome (`crewRules.ts`).
 - Needs you (`NeedsYouPage.tsx`, `AskChat.tsx`) is a chat too: one question at a time, the answered ones
   above it, and a list of all in the corner. A reply that is picked goes into the message box with what
   it leads to; only Enter or the button sends it.
+- The phone (`apps/mobile/src/fork/captains/`) shows the same chat and the same Needs you.
 
 **Agents know about chat tabs** (`packages/shared/src/chatStrip.ts`). For agents every chat tab is a
 thread of its own. When a thread has several, `t3_thread_read` (and `t3_fleet_thread_read`, which

@@ -19,6 +19,7 @@ import { openCaptainDialog } from "./captainActions";
 import { CaptainPortrait } from "./CaptainPortrait";
 import { needsYouAtom, needText, outsideAsksAtom, useCaptains } from "./captainsState";
 import { NeedChat, speakerOf } from "./NeedChat";
+import { useAskDrafts } from "./useAskDrafts";
 
 function NothingWaits() {
   const navigate = useNavigate();
@@ -107,8 +108,8 @@ function AllNeeds({ needs, onPick }: { needs: ReadonlyArray<Need>; onPick: (need
  * question at a time, and the next once it is answered or put off.
  */
 export function NeedsYouPage() {
-  const m = useMessages();
   const needs = useAtomValue(needsYouAtom);
+  const drafts = useAskDrafts(needs);
   const failed = useAtomValue(outsideAsksAtom).flatMap(({ sources }) =>
     sources.flatMap(({ label, error }) => (error ? [{ label, error }] : [])),
   );
@@ -162,8 +163,10 @@ export function NeedsYouPage() {
             key={current.key}
             need={current}
             earlier={earlier}
-            onAnswered={(answer) => {
-              setPickedKey(null);
+            drafts={drafts}
+            onAnswered={(said) => {
+              // The user can be at another question by now.
+              setPickedKey((key) => (key === current.key ? null : key));
               // What holds a thread's run has one key for each thread; its next question follows at once.
               if (current.type === "outside" || current.ask.type === "sentence")
                 setSent((before) => [...before, current.key]);
@@ -172,11 +175,11 @@ export function NeedsYouPage() {
                 {
                   key: `${before.length}:${current.key}`,
                   by: speakerOf(current),
-                  question: needText(current, m),
-                  answer,
+                  ...said,
                 },
               ]);
             }}
+            onTouch={() => setPickedKey(current.key)}
             onSkip={() => {
               setPickedKey(null);
               setPutOff((before) => new Set(before).add(current.key));

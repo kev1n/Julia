@@ -1,37 +1,33 @@
 /**
  * Fork: a captain's chat in the thread feed: its replies as soft grey bubbles with the portrait, the
- * user's messages as accent bubbles, crew reports as single lines (FORK.md "Captains"). Everything
- * here leaves any other thread as it is.
+ * user's messages as accent bubbles, crew reports as single lines (FORK.md "Captains"). Which rows
+ * there are is captainFeedRows.ts. Everything here leaves any other thread as it is.
  */
 import { answeredAsk, isCrewReport } from "@t3tools/client-runtime/state/crew-reports";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
-import type { Captain, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { createContext, use, type ReactNode } from "react";
-import { View } from "react-native";
+import type { Captain, EnvironmentId, RunId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { T, useGT } from "gt-react-native";
+import { createContext, use, useState, type ReactNode } from "react";
+import { Pressable, View } from "react-native";
 import { ScopedVariables } from "uniwind";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { CollapsibleUserMessageBody } from "../../features/threads/CollapsibleUserMessageBody";
 import type { GroupedThreadFeedRow } from "../../features/threads/pending-thread-feed";
 import { MarkdownImageAvailableWidthContext } from "../../features/threads/ThreadMarkdownImage";
-import {
-  flattenThemeColor,
-  themeColorWithAlpha,
-  themeColorWithContrast,
-  type MobileThemeVariables,
-} from "../../lib/mobileTheme";
+import { useDeferredWork } from "../../features/threads/useDeferredWork";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { useNowMinuteMs } from "../../lib/clock";
+import { themeColorWithAlpha, type MobileThemeVariables } from "../../lib/mobileTheme";
 import type { NativeMarkdownTextStyle } from "../../native/SelectableMarkdownText.types";
-import { CaptainPortrait } from "./CaptainPortrait";
+import { WorkingMark } from "./CaptainPortrait";
 import { useCaptainRecordOfChat } from "./captainsState";
 import { CrewEvents } from "./CrewEvents";
+import { BUBBLE_PADDING, Portrait, Replied, REPLY_INDENT, replyColorOf, Said } from "./Texts";
+import { Typing } from "./Typing";
 
-const PORTRAIT_SIZE = 30;
-const PORTRAIT_GAP = 8;
-const REPLY_INDENT = PORTRAIT_SIZE + PORTRAIT_GAP;
-const BUBBLE_PADDING = 14;
 /** The row's own margin on both sides, and room on the right that tells a reply from a message. */
 const REPLY_MARGIN = 16;
-/** What Android's cards keep from the page behind them (lib/mobileThemeVariables.ts). */
-const REPLY_CONTRAST = 1.2;
 
 interface MarkdownStyles {
   readonly user: { readonly nativeTextStyle: NativeMarkdownTextStyle };
@@ -42,11 +38,12 @@ export interface CaptainFeed {
   readonly captain: Captain;
   readonly bubbleWidth: number;
   readonly accent: string;
-  /** Behind a reply: the theme's quiet surface, told apart from the page in light and dark alike. */
   readonly replyColor: string;
   readonly markdownStyles: MarkdownStyles;
   /** The colours of what a bubble holds beside its text, for the accent behind them. */
   readonly variables: Readonly<Record<string, string>>;
+  /** The same for a reply, whose bubble is grey. */
+  readonly replyVariables: Readonly<Record<string, string>>;
 }
 
 export function useCaptainFeed(
@@ -59,16 +56,11 @@ export function useCaptainFeed(
   if (captain === null) return null;
   const accent = theme["--color-primary"];
   const text = theme["--color-primary-foreground"];
-  const page = theme["--color-screen"];
   return {
     captain,
     bubbleWidth: Math.max(0, contentWidth - REPLY_INDENT - REPLY_MARGIN),
     accent,
-    replyColor: themeColorWithContrast(
-      flattenThemeColor(theme["--color-subtle"], page),
-      page,
-      REPLY_CONTRAST,
-    ),
+    replyColor: replyColorOf(theme),
     markdownStyles: {
       ...markdownStyles,
       user: {
@@ -93,6 +85,7 @@ export function useCaptainFeed(
       "--color-user-bubble-foreground-muted": themeColorWithAlpha(text, 0.78),
       "--color-user-bubble-skill-foreground": text,
     },
+    replyVariables: { "--color-user-bubble-foreground-muted": theme["--color-foreground-muted"] },
   };
 }
 
@@ -112,44 +105,89 @@ function isOwnMessage(row: Row): boolean {
 export function captainRowStyle(feed: CaptainFeed | null, row: Row) {
   if (feed === null) return undefined;
   if (isOwnMessage(row))
-    return { userBubbleColor: feed.accent, markdownStyles: feed.markdownStyles };
+    return {
+      userBubbleColor: feed.accent,
+      markdownStyles: feed.markdownStyles,
+      hidesActions: true,
+    };
   if (isReply(row)) return { markdownContentWidth: feed.bubbleWidth - BUBBLE_PADDING * 2 };
   return undefined;
 }
 
-const ReplyContext = createContext<CaptainFeed | null>(null);
-
-/** What the user answered from Needs you, with the question it answers. */
-function AnsweredAsk(props: { readonly question: string; readonly answer: string }) {
-  return (
-    <View className="mb-3 items-end">
-      <View className="max-w-[85%] gap-1 rounded-[20px] bg-primary px-3.5 py-2.5">
-        <Text numberOfLines={2} className="text-xs text-primary-foreground opacity-80">
-          {props.question}
-        </Text>
-        <Text selectable className="text-base text-primary-foreground">
-          {props.answer}
-        </Text>
-      </View>
-    </View>
-  );
+interface Reply {
+  readonly feed: CaptainFeed;
+  readonly rowId: string;
+  /** Opens what is behind the reply; null for one of the texts that led to it. */
+  readonly portrait: { readonly open: boolean; readonly onPress: () => void } | null;
 }
 
-/** Dresses a row of a captain's chat. `children` is the row as any other chat draws it. */
-export function CaptainFeedRow(props: {
+const ReplyContext = createContext<Reply | null>(null);
+/** Whether a reply shows its time and its buttons: in a captain's chat, with what is behind it. */
+const ActionsContext = createContext(true);
+export const useShowsActions = () => use(ActionsContext);
+
+export const CaptainRowActions = (props: { readonly children: ReactNode }) =>
+  useShowsActions() ? props.children : null;
+
+interface CaptainFeedRowProps {
   readonly feed: CaptainFeed | null;
   readonly row: Row;
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly onToggleWork: (runId: RunId) => void;
   readonly children: ReactNode;
-}) {
+}
+
+function CaptainReply(props: CaptainFeedRowProps & { readonly feed: CaptainFeed }) {
+  const { feed, row } = props;
+  const gt = useGT();
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const work = row.type === "message" ? row.captainWork : undefined;
+  const deferred = useDeferredWork({
+    fold: work,
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    onToggle: props.onToggleWork,
+  });
+  const open = work ? work.expanded : actionsOpen;
+  const reply: Reply = {
+    feed,
+    rowId: row.id,
+    portrait:
+      work || row.terminalAssistant || row.type === "sent-message"
+        ? { open, onPress: work ? deferred.toggle : () => setActionsOpen(!open) }
+        : null,
+  };
+  return (
+    <ReplyContext value={reply}>
+      <ActionsContext value={open}>
+        <View style={{ paddingLeft: REPLY_INDENT }}>
+          {deferred.loading ? (
+            <View className="mb-2 items-start">
+              <WorkingMark />
+            </View>
+          ) : deferred.failed ? (
+            <Pressable accessibilityRole="button" onPress={deferred.toggle} className="mb-2 px-1">
+              <Text className="text-sm text-foreground-muted">
+                {gt`Couldn't load work. Tap to retry.`}
+              </Text>
+            </Pressable>
+          ) : null}
+          {props.children}
+        </View>
+      </ActionsContext>
+    </ReplyContext>
+  );
+}
+
+function dressed(props: CaptainFeedRowProps & { readonly feed: CaptainFeed }): ReactNode {
   const { feed, row, children } = props;
-  if (feed === null) return children;
-  if (isReply(row))
-    return (
-      <ReplyContext value={feed}>
-        <View style={{ paddingLeft: REPLY_INDENT }}>{children}</View>
-      </ReplyContext>
-    );
+  if (isReply(row)) return <CaptainReply {...props} />;
+  // One with a label is a message on its way, which has not reached the captain.
+  if (row.type === "thinking" && row.label === undefined)
+    return <Typing face={feed.captain.face} color={feed.replyColor} />;
+  if (row.type === "activity-group" || row.type === "work-toggle")
+    return <View style={{ paddingLeft: REPLY_INDENT }}>{children}</View>;
   const message = messageOf(row);
   if (message === null) return children;
   if (isCrewReport(message) || resolveUserMessagePresentation(message).attribution === "agent")
@@ -159,7 +197,12 @@ export function CaptainFeedRow(props: {
       </CrewEvents>
     );
   const answered = answeredAsk(message);
-  if (answered) return <AnsweredAsk {...answered} />;
+  if (answered)
+    return (
+      <View className="mb-3">
+        <Replied {...answered} />
+      </View>
+    );
   return isOwnMessage(row) ? (
     <ScopedVariables variables={feed.variables}>{children}</ScopedVariables>
   ) : (
@@ -167,34 +210,94 @@ export function CaptainFeedRow(props: {
   );
 }
 
+function Day({ at }: { readonly at: string }) {
+  const locale = useFormattingLocale();
+  const nowMs = useNowMinuteMs();
+  const day = new Date(at);
+  const midnight = (time: Date | number) => new Date(time).setHours(0, 0, 0, 0);
+  const ago = Math.round((midnight(nowMs) - midnight(day)) / 86_400_000);
+  return (
+    <Text className="pb-3 pt-1 text-center text-xs text-foreground-muted">
+      {ago === 0 ? (
+        <T>Today</T>
+      ) : ago === 1 ? (
+        <T>Yesterday</T>
+      ) : (
+        day.toLocaleDateString(locale, { weekday: "short", month: "short", day: "numeric" })
+      )}
+    </Text>
+  );
+}
+
+/** Dresses a row of a captain's chat. `children` is the row as any other chat draws it. */
+export function CaptainFeedRow(props: CaptainFeedRowProps) {
+  const { feed, row } = props;
+  if (feed === null) return props.children;
+  return (
+    <>
+      {row.type === "message" && row.startsDay ? <Day at={row.createdAt} /> : null}
+      {dressed({ ...props, feed })}
+    </>
+  );
+}
+
+function ReplyPortrait({ reply }: { readonly reply: Reply }) {
+  const gt = useGT();
+  const portrait = <Portrait face={reply.feed.captain.face} />;
+  if (reply.portrait === null) return portrait;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={reply.portrait.open ? gt`Hide the work` : gt`Show the work`}
+      accessibilityState={{ expanded: reply.portrait.open }}
+      hitSlop={8}
+      onPress={reply.portrait.onPress}
+      className="active:opacity-70"
+    >
+      {portrait}
+    </Pressable>
+  );
+}
+
 /** The bubble around a reply's words, beside the portrait. Its actions stay under it. */
 export function CaptainReplyBubble(props: {
   readonly imageWidth: number;
-  /** A table or code needs a definite width, as in the user's own bubble. */
   readonly wide: boolean;
   readonly children: ReactNode;
 }) {
-  const feed = use(ReplyContext);
+  const reply = use(ReplyContext);
+  const [open, setOpen] = useState(false);
   const words = (
     <MarkdownImageAvailableWidthContext value={props.imageWidth}>
       {props.children}
     </MarkdownImageAvailableWidthContext>
   );
-  if (feed === null) return words;
+  if (reply === null) return words;
+  const { feed } = reply;
+  const { fontFamily, fontSize } = feed.markdownStyles.assistant.nativeTextStyle;
   return (
-    <View className="flex-row items-end" style={{ marginLeft: -REPLY_INDENT, gap: PORTRAIT_GAP }}>
-      <CaptainPortrait face={feed.captain.face} size={PORTRAIT_SIZE} radius={9} />
-      <View
-        className="min-w-0 rounded-[20px] py-2.5"
-        style={{
-          backgroundColor: feed.replyColor,
-          paddingHorizontal: BUBBLE_PADDING,
-          maxWidth: feed.bubbleWidth,
-          ...(props.wide ? { width: feed.bubbleWidth } : null),
-        }}
+    <View style={{ marginLeft: -REPLY_INDENT }}>
+      <Said
+        by={feed.captain}
+        color={feed.replyColor}
+        maxWidth={feed.bubbleWidth}
+        wide={props.wide}
+        portrait={<ReplyPortrait reply={reply} />}
       >
-        {words}
-      </View>
+        <ScopedVariables variables={feed.replyVariables}>
+          <CollapsibleUserMessageBody
+            foldKey={`captain\0${reply.rowId}`}
+            availableWidth={props.imageWidth}
+            typographyKey={`${fontFamily}:${fontSize}`}
+            collapsible
+            expanded={open}
+            onToggle={() => setOpen(!open)}
+            bubbleColor={feed.replyColor}
+          >
+            {words}
+          </CollapsibleUserMessageBody>
+        </ScopedVariables>
+      </Said>
     </View>
   );
 }

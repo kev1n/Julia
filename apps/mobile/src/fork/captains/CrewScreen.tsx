@@ -152,7 +152,6 @@ export function CrewScreen({
             keyExtractor={(member) => member.key}
             renderSectionHeader={({ section }) => (
               <FoldingHeader
-                size="small"
                 title={m(GROUP_LABEL[section.key])}
                 count={section.count}
                 expanded={!folded.has(section.key)}

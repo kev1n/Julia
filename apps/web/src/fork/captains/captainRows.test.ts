@@ -56,7 +56,12 @@ const shown = (rows: ReadonlyArray<MessagesTimelineRow>, running: RunId | null =
 
 it("shows a turn's last message without its closing line, and the work only when opened", () => {
   expect(shown(turn(false))).toEqual(["is it stuck?", "It was. Fixed."]);
-  expect(shown(turn(true))).toEqual(["is it stuck?", "Let me look.", "It was. Fixed."]);
+  expect(shown(turn(true))).toEqual([
+    "is it stuck?",
+    "turn-fold",
+    "Let me look.",
+    "It was. Fixed.",
+  ]);
   expect(captainRows(turn(false), chat()).at(-1)).toMatchObject({
     captainWork: { foldId: run, shown: false },
   });
@@ -94,6 +99,17 @@ it("opens the work after a steer from its own reply, and leaves a way in where n
   expect(captainRows(steered, chat()).at(-1)).toMatchObject({
     captainWork: { foldId: "run-1:steer:1", shown: false },
   });
+});
+
+it("keeps the replies of two runs whose work is in one fold", () => {
+  const own = RunId.make("run-2");
+  const rows = [
+    message("asked", "user", "fix it"),
+    fold(false),
+    message("said", "assistant", "Fixed."),
+    message("later", "assistant", "The check passed too.", { runId: own }),
+  ];
+  expect(shown(rows)).toEqual(["fix it", "Fixed.", "The check passed too."]);
 });
 
 it("keeps every reply of turns that have no run", () => {
