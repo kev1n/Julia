@@ -55,6 +55,7 @@ import {
   ForkAskError,
   ForkAskSources,
 } from "./forkAsks.ts";
+import { ForkPages } from "./forkPages.ts";
 import { ForkThreadHistoryInput, ForkThreadHistoryStatus } from "./forkThreadHistory.ts";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
@@ -703,6 +704,7 @@ export const WS_METHODS = {
   forkAnswerThreadAsk: "fork.answerThreadAsk",
   forkListOutsideAsks: "fork.listOutsideAsks",
   forkAnswerOutsideAsk: "fork.answerOutsideAsk",
+  forkListPages: "fork.listPages",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
@@ -1340,6 +1342,13 @@ const WsForkAnswerOutsideAskRpc = Rpc.make(WS_METHODS.forkAnswerOutsideAsk, {
   payload: ForkAnswerOutsideAskInput,
   success: Schema.Struct({}),
   error: Schema.Union([ForkAskError, EnvironmentAuthorizationError]),
+});
+
+// Fork: the user's own web apps (forkPages.ts).
+const WsForkListPagesRpc = Rpc.make(WS_METHODS.forkListPages, {
+  payload: Schema.Struct({}),
+  success: ForkPages,
+  error: EnvironmentAuthorizationError,
 });
 
 const WsServerGetProcessResourceHistoryRpc = Rpc.make(WS_METHODS.serverGetProcessResourceHistory, {
@@ -2899,6 +2908,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsForkAnswerThreadAskRpc,
   WsForkListOutsideAsksRpc,
   WsForkAnswerOutsideAskRpc,
+  WsForkListPagesRpc,
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,

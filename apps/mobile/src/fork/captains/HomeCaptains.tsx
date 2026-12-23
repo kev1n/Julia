@@ -9,6 +9,8 @@ import { useAtomValueWhileVisible } from "../../features/home/home-route-visibil
 import { AskCount } from "./CaptainPortrait";
 import { captainsAtom, needsByCaptainAtom, needsYouAtom, NO_NEEDS } from "./captainsState";
 import { CaptainRow, CaptainTile, type CaptainItemProps } from "./HomeCaptainItem";
+import { HomePages } from "../pages/HomePages";
+import { pagesAtom } from "../pages/pagesState";
 
 const TILE_COUNT = 3;
 
@@ -28,7 +30,10 @@ export function HomeCaptains(props: {
   const view = useAtomValueWhileVisible(captainsAtom, props.visible);
   const needs = useAtomValueWhileVisible(needsYouAtom, props.visible);
   const needsByCaptain = useAtomValueWhileVisible(needsByCaptainAtom, props.visible);
-  if (props.searching || (view.captains.length === 0 && needs.length === 0)) return null;
+  const { pages } = useAtomValueWhileVisible(pagesAtom, props.visible);
+  if (props.searching || (view.captains.length === 0 && needs.length === 0 && pages.length === 0)) {
+    return null;
+  }
 
   const { selectedThreadKey, onSelectThread } = props;
   const openCaptain =
@@ -59,6 +64,7 @@ export function HomeCaptains(props: {
         </Text>
         <AskCount count={needs.length} />
       </Pressable>
+      <HomePages pages={pages} />
       {tiles.length > 0 ? (
         <View className="flex-row pt-1">
           {tiles.map((entry) => (

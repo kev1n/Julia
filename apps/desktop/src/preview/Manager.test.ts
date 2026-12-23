@@ -25,10 +25,12 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import { TestClock } from "effect/testing";
+import { session } from "electron";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
+import { allowOutsidePage } from "../fork/outsidePages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
@@ -394,6 +396,25 @@ const setupRecordingRaceTabs = (manager: PreviewManager.PreviewManager["Service"
         }),
     };
   });
+
+effectIt.effect("refuses a tab on one of the user's outside pages, so no agent can drive it", () =>
+  withManager((manager) =>
+    Effect.gen(function* () {
+      const pages = { setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() };
+      vi.mocked(session.fromPartition).mockReturnValueOnce(pages as never);
+      allowOutsidePage({}, "https://tools.example.com/mail");
+      const guest = makeTestPreviewWebContents(vi.fn());
+      yield* manager.createTab("tab_page");
+      fromId.mockReturnValue({ ...guest, session: pages } as never);
+      const refused = yield* Effect.exit(manager.registerWebview("tab_page", guest.id));
+      expect(Exit.isFailure(refused) && Cause.squash(refused.cause)).toMatchObject({
+        _tag: "PreviewWebContentsNotFoundError",
+      });
+      fromId.mockReturnValue(guest as never);
+      yield* manager.registerWebview("tab_page", guest.id);
+    }),
+  ),
+);
 
 const TEST_FAVICON = "data:image/png;base64,cG5n";
 

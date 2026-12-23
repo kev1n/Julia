@@ -15,6 +15,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { attachSidebarTree } from "../../lib/sidebarTree";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
+import { SidebarPages } from "../pages/SidebarPages";
 import { moveCaptain, openCaptainDialog } from "./captainActions";
 import { AskCount } from "./CaptainPortrait";
 import { needsYouAtom, useCaptains } from "./captainsState";
@@ -162,6 +163,7 @@ export function SidebarCaptains({
       data-testid="sidebar-captains"
     >
       <NeedsYouRow />
+      <SidebarPages />
       <SidebarListHeading
         toggle={{ expanded, onToggle: () => setExpanded(!expanded) }}
         actions={
