@@ -66,14 +66,18 @@ sys.stdout.buffer.write(plistlib.dumps(data))
   launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
   launchctl bootstrap "gui/$(id -u)" "$plist"
 }
+# launchd slows a job that names no ProcessType (priority 20 instead of a shell's 31), most on a
+# busy Mac: a test that takes 2 s by hand ran past its 15 s limit in the sync job and stopped a
+# release on 2026-12-22. Interactive runs it like a shell.
 install_job() {
-  local label=$1 script=$2 hour=$3 minute=$4 service=$5
+  local label=$1 script=$2 hour=$3 minute=$4 service=$5 type=${6:-Standard}
   load_job "$label" "$service" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key><string>$label</string>
+  <key>ProcessType</key><string>$type</string>
   <key>ProgramArguments</key>
   <array><string>/bin/bash</string><string>$script</string></array>
   <key>StartCalendarInterval</key>
@@ -87,7 +91,7 @@ PLIST
 }
 for job in "$@"; do
   case "$job" in
-    sync) install_job "$job_label_prefix.sync" "$HOME/src/t3code-fork/fork/scripts/sync.sh" 5 0 t3-sync ;;
+    sync) install_job "$job_label_prefix.sync" "$HOME/src/t3code-fork/fork/scripts/sync.sh" 5 0 t3-sync Interactive ;;
     deploy)
       install -S -m 600 "$here/fork.env" "$state/"
       install -S -m 700 "$here/pull-deploy.sh" "$here/rollback.sh" "$state/"

@@ -42,6 +42,12 @@ check org.example.fork.cleanup \
 cmp -s "$here/prune-build-caches.py" "$tmp/t3-fork/prune-build-caches.py" ||
   fail "the cleanup job does not install the repo's prune-build-caches.py"
 
+# The build runs at a shell's speed: launchd slows a job without this, and its tests time out.
+run sync
+check org.example.fork.sync 'd["ProcessType"] == "Interactive"' ||
+  fail "launchd would slow the sync job"
+rm "$agents/org.example.fork.sync.plist"
+
 mkdir -p "$tmp/Applications/ExternalLauncher.app/Contents/MacOS"
 launcher="$tmp/Applications/ExternalLauncher.app/Contents/MacOS/ExternalLauncher"
 printf '\0t3-deploy\0t3-watchdog\0' > "$launcher"
