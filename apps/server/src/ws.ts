@@ -231,6 +231,8 @@ import {
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
+import * as ForkAskSources from "./fork/captains/askSources.ts";
+import * as ForkThreadAsk from "./fork/captains/threadAsk.ts";
 import * as ThreadHistory from "./fork/threadHistory/ThreadHistory.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
@@ -3399,6 +3401,10 @@ const layerWsRpc = (
         const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
         const threadSearch = yield* ThreadSearch.ThreadSearch;
         const threadHistory = yield* ThreadHistory.ThreadHistory;
+        const forkAskServices = yield* Effect.context<
+          | Effect.Services<ReturnType<typeof ForkThreadAsk.answerThreadAsk>>
+          | Effect.Services<ReturnType<typeof ForkAskSources.answerOutsideAsk>>
+        >();
 
         const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
@@ -4372,6 +4378,12 @@ const layerWsRpc = (
           [WS_METHODS.serverGetProcessDiagnostics]: (_input) => processDiagnostics.read,
           [WS_METHODS.serverGetHostResources]: (_input) => hostResources.read,
           [WS_METHODS.forkThreadHistory]: (input) => threadHistory.watch(input.threadId),
+          [WS_METHODS.forkAnswerThreadAsk]: (input) =>
+            ForkThreadAsk.answerThreadAsk(input).pipe(Effect.provideContext(forkAskServices)),
+          [WS_METHODS.forkListOutsideAsks]: () =>
+            ForkAskSources.listOutsideAsks.pipe(Effect.provideContext(forkAskServices)),
+          [WS_METHODS.forkAnswerOutsideAsk]: (input) =>
+            ForkAskSources.answerOutsideAsk(input).pipe(Effect.provideContext(forkAskServices)),
           [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
             processResourceMonitor.readHistory(input),
           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),

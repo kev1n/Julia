@@ -131,6 +131,9 @@ import {
   threadTriageRank,
   waitingAsks,
 } from "@t3tools/client-runtime/state/thread-triage-order";
+import { isCaptainMenuId, runCaptainMenu, showThreadMenu } from "../fork/captains/captainMenu";
+import { useThreadsOutsideCaptains } from "../fork/captains/captainsState";
+import { SidebarCaptains, SidebarListHeading } from "../fork/captains/SidebarCaptains";
 import { SidebarStageHeader } from "../fork/threadTriage/SidebarStageHeader";
 import {
   isStageExpanded,
@@ -615,8 +618,11 @@ function useSidebarThreads(input: {
       ? settledTail.count
       : THREAD_LIST_SETTLED_INITIAL_COUNT;
 
+  // Fork: captains and their crews list in a section of their own; search still finds them
+  // (fork/captains).
+  const { ordinary, captained } = useThreadsOutsideCaptains(threads);
   const partition = partitionSidebarThreads({
-    threads,
+    threads: ordinary,
     scopedProjectKeys,
     delegatedUnderParent,
     serverConfigs,
@@ -815,6 +821,7 @@ function useSidebarThreads(input: {
       ...workingThreads,
       ...snoozedThreads,
       ...settledThreads,
+      ...filterVisibleThreadListThreads(captained, { scopedProjectKeys, delegatedUnderParent }),
     ],
     settledVisibleCount,
     settledCount,
@@ -1523,7 +1530,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // An unsent draft's key names no thread, so it never scans the list.
     findThread: (key) =>
       key === routeRowThreadKey
-        ? threads.find((candidate) => threadShellKey(candidate) === key)
+        ? // Fork: a captain or its crew has no row to reveal, so opening one keeps the scope.
+          threads.find(
+            (candidate) =>
+              threadShellKey(candidate) === key && !candidate.captain && !candidate.crew,
+          )
         : undefined,
   });
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
@@ -3601,7 +3612,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         // Search results also reach threads in collapsed shelves, which are not rendered rows.
         const thread =
           threadByKeyRef.current.get(threadKey) ??
-          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
+          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey) ??
+          // Fork: a captain outside the project scope still has its menu (fork/captains).
+          readThreadShell(threadRef);
         if (!thread) return;
         const session = !fromSearch ? sessionByThreadKey.get(threadKey) : undefined;
         const isStripRow = session !== undefined && session.chats.length > 1;
@@ -3639,7 +3652,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ),
           ) ?? null;
         const clicked = await settlePromise(() =>
-          api.contextMenu.show(
+          // Fork: with what captains and crews add (fork/captains).
+          showThreadMenu(api, threadRef, messages)(
             buildThreadActionMenuItems(
               {
                 canOperate: readEnvironmentScope(
@@ -3699,6 +3713,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value), messages)
         )
           return;
+        if (isCaptainMenuId(clicked.value)) return void runCaptainMenu(threadRef, clicked.value);
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"
@@ -4315,6 +4330,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ) : (
                 <T>No threads yet</T>
               )}
+            </div>
+          ) : null}
+          {/* Fork: fork/captains. */}
+          {showThreadList ? (
+            <div className="pb-1">
+              <SidebarCaptains
+                openThreadKey={routeRowThreadKey}
+                onOpenThread={navigateToThread}
+                onThreadMenu={handleSearchResultContextMenu}
+              />
+              <SidebarListHeading>
+                <T>Threads</T>
+              </SidebarListHeading>
             </div>
           ) : null}
           {showThreadList ? (

@@ -9,7 +9,9 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2CheckpointUnavailableError,
   WS_METHODS,
+  type Captain,
   type ChatAttachment,
+  type CrewJob,
   MessageId,
   type ModelSelection,
   type NodeId,
@@ -169,6 +171,9 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly expectedEmpty?: boolean;
   readonly tabClosedAt?: string | null;
+  /** Fork: make it a captain or change it, or put it in a crew; null takes either away (captains.ts). */
+  readonly captain?: Captain | null;
+  readonly crew?: CrewJob | null;
 }
 
 export interface SetThreadRuntimeModeInput extends ThreadCommandInput {
@@ -823,7 +828,9 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.regenerateTitle !== undefined ||
       input.linkedPullRequest !== undefined ||
       input.limitRecovery !== undefined ||
-      input.tabClosedAt !== undefined
+      input.tabClosedAt !== undefined ||
+      input.captain !== undefined ||
+      input.crew !== undefined
     ) {
       result = yield* dispatch({
         type: "thread.metadata.update",
@@ -842,6 +849,8 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
           ? {}
           : { linkedPullRequest: input.linkedPullRequest }),
         ...(input.tabClosedAt === undefined ? {} : { tabClosedAt: input.tabClosedAt }),
+        ...(input.captain === undefined ? {} : { captain: input.captain }),
+        ...(input.crew === undefined ? {} : { crew: input.crew }),
       });
     }
     if (input.modelSelection !== undefined) {

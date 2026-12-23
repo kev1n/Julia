@@ -87,6 +87,8 @@ export interface ThreadForkServiceV2Shape {
     readonly keepSnoozed?: boolean;
     /** Set by a usage-limit failover only (fork). */
     readonly limitReturnTo?: ModelSelection;
+    /** The fork takes its source's place as a captain or in a crew (fork). */
+    readonly continuesSource?: boolean;
     readonly createdBy: OrchestrationV2Actor;
     readonly creationSource: OrchestrationV2CreationSource;
     readonly createdAt: DateTime.Utc;
@@ -136,6 +138,10 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         limitReturnTo: _limitReturnTo,
         // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
         group: _group,
+        // Fork: a captain is one thread and a job has one, so only a fork that replaces its source
+        // gets them, and the source then loses them (Orchestrator.ts).
+        captain,
+        crew,
         ...inherited
       } = input.sourceProjection.thread;
       const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);
@@ -143,6 +149,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         ...inherited,
         ...(input.group === undefined ? {} : { group: input.group }),
         ...(input.limitReturnTo === undefined ? {} : { limitReturnTo: input.limitReturnTo }),
+        ...(input.continuesSource === true ? { captain, crew } : {}),
+        crewReportedAt: input.createdAt,
         // PR context follows the conversation; watches and review ownership stay with the source.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(
           ({ watch: _watch, reviewTarget: _reviewTarget, ...link }) => link,

@@ -293,6 +293,8 @@ import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoi
 import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceStore";
 import { useActiveCopyReferenceReader } from "../hooks/useActiveCopyReferenceTarget";
 import { WorkspaceChatTabs } from "./chat/WorkspaceChatTabs";
+import { CaptainPill } from "../fork/captains/CaptainChat";
+import { useIsCaptainChat } from "../fork/captains/captainsState";
 import { useChatTabs } from "../fork/chatTabs/useChatTabs";
 import { useFollowLimitFailover } from "../fork/limitFailover/useFollowLimitFailover";
 import { isChatTabDraft } from "@t3tools/shared/chatStrip";
@@ -2476,6 +2478,7 @@ export default function ChatView(props: ChatViewProps) {
     task.kind === "subagent" ? [task] : [],
   );
   const subagentsOwnerRef = isServerThread && !embedded ? activeThreadRef : null;
+  const isCaptainChat = useIsCaptainChat(subagentsOwnerRef);
   const rawChildSubagentShells = useDescendantSubagentShells(subagentsOwnerRef);
   const subagentChildShellsComplete = useSubagentChildShellsComplete(subagentsOwnerRef);
   const childSubagentShells = filterNonRolledBackSubagentShells(
@@ -3637,6 +3640,8 @@ export default function ChatView(props: ChatViewProps) {
   });
   const showWorkspaceChatTabs =
     !embedded &&
+    // Fork: a captain has one chat, and its header already names it (fork/captains).
+    !isCaptainChat &&
     !isSubagentThread &&
     activeThread?.lineage.sideChat !== true &&
     (isServerThread || isActiveChatTabDraft);
@@ -4526,6 +4531,8 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    {/* Fork: fork/captains. */}
+                    {embedded ? null : <CaptainPill threadRef={activeThreadRef} />}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
@@ -5024,6 +5031,11 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
+          onAddCrew={
+            isCaptainChat
+              ? () => useRightPanelStore.getState().open(activeThreadRef, "crew")
+              : undefined
+          }
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}

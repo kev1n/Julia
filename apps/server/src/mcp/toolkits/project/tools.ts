@@ -10,7 +10,9 @@ import {
   ThreadId,
   RunId,
   OrchestrationV2DelegatedFrom,
+  CrewLaunch,
   OrchestrationV2WorkflowOrigin,
+  ThreadTag,
   OrchestrationV2RunStatus,
   RuntimeMode,
   ProviderInteractionMode,
@@ -202,16 +204,24 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       }),
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+    tags: Schema.optional(
+      Schema.Array(ThreadTag).annotate({
+        description:
+          "`claude-only`: its text never reaches another model; needs a Claude `modelSelection`.",
+      }),
+    ),
     notifyOnCompletion: Schema.optional(
       Schema.Boolean.annotate({
         description:
-          "Wake you once when its first run ends, only to act on its result. Best effort.",
+          "Wake you once when its first run ends, only to act on its result. Best effort. Not in a captain's crew: the captain gets its reports.",
       }),
     ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    /** Fork: set by a linked environment for a thread of a captain's crew; ignored otherwise. */
+    crew: Schema.optional(CrewLaunch),
   }),
   success: Schema.Struct({
     threadId: ThreadId,

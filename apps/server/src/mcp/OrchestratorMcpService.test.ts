@@ -3323,9 +3323,24 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           const before = yield* orchestrator.getThreadProjection(child.threadId);
           assert.deepEqual(before.runs[0]?.modelSelection, selection);
           assert.equal(before.messages.length, 1);
+          // Fork: what a thread of a captain's crew creates joins the crew.
+          const captain = {
+            environmentId: scope.environmentId,
+            threadId: ThreadId.make("captain"),
+          };
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("parent:joins-crew"),
+            threadId: parentThreadId,
+            crew: { captain, state: "delivered", outcome: "Checked." },
+          });
           const empty = yield* service.createThreads(scope, {
             ...request,
             clientRequestId: "empty",
+          });
+          assert.deepEqual((yield* orchestrator.getThreadShell(empty.threads[0]!.threadId))?.crew, {
+            captain,
+            state: "open",
           });
           const raised = yield* service.createThreads(scope, {
             ...request,

@@ -64,3 +64,36 @@ export function buildCodexAdditionalContext(
     ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),
   };
 }
+
+/** Fork: a captain's or its crew's part, cut at line ends into entries Codex does not truncate. */
+export function codexCrewContext(
+  text: string | undefined,
+): Record<string, V2TurnStartParams__AdditionalContextEntry> | undefined {
+  if (text === undefined || text === "") return undefined;
+  const parts = [""];
+  for (const line of text.split("\n")) {
+    let rest = `${line}\n`;
+    while (rest !== "") {
+      const room = CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES - Buffer.byteLength(parts.at(-1)!);
+      if (Buffer.byteLength(rest) <= room) {
+        parts[parts.length - 1] += rest;
+        break;
+      }
+      if (parts.at(-1) !== "") {
+        parts.push("");
+        continue;
+      }
+      // One line longer than an entry: a UTF-16 unit takes at most three bytes.
+      const fits = Math.floor(room / 3);
+      const end = /[\uD800-\uDBFF]/.test(rest[fits - 1]!) ? fits - 1 : fits;
+      parts[parts.length - 1] = rest.slice(0, end);
+      rest = rest.slice(end);
+    }
+  }
+  return Object.fromEntries(
+    parts.map((value, index) => [
+      `t3_code_crew_${String(index + 1).padStart(2, "0")}`,
+      { kind: "application" as const, value: value.trimEnd() },
+    ]),
+  );
+}

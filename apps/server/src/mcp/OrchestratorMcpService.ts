@@ -112,6 +112,7 @@ import {
   refuseHidden,
   runsOnClaude,
 } from "../fork/claudeOnly.ts";
+import { crewOfStarter } from "../fork/captains/crewLaunch.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -4016,6 +4017,7 @@ const make = Effect.gen(function* () {
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),
                   ...claudeOnlyTags(parent.thread),
+                  ...crewOfStarter(parent.thread, scope.environmentId),
                   ...(initialMessage === undefined ? {} : { initialMessage }),
                 })
                 .pipe(

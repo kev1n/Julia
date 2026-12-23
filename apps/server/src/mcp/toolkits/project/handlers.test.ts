@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  CLAUDE_ONLY_TAG,
   EnvironmentId,
   EventId,
   GitRefName,
@@ -13,6 +14,7 @@ import {
   RunId,
   ThreadId,
   type ModelSelection,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   type RuntimeMode,
   type ServerProvider,
@@ -24,6 +26,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
@@ -89,7 +92,14 @@ const clientLaunchHarness = (input: {
     readonly refusal?: OrchestratorMcpFailure | undefined;
   };
   readonly newWorktreesStartFromOrigin?: boolean | undefined;
+  /** Fork: launches start a run, and each thread whose end a notice waits for is added here. */
+  readonly awaited?: Array<ThreadId>;
 }) => {
+  const waits = (threadId: ThreadId) =>
+    Effect.suspend(() => {
+      input.awaited!.push(threadId);
+      return Effect.never;
+    });
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
     instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -163,6 +173,9 @@ const clientLaunchHarness = (input: {
     Effect.map(ThreadManagement.ThreadManagementService, (real) =>
       ThreadManagement.ThreadManagementService.of({
         ...real,
+        ...(input.awaited === undefined
+          ? {}
+          : { waitForThread: ({ threadId }: { readonly threadId: ThreadId }) => waits(threadId) }),
         // A thread exists once a launch started it.
         getThreadShell: (threadId) => {
           if (threadId === input.callerThread?.id) return Effect.succeed(input.callerThread);
@@ -210,15 +223,28 @@ const clientLaunchHarness = (input: {
           const launchedThreadId = launch.threadId ?? ThreadId.make("thread:launched");
           return Effect.succeed({
             threadId: launchedThreadId,
-            projection: idleThreadProjection({
-              ...liveThreadShell(launchedThreadId, {
-                runtimeMode: launch.runtimeMode,
-                interactionMode: launch.interactionMode,
+            projection: {
+              ...idleThreadProjection({
+                ...liveThreadShell(launchedThreadId, {
+                  runtimeMode: launch.runtimeMode,
+                  interactionMode: launch.interactionMode,
+                }),
+                projectId: launch.projectId,
+                title: launch.title,
+                modelSelection: launch.modelSelection ?? modelSelection,
               }),
-              projectId: launch.projectId,
-              title: launch.title,
-              modelSelection: launch.modelSelection ?? modelSelection,
-            }),
+              ...(input.awaited === undefined
+                ? {}
+                : {
+                    runs: [
+                      {
+                        id: RunId.make("run:launched"),
+                        status: "running",
+                        userMessageId: launch.initialMessage?.messageId,
+                      } as OrchestrationV2Run,
+                    ],
+                  }),
+            },
             resumed: false,
           });
         },
@@ -284,10 +310,11 @@ const clientLaunchHarness = (input: {
               threadId: ThreadId.make("thread:there"),
               projectId: ProjectId.make(projectThere.id),
               modelSelection,
-              runId: null,
+              runId: input.awaited === undefined ? null : RunId.make("run:there"),
               status: null,
             });
           }) as PeerForwarding.PeerForwarding["Service"]["call"],
+          waitForThread: (_scope, _environmentId, { threadId }) => waits(threadId),
         }),
       ),
     ),
@@ -632,6 +659,143 @@ it.effect("a worker launched by a thread starts with that thread's tool override
       yield* call("t3_thread_launch", { projectId, title: "Worker", modelSelection });
 
       expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
+    }),
+  ),
+);
+
+it.effect("fork: a launch joins its captain's crew and takes the tags it is given", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const captain = { name: "Ada", face: "glasses", role: "Runs releases", position: 0 };
+      const elsewhere = {
+        environmentId: EnvironmentId.make("environment-box"),
+        threadId: ThreadId.make("thread:captain"),
+      };
+      const launchFrom = Effect.fn("test.launchFrom")(function* (
+        records: Pick<OrchestrationV2ThreadShell, "captain" | "crew">,
+        args: Record<string, unknown> = {},
+      ) {
+        const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+        const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched,
+          ...(args.modelSelection === undefined
+            ? {}
+            : {
+                providers: [
+                  {
+                    instanceId: ProviderInstanceId.make("codex"),
+                    driver: ProviderDriverKind.make("codex"),
+                    enabled: true,
+                    installed: true,
+                    status: "ready",
+                    version: null,
+                    auth: { status: "authenticated" },
+                    checkedAt: "2026-01-01T00:00:00Z",
+                    models: [],
+                    slashCommands: [],
+                    skills: [],
+                  },
+                ],
+              }),
+          callerThread: {
+            ...liveThreadShell(ThreadId.make("thread:starter"), {
+              runtimeMode: "full-access",
+              activeRunId: RunId.make("run:starter"),
+            }),
+            projectId: ProjectId.make("project:client-target"),
+            providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              model: "claude-opus",
+            },
+            ...records,
+          },
+        });
+        const answers = yield* call("t3_thread_launch", {
+          projectId,
+          title: "Worker",
+          modelSelection,
+          ...args,
+        });
+        return { launched: launched[0], result: answers.at(-1)?.result };
+      });
+
+      const byCaptain = yield* launchFrom({ captain });
+      expect(byCaptain.launched?.crew).toMatchObject({
+        captain: { threadId: "thread:starter" },
+        state: "open",
+      });
+      const byCrew = yield* launchFrom({
+        crew: { captain: elsewhere, state: "delivered", outcome: "Checked." },
+      });
+      expect(byCrew.launched?.crew).toEqual({ captain: elsewhere, state: "open" });
+
+      // Only a linked environment's word puts a thread in a crew its starter is not in.
+      const alone = yield* launchFrom(
+        {},
+        { crew: { captain: elsewhere }, tags: [CLAUDE_ONLY_TAG, "mail"] },
+      );
+      expect(alone.launched?.crew).toBeUndefined();
+      expect(alone.launched?.tags).toEqual([CLAUDE_ONLY_TAG, "mail"]);
+      const onCodex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+      const refused = yield* launchFrom({}, { tags: [CLAUDE_ONLY_TAG], modelSelection: onCodex });
+      expect(refused.launched).toBeUndefined();
+      expect(refused.result).toMatchObject({ message: expect.stringContaining("only on Claude") });
+    }),
+  ),
+);
+
+it.effect("fork: only a launch outside a crew sends its starter a completion notice", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const elsewhere = {
+        environmentId: EnvironmentId.make("environment-box"),
+        threadId: ThreadId.make("thread:captain"),
+      };
+      const noticesFor = Effect.fn("test.noticesFor")(function* (
+        records: Pick<OrchestrationV2ThreadShell, "captain" | "crew">,
+        environmentId?: string,
+      ) {
+        const awaited: Array<ThreadId> = [];
+        const claude = ProviderInstanceId.make("claudeAgent");
+        const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched: [],
+          awaited,
+          fleet: { hub: () => null, linked: ["env-pc"], there: [] },
+          callerThread: {
+            ...liveThreadShell(ThreadId.make("thread:starter"), {
+              runtimeMode: "full-access",
+              activeRunId: RunId.make("run:starter"),
+            }),
+            projectId: ProjectId.make("project:client-target"),
+            providerInstanceId: claude,
+            modelSelection: { instanceId: claude, model: "claude-opus" },
+            ...records,
+          },
+        });
+        yield* call("t3_thread_launch", {
+          projectId,
+          title: "Worker",
+          modelSelection,
+          message: "Build it.",
+          notifyOnCompletion: true,
+          ...(environmentId === undefined
+            ? {}
+            : { environmentId: EnvironmentId.make(environmentId) }),
+        });
+        yield* TestClock.adjust(0);
+        return awaited.length;
+      });
+
+      const captain = { name: "Ada", face: "glasses", role: "Runs releases", position: 0 };
+      const crew = { captain: elsewhere, state: "open" as const };
+      for (const target of [undefined, "env-pc"]) {
+        expect(yield* noticesFor({}, target)).toBe(1);
+        expect(yield* noticesFor({ captain }, target)).toBe(0);
+        expect(yield* noticesFor({ crew }, target)).toBe(0);
+      }
     }),
   ),
 );

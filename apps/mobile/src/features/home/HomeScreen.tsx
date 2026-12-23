@@ -117,6 +117,8 @@ import {
   useCollapsedProjectKeys,
   type GroupedSidebarRow,
 } from "../threads/threadSidebarGroups";
+import { useThreadsOutsideCaptains } from "../../fork/captains/captainsState";
+import { HomeCaptains } from "../../fork/captains/HomeCaptains";
 import { ThreadListStageHeader } from "../../fork/ThreadListStageHeader";
 import { collapseStageRows } from "../../fork/threadListStages";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
@@ -221,11 +223,11 @@ const ANDROID_LIST_TOP_SPACER_HEIGHT = 16;
 function createListScrollAnchor() {
   let anchor: { readonly key: string; readonly viewOffset: number } | null = null;
   return {
-    record: (state: LegendListState | undefined) => {
+    record: (state: LegendListState | undefined, headerSize: number) => {
       const row = state?.data[state.start] as { readonly key: string } | undefined;
       if (!state || !row) return;
-      // Row positions exclude the list header (the spacer below); the scroll offset includes it.
-      const top = state.positionAtIndex(state.start) + ANDROID_LIST_TOP_SPACER_HEIGHT;
+      // Row positions exclude the list header; the scroll offset includes it.
+      const top = state.positionAtIndex(state.start) + headerSize;
       anchor = { key: row.key, viewOffset: top - state.scroll };
     },
     resolve: (rows: ReadonlyArray<{ readonly key: string }>): ListScrollTarget | undefined => {
@@ -273,6 +275,8 @@ export function HomeScreen(props: HomeScreenProps) {
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const [initialScrollOffset] = useState(() => workspace?.getScrollOffset("threads") ?? 0);
   const [scrollAnchor] = useState(createListScrollAnchor);
+  // Fork: the captains make the header taller than its spacer (fork/captains).
+  const listHeaderSizeRef = useRef(ANDROID_LIST_TOP_SPACER_HEIGHT);
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
   const contentBackground = sidebarSurface ? "bg-drawer" : "bg-screen";
@@ -381,7 +385,8 @@ export function HomeScreen(props: HomeScreenProps) {
         "threads",
         Math.max(0, event.nativeEvent.contentOffset.y + contentTopInset),
       );
-      if (Platform.OS === "android") scrollAnchor.record(listRef.current?.getState());
+      if (Platform.OS === "android")
+        scrollAnchor.record(listRef.current?.getState(), listHeaderSizeRef.current);
     }
     clearTimeout(activationTimerRef.current);
     activationTimerRef.current = setTimeout(
@@ -499,6 +504,12 @@ export function HomeScreen(props: HomeScreenProps) {
   } = useThreadListShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(props.threads);
+  // Fork: captains and their crews list in a section of their own; search still finds them
+  // (fork/captains).
+  const { ordinary: listedThreads, hasCaptains } = useThreadsOutsideCaptains(props.threads, {
+    searching: hasSearchQuery,
+    visible: props.visible,
+  });
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,
@@ -508,7 +519,7 @@ export function HomeScreen(props: HomeScreenProps) {
   } = useThreadListProjectFolders({
     enabled: boringSidebarEnabled,
     projectScopes,
-    threads: props.threads,
+    threads: listedThreads,
     filterScope: scopedProjectGroup,
     collapsedKeys: collapsedProjectFolderKeys,
     selectedThreadKey,
@@ -539,7 +550,7 @@ export function HomeScreen(props: HomeScreenProps) {
     olderSettledShelf,
     olderSettledFailed,
   } = useThreadList({
-    threads: props.threads,
+    threads: listedThreads,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: scopedProjectGroup === null ? null : scopedProjectGroup.projectRefs,
@@ -645,7 +656,8 @@ export function HomeScreen(props: HomeScreenProps) {
         ? workspace.bottomClearance
         : Math.max(insets.bottom, 16, (fabTop ?? 0) + 12),
   );
-  const listMounted = hasAnyThreads && (Platform.OS !== "android" || threadListItems.length > 0);
+  const showsList = threadListItems.length > 0 || hasCaptains;
+  const listMounted = hasAnyThreads && (Platform.OS !== "android" || showsList);
   // Android unmounts the list for an empty search. A remount measures rows afresh, so a pixel
   // offset drifts; anchor on the row that was at the top when returning to the unfiltered list.
   const [lastListMounted, setLastListMounted] = useState(listMounted);
@@ -1093,6 +1105,13 @@ export function HomeScreen(props: HomeScreenProps) {
           }
         />
       ) : null}
+      <HomeCaptains
+        visible={props.visible}
+        searching={hasSearchQuery}
+        surface={sidebarSurface ? "drawer" : "screen"}
+        selectedThreadKey={selectedThreadKey}
+        onSelectThread={onSelectThread}
+      />
     </>
   );
 
@@ -1135,7 +1154,7 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && threadListItems.length === 0) {
+  if (Platform.OS === "android" && !showsList) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface="screen">
@@ -1191,6 +1210,9 @@ export function HomeScreen(props: HomeScreenProps) {
                 ListHeaderComponent={listHeader}
                 // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
                 ListHeaderComponentStyle={{ zIndex: 1 }}
+                onMetricsChange={({ headerSize }) => {
+                  listHeaderSizeRef.current = headerSize;
+                }}
                 ListFooterComponent={
                   settledShelfExpanded && threadListLayout.hiddenSettledCount > 0 ? (
                     <ThreadListShowMoreRow

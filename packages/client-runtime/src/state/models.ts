@@ -254,6 +254,9 @@ export interface EnvironmentThreadShell {
   readonly group?: OrchestrationV2ThreadShell["group"];
   /** Fork: its agent's catalog (state/threadTriageOrder.ts). */
   readonly triage?: OrchestrationV2ThreadShell["triage"];
+  /** Fork: set on a captain's own thread, and on a thread a captain runs. */
+  readonly captain?: OrchestrationV2ThreadShell["captain"];
+  readonly crew?: OrchestrationV2ThreadShell["crew"];
   readonly pullRequests: ReadonlyArray<import("@t3tools/contracts").ThreadPullRequestLink>;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly branchPullRequest?: ThreadLinkedPullRequest | null;
@@ -472,6 +475,8 @@ export function presentThreadShell(
       : { activeOrderAt: nullableIso(thread.activeOrderAt) }),
     ...(thread.group ? { group: thread.group } : {}),
     ...(thread.triage ? { triage: thread.triage } : {}),
+    ...(thread.captain ? { captain: thread.captain } : {}),
+    ...(thread.crew ? { crew: thread.crew } : {}),
     ...(thread.lastVisitedAt === undefined
       ? {}
       : { lastVisitedAt: nullableIso(thread.lastVisitedAt) }),

@@ -337,6 +337,13 @@ import {
   type ThreadFeedRow,
 } from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
+import {
+  type CaptainFeed,
+  CaptainFeedRow,
+  CaptainReplyBubble,
+  captainRowStyle,
+  useCaptainFeed,
+} from "../../fork/captains/CaptainFeed";
 import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
@@ -2175,7 +2182,8 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
     >
       {renderedText.trim().length > 0 ? (
-        <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
+        // Fork: gives the images their width, and in a captain's chat a bubble (fork/captains).
+        <CaptainReplyBubble imageWidth={props.markdownContentWidth} wide={hasWideBlock}>
           <AssistantMarkdownContent
             markdown={renderedText}
             environmentId={props.environmentId}
@@ -2190,7 +2198,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             readAloudId={readAloudId}
             readAloudReadable={showAssistantMeta}
           />
-        </MarkdownImageAvailableWidthContext>
+        </CaptainReplyBubble>
       ) : null}
       <MessageAttachmentList
         attachments={attachments}
@@ -2253,7 +2261,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   return <FilePreviewGallery value={gallery}>{content}</FilePreviewGallery>;
 });
 
-function renderFeedEntry(
+function renderPlainFeedEntry(
   info: { item: GroupedThreadFeedRow; index: number },
   props: Pick<
     ThreadFeedProps,
@@ -2447,7 +2455,10 @@ function renderFeedEntry(
   if (entry.type === "sent-message") {
     return (
       <View className="mb-1 px-1">
-        <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
+        <CaptainReplyBubble
+          imageWidth={props.markdownContentWidth}
+          wide={hasWideMarkdownBlock(entry.text, WIDE_MARKDOWN_BLOCK_OPTIONS)}
+        >
           <AssistantMarkdownContent
             markdown={entry.text}
             environmentId={props.environmentId}
@@ -2459,7 +2470,7 @@ function renderFeedEntry(
             renderImage={props.renderMarkdownImage}
             skills={props.skills}
           />
-        </MarkdownImageAvailableWidthContext>
+        </CaptainReplyBubble>
         {entry.text.trim().length > 0 ? (
           <View className="mt-1 flex-row items-center gap-1">
             <CopyTextButton
@@ -3110,6 +3121,19 @@ function renderFeedEntry(
       renderReasoning={props.renderReasoning}
       onPressPreview={props.onPressPreview}
     />
+  );
+}
+
+/** Fork: the row, dressed when the chat is a captain's (fork/captains). */
+function renderFeedEntry(
+  info: Parameters<typeof renderPlainFeedEntry>[0],
+  props: Parameters<typeof renderPlainFeedEntry>[1] & { readonly captainFeed: CaptainFeed | null },
+) {
+  const { captainFeed } = props;
+  return (
+    <CaptainFeedRow feed={captainFeed} row={info.item} environmentId={props.environmentId}>
+      {renderPlainFeedEntry(info, { ...props, ...captainRowStyle(captainFeed, info.item) })}
+    </CaptainFeedRow>
   );
 }
 
@@ -4556,7 +4580,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
   const historyLoading = props.historyControls?.loading ?? false;
+  // Fork: how a captain's chat dresses its rows; null in any other thread (fork/captains).
+  const captainFeed = useCaptainFeed(props.detailRef, contentWidth, markdownStyles, theme);
   const listExtraData = {
+    captainFeed,
     appearance: listAppearanceData,
     pendingFoldMessageId,
     setupAnchorId: presentedFeed[setupAnchorIndex]?.id,
@@ -5264,6 +5291,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             />
           ) : null}
           {renderFeedEntry(info, {
+            captainFeed,
             m,
             detailRef: props.detailRef,
             formatMessageTime,

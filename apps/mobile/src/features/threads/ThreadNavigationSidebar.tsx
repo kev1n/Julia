@@ -31,6 +31,8 @@ import {
   type GroupedSidebarRow,
   type SidebarRow,
 } from "./threadSidebarGroups";
+import { useThreadsOutsideCaptains } from "../../fork/captains/captainsState";
+import { HomeCaptains } from "../../fork/captains/HomeCaptains";
 import { ThreadListStageHeader } from "../../fork/ThreadListStageHeader";
 import { collapseStageRows } from "../../fork/threadListStages";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
@@ -338,6 +340,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   } = useThreadListShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(launchingThreads);
+  // Fork: captains and their crews list in a section of their own; search still finds them
+  // (fork/captains).
+  const { ordinary: listedThreads, hasCaptains } = useThreadsOutsideCaptains(launchingThreads, {
+    searching,
+    visible: tabActive,
+  });
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,
@@ -347,7 +355,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   } = useThreadListProjectFolders({
     enabled: boringSidebarEnabled,
     projectScopes,
-    threads: launchingThreads,
+    threads: listedThreads,
     filterScope: selectedProjectScope,
     collapsedKeys: collapsedProjectFolderKeys,
     selectedThreadKey,
@@ -382,7 +390,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     olderSettledShelf,
     olderSettledFailed,
   } = useThreadList({
-    threads: launchingThreads,
+    threads: listedThreads,
     pendingTasks,
     environmentId: options.selectedEnvironmentId,
     projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
@@ -469,7 +477,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   );
   const shelfAnchor = useThreadListShelfAnchor({
     listRef,
-    listMounted: Platform.OS === "ios" || listItems.length > 0,
+    listMounted: Platform.OS === "ios" || listItems.length > 0 || hasCaptains,
     estimatedItemSize: 64,
     nativeTopInset: Platform.OS === "ios" ? barInset : 0,
     paddingBottom: Platform.OS === "ios" ? iosListPaddingBottom : androidListPaddingBottom,
@@ -896,6 +904,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     </View>
   );
 
+  const captainsHeader = (
+    <HomeCaptains
+      visible={listActive}
+      searching={searching}
+      surface="drawer"
+      selectedThreadKey={selectedThreadKey}
+      onSelectThread={handleSelectThread}
+    />
+  );
+
   const recentSearchesOverlay = (
     <RecentSearchList
       active={searchActive && !searching}
@@ -950,6 +968,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={captainsHeader}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>
@@ -981,7 +1000,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           overflow: "hidden",
         }}
       >
-        {listItems.length === 0 ? (
+        {listItems.length === 0 && !hasCaptains ? (
           <View className="flex-1 items-center justify-center">{listEmpty}</View>
         ) : (
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
@@ -1014,6 +1033,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={captainsHeader}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>

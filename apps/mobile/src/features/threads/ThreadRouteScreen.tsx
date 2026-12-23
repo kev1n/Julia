@@ -693,7 +693,6 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 function ThreadRouteHeader(
   props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle"> & {
     readonly project: EnvironmentProject | null;
-    readonly statusLabel: string | null;
     readonly statusAccent: boolean;
     readonly environmentLabel: string | null;
     readonly originLabel: string | null;
@@ -711,6 +710,7 @@ function ThreadRouteHeader(
   return (
     <ThreadHeader
       {...headerProps}
+      statusLabel={statusLabel}
       subtitle={subtitle}
       subtitleAccent={statusLabel !== null && statusAccent}
     />
@@ -1103,30 +1103,30 @@ function ThreadRouteContent(
       confirmedRunId: RunId | null,
       options?: { readonly keepSubagents?: boolean },
     ) => {
-    if (
-      !selectedThread ||
-      scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
-      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
-      composer.interruptibleRunId === null ||
-      (confirmedRunId !== null && confirmedRunId !== composer.interruptibleRunId)
-    ) {
-      return;
-    }
-    confirmedStopTargetsRef.current.add(
-      JSON.stringify([
-        selectedThread.environmentId,
-        selectedThread.id,
-        composer.interruptibleRunId,
-      ]),
-    );
-    return interruptThreadTurn({
-      environmentId: selectedThread.environmentId,
-      input: {
-        threadId: selectedThread.id,
-        runId: composer.interruptibleRunId,
-        ...(options?.keepSubagents === true ? { keepSubagents: true } : {}),
-      },
-    });
+      if (
+        !selectedThread ||
+        scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
+        !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
+        composer.interruptibleRunId === null ||
+        (confirmedRunId !== null && confirmedRunId !== composer.interruptibleRunId)
+      ) {
+        return;
+      }
+      confirmedStopTargetsRef.current.add(
+        JSON.stringify([
+          selectedThread.environmentId,
+          selectedThread.id,
+          composer.interruptibleRunId,
+        ]),
+      );
+      return interruptThreadTurn({
+        environmentId: selectedThread.environmentId,
+        input: {
+          threadId: selectedThread.id,
+          runId: composer.interruptibleRunId,
+          ...(options?.keepSubagents === true ? { keepSubagents: true } : {}),
+        },
+      });
     },
   );
 
@@ -1370,17 +1370,17 @@ function ThreadRouteContent(
       : null;
   const stopConfirmedRun = useStableCallback(
     async (target: string, options?: { readonly keepSubagents?: boolean }) => {
-    if (!selectedThread || target !== stopTarget) return;
-    confirmedStopTargetsRef.current.add(target);
-    if (awaitingBootstrapTurn) {
-      const result = await handleCancelWorktreeSetup();
-      if (result?._tag !== "Success" || result.value.cancelled) return;
-    }
-    void handleStopThread(
-      scopedThreadKey(selectedThread.environmentId, selectedThread.id),
-      composer.interruptibleRunId,
-      options,
-    );
+      if (!selectedThread || target !== stopTarget) return;
+      confirmedStopTargetsRef.current.add(target);
+      if (awaitingBootstrapTurn) {
+        const result = await handleCancelWorktreeSetup();
+        if (result?._tag !== "Success" || result.value.cancelled) return;
+      }
+      void handleStopThread(
+        scopedThreadKey(selectedThread.environmentId, selectedThread.id),
+        composer.interruptibleRunId,
+        options,
+      );
     },
   );
   const handleRequestStopThread = (options?: { readonly keepSubagents?: boolean }) => {

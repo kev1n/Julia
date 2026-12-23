@@ -127,6 +127,7 @@ import {
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
+import * as ForkCaptains from "../fork/captains/index.ts";
 import * as ForkFleet from "../fork/fleet/index.ts";
 import * as ForkThreadTriage from "../fork/threadTriage/triageTool.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
@@ -2057,6 +2058,7 @@ export const layer = layerHttp(
     layerMilestoneEvents,
     ForkFleet.layer(toolkitRegistration),
     ForkThreadTriage.layer(toolkitRegistration),
+    ForkCaptains.layer(toolkitRegistration),
   ).pipe(Layer.provide(ToolFailures.layer)),
   ForkFleet.layerRoutes,
 );

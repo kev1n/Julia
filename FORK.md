@@ -130,6 +130,8 @@ starts get it as well, and removing the tag in the app ends it.
   everyone sees "Claude-only thread" instead of its title.
 - T3's own writing models never get its messages, since a limit can move them to any provider: it
   keeps its title and its first branch name, and a generated pull request text leaves them out.
+- An agent sets it on a thread it starts with `tags` on `t3_thread_launch`, which then needs a Claude
+  model. Before that no tool could set a tag.
 - Its agent cannot start work in a linked environment, or schedule work outside this thread. A move to
   another environment takes the tag along, and one that does not know the tag refuses the thread.
 - The tag covers forks, helper threads and messages made after it is set. Older forks and helpers need
@@ -632,6 +634,71 @@ and phone; a chat with several tabs shows the tab its stage comes from). On the 
 hover card of a row shows every ask in full, first under the title. Such a thread leaves the Working
 shelf even while work it started goes on, as one with an open question does.
 
+**Captains** (`apps/server/src/fork/captains/`, `packages/contracts/src/captain.ts`, `crewBrief.ts`,
+`forkAsks.ts`). A captain is a standing thread with a name, a face and a role that runs a crew of
+other threads, hears from each when it ends a turn, and tells the user only what needs them. The
+thread's `captain` record makes it one, and a crew thread's `crew` record names its captain and
+holds the job: open, delivered or dropped. The orchestrator refuses a captain in a crew, and a
+closed job without an outcome (`crewRules.ts`).
+
+- Tools (`captainTool.ts`): `t3_captain` makes a thread a captain, changes it or makes it ordinary
+  again; `t3_crew_job` adds a thread to the caller's crew, closes, reopens or releases its job, or
+  makes it wait on other jobs; `t3_crew_list` lists the crew on every machine and names the machines
+  that did not answer. Only the job's captain or the user changes a job.
+- Joining: a thread that a captain, or a thread of its crew, starts with `t3_thread_launch` or
+  `create_threads` has its job from the moment it is made, on another machine too (`crew` on the
+  launch, which only a linked environment's word fills). A delegated task joins no crew: it reports
+  to its parent. Without a fleet, a captain's launch on another machine is refused, since no report
+  could come back.
+- Reports: one loop (`crewWorker.ts`) compares each crew thread's runs with its `crewReportedAt`, so
+  a run that ended while the server was down is reported too; events only start a round early, and
+  every 30 s one runs anyway. A run is reported when no next one was there as it ended and nothing it left
+  running holds the stage (Thread triage); an open ask is reported at once. A run whose next message comes within
+  a second is left to the next run's report, since the captain then hears of the thread's newest state,
+  and is told after all if that run is rolled back. While a turn runs, earlier ones without an ask wait. The crew thread's machine
+  notes each such run in its `fork-captains.json` until the captain's machine took the report, so every
+  turn that ends while that machine is away is told once it is back, in order. The captain's machine
+  keeps the reports in its own file until the captain is idle, then sends all of them as one message.
+  That message is fixed in the file before it is sent, and a thread's reports are ordered by when
+  the run ended, so a restart or a repeated request adds nothing. Reports do not release messages
+  held by Stop.
+  `notifyOnCompletion` sends no notice of its own for a launch that joins a crew.
+
+  ```
+  crew thread's machine                          captain's machine
+  run ends ─ round ─ fork-captains.json
+             POST peer/crew-report ─────────▶  fork-captains.json ─ captain idle ─▶ one message
+  taken off the file ◀─ who the captain is ──
+  ```
+
+- Waiting: `waitsOn` names jobs on any machine. When none of them is open, the thread gets one message
+  with the outcome of each, and `waitsOn` leaves the job, so neither a later round nor a move wakes it
+  again. Setting it anew, even to the same jobs, is a new wait. A thread that has no job any more blocks nothing.
+- Moving: a usage-limit failover moves the captain's record, or the job, to the new tab in the commit
+  that makes the tab, and a move to another machine takes it along, so in the end one of the two threads
+  holds it. The new captain gets the reports the old one had not read, every machine's crew is pointed at it
+  (`crewMoves.ts`; a machine that is away when it is back, and it keeps the moves it heard of, so they
+  may come in any order), archived threads too, and `waitsOn` follows a moved job. An
+  ordinary fork is no captain and has no job. A captain's `home` stays the path it was, so after a move
+  to another machine its folder has to be there too.
+- Instructions (`captainInstructions.ts`) ride the runtime block that providers get for each thread
+  (`buildRuntimeInstructions`), Codex in entries of its own. Claude Code reads them when its
+  session starts, so `t3_captain` also returns them to a thread that makes itself a captain. A
+  crew thread is told to open CREW.md; on another machine it is given the text, which goes there with
+  the launch and is renewed with each report. Pi gets no runtime block and so none of this.
+- One ask of several: `fork.answerThreadAsk` sends the thread the answer with its question and takes
+  only that ask off (`triageAnswered`). It is no typed prompt, so it does not clear the others, and the
+  message repeats them for the agent's next closing line.
+- Asks from outside T3 (`askSources.ts`): `fork.listOutsideAsks` and `fork.answerOutsideAsk` run the
+  commands in `fork-ask-sources.json` (Configuration), without a shell. A list can take long, so each source's last result stays in
+  memory and answers every client at once: a result a minute old starts one new read behind it, never
+  two for one source, and only the very first read is waited for. An answered ask leaves the result at
+  once, also when a read was already under way. A read that fails keeps the asks of the one before and
+  adds an `error`; an unreadable file has only that.
+- Claude-only: a report from such a thread carries its link, how the run ended and the job's state,
+  and no title, reply or ask, unless its captain is claude-only too. The crew list and the messages to
+  waiting jobs leave the same out.
+
 **Agents know about chat tabs** (`packages/shared/src/chatStrip.ts`). For agents every chat tab is a
 thread of its own. When a thread has several, `t3_thread_read` (and `t3_fleet_thread_read`, which
 uses the same service) lists them all on its first page, last used first: id, title, status, when
@@ -725,6 +792,15 @@ branch and the rest of the message are still checked.
 - `fork-remote-tasks.json`, `fork-fleet-snapshots.json`: remote tasks this machine runs until their
   parent takes the result, and the code it holds for its own Auto children until their work is
   back (or 7 days). Written by the server; nothing to configure.
+- `fork-captains.json`: crew reports a captain here has not read, runs whose captain has not heard of
+  them yet, who the captains on other machines
+  are, and where captains and jobs moved. Written by the server; nothing to configure.
+- `fork-ask-sources.json`: asks from outside T3 that this machine shows (Captains). A list of
+  `{"id", "label", "list": [argv], "answer": [argv]}`. `list` prints `{"asks": [{"id", "question",
+  "detail"?, "context"?, "options"?: [{"id", "label", "detail"?, "recommended"?}], "allowText",
+  "link"?, "askedAt"?, "captain"?}]}`; `answer` reads `{"id", "optionId"?, "text"?}` from stdin and
+  exits 0 once it is taken. The server runs them as its own user, so only that user may write the
+  file. Without it there are none.
 - `fork-thread-history.json` (mode 600): offloading settled threads.
   `{"store": "azure-keyvault", "keyVault": "<vault name>", "secret": "<secret name>"}`, the same on
   every machine. Put it on every machine before the first deploy that uses it if any thread was
@@ -961,6 +1037,30 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
 - `packages/provider-core/src/server/orchestrationInstructions.ts`: the bullet asking for it and for
   the closing line;
   `apps/server/src/provider/agentContextBudget.json`: the measured sizes.
+- Captains, `packages/contracts/src/`: `captain.ts`, `crewBrief.ts` and `forkAsks.ts` (new), `index.ts`;
+  `orchestrationV2.ts`: `captain`, `crew` and `crewReportedAt` on the thread and
+  `thread.metadata.update`, the first two on the shell, `triageAnswered` on that command, `crew` on
+  `thread.create`, `continuesSource` on `thread.fork`; `orchestrationV2ShellWire.ts`: both kept on the
+  wire; `orchestratorMcp.ts`: both on a thread's import; `rpc.ts`, `clientRpcPermissions.ts`: the
+  three ask RPCs.
+- Captains, `apps/server/src/orchestration-v2/`: `Orchestrator.ts` stores and checks the records
+  (`fork/captains/crewRules.ts`), and drops them from a thread that a failover or a move replaced;
+  `ProjectionStore.ts` copies them onto shells; `ThreadForkService.ts`, `ThreadImportService.ts` and
+  `ThreadLaunchService.ts` give them to a new thread; `ProviderTurnStartService.ts` adds the
+  instructions to a turn's policy, and `ProviderSessionManager.ts` does not reload a thread for them;
+  `Adapters/ClaudeAdapter.ts`, `Adapters/CodexAdapter.ts` and `provider/CodexDeveloperInstructions.ts`
+  pass them on.
+- Captains, the rest of `apps/server/src/`: `mcp/McpHttpServer.ts` registers the tools and the loop;
+  `mcp/toolkits/project/tools.ts`, `handlers.ts`: `tags` and `crew` on `t3_thread_launch`;
+  `mcp/OrchestratorMcpService.ts`: `create_threads` joins the crew; `peer/PeerForwarding.ts` sends the
+  crew with a launch, `peer/handoff/ThreadHandoff.ts` with a move; `ws.ts`,
+  `auth/RpcAuthorization.ts`, `observability/RpcInstrumentation.ts`: the ask RPCs;
+  `provider/agentContextBudget.json`: the measured size. Tests in `ThreadHandoff.test.ts`,
+  `PeerForwarding.test.ts`, `toolkits/project/handlers.test.ts` and `OrchestratorMcpService.test.ts`.
+- `packages/provider-core/src/server/ProviderAdapter.ts` (`crewInstructions` on the runtime policy),
+  `runtimeInstructions.ts` (adds it to the block) and `orchestrationInstructions.ts` (takes it off an
+  echoed prompt); `packages/shared/src/t3McpToolPresentation.ts`: the tools' labels;
+  `evals/mcp-tool-use/run.ts`: offers them to the models.
 - `packages/client-runtime/src/state/threadTriageOrder.ts` (new), `package.json` (its export),
   `models.ts` (`triage` on client shells), `threadList.ts` (open threads in stage order),
   `threadInbox.ts` (a thread that asks something leaves Working); test in `threadInbox.test.ts`.

@@ -148,6 +148,7 @@ import {
   WorkGroupToggleTimelineRow,
 } from "./TimelineWorkGroupRows";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
+import { CaptainTimelineRow } from "../../fork/captains/CaptainTimelineRow";
 import { UserMessageRow } from "./TimelineUserMessageRow";
 import {
   AssistantTimelineRow,
@@ -2162,7 +2163,9 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
     row.expanded === true;
 
   return (
-    <div
+    // Fork: a div, which in a captain's chat dresses the row (fork/captains).
+    <CaptainTimelineRow
+      row={row}
       className={cn(
         isWorkLogRow || isWorkLogEvent
           ? undefined
@@ -2237,7 +2240,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
       {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
       {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
-    </div>
+    </CaptainTimelineRow>
   );
 });
 

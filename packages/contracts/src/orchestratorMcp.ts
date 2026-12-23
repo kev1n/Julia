@@ -1,3 +1,5 @@
+import { Captain } from "./captain.ts";
+import { CrewMove } from "./crewBrief.ts";
 import { ThreadTag } from "./threadTags.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -843,6 +845,9 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   group: Schema.optional(ThreadGroup),
   /** The rules the thread keeps where it lands, such as `claude-only` (fork). */
   tags: Schema.optional(Schema.Array(ThreadTag)),
+  /** The thread stays the captain, or keeps the crew job, that it was (fork, captain.ts). */
+  captain: Schema.optional(Captain),
+  crew: Schema.optional(CrewMove),
   /** Where the conversation comes from; with `handoffId`, this names the import. */
   source: Schema.Struct({
     environmentId: EnvironmentId,

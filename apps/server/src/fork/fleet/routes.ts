@@ -20,6 +20,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as OrchestratorMcpService from "../../mcp/OrchestratorMcpService.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import * as Captains from "../captains/crewHandlers.ts";
 import * as ForkDrain from "../drain.ts";
 import {
   CODE_HEAD_HEADER,
@@ -127,6 +128,7 @@ export const layer = Layer.unwrap(
     const remoteTasks: RemoteTasks.PeerHandlers = new Map([
       ...(yield* RemoteTasks.makePeerHandlers),
       ...(yield* ProjectMirror.makePeerHandlers),
+      ...(yield* Captains.makePeerHandlers),
     ]);
     // Optional, so a layer built without the database (tests) still builds; the
     // server provides it, and without it the drain answers 404 like an old server.

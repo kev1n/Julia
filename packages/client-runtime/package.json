@@ -548,6 +548,26 @@
       "types": "./src/state/threadList.ts",
       "default": "./src/state/threadList.ts"
     },
+    "./state/captains": {
+      "types": "./src/state/captains.ts",
+      "default": "./src/state/captains.ts"
+    },
+    "./state/ask-options": {
+      "types": "./src/state/askOptions.ts",
+      "default": "./src/state/askOptions.ts"
+    },
+    "./state/crew-reports": {
+      "types": "./src/state/crewReports.ts",
+      "default": "./src/state/crewReports.ts"
+    },
+    "./state/needs-you": {
+      "types": "./src/state/needsYou.ts",
+      "default": "./src/state/needsYou.ts"
+    },
+    "./state/fork-asks": {
+      "types": "./src/state/forkAsks.ts",
+      "default": "./src/state/forkAsks.ts"
+    },
     "./state/thread-triage-order": {
       "types": "./src/state/threadTriageOrder.ts",
       "default": "./src/state/threadTriageOrder.ts"

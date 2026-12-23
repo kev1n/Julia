@@ -48,6 +48,12 @@ vi.mock("../components/ThreadGroupDialog", () => ({
   ungrouped: vi.fn(),
   useSetThreadGroups: () => vi.fn(),
 }));
+// Fork: what captains add has its own tests (fork/captains).
+vi.mock("../fork/captains/captainMenu", () => ({
+  isCaptainMenuId: () => false,
+  runCaptainMenu: vi.fn(),
+  withCaptainMenu: (items: unknown) => items,
+}));
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),

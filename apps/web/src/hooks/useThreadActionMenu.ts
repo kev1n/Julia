@@ -70,6 +70,7 @@ import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
+import { isCaptainMenuId, runCaptainMenu, withCaptainMenu } from "../fork/captains/captainMenu";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 
@@ -212,6 +213,7 @@ export function useThreadActionMenu(input: {
         );
         return;
       }
+      if (isCaptainMenuId(action)) return runCaptainMenu(threadRef, action);
       if (action.startsWith("snooze:")) {
         const preset =
           action === "snooze:custom"
@@ -467,7 +469,8 @@ export function useThreadActionMenu(input: {
           return;
       }
     };
-    return { items, run };
+    // Fork: with what captains and crews add (fork/captains).
+    return { items: withCaptainMenu(items, threadRef, m), run };
   };
 
   const openMenu = (position: { x: number; y: number }, source?: ContextMenuSource) => {
