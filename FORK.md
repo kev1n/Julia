@@ -569,7 +569,7 @@ The server moves the stage itself (owner decision, 2026-12-18; `triageAutoStage.
 starts on a cataloged thread that is Waiting on you, Done or Waiting, it moves to Doing. When a run
 that started ends and the next one is not already live:
 
-- It completed and its last reply ends in asks (`closingLine.ts`): Waiting on you, from any stage,
+- It completed and its last reply ends in asks (`packages/shared/src/closingLine.ts`): Waiting on you, from any stage,
   even while work the run started goes on.
 - It completed and nothing is needed: Done, if the thread is still Doing.
 - Neither, or it failed, was interrupted or was cancelled (a queued run cancelled before it started
@@ -698,6 +698,17 @@ closed job without an outcome (`crewRules.ts`).
 - Claude-only: a report from such a thread carries its link, how the run ended and the job's state,
   and no title, reply or ask, unless its captain is claude-only too. The crew list and the messages to
   waiting jobs leave the same out.
+
+- The chat (`apps/web/src/fork/captains/captainRows.ts`): a captain's chat shows texts. Of a turn it
+  keeps what the user wrote, a line for each crew report, and the last reply without its closing line
+  (`packages/shared/src/closingLine.ts`), which Needs you and the count above the message box say. While
+  the captain works it shows a typing bubble. The portrait beside a reply opens the turn's fold; a fold
+  without a reply keeps its own row. Approvals, errors and what asks the user something always stay. A
+  turn that ends in nothing but its closing line shows nothing. Branch, scripts and terminal controls are gone
+  from the header. Find in thread opens the fold of what it finds, as in any chat.
+- Needs you (`NeedsYouPage.tsx`, `AskChat.tsx`) is a chat too: one question at a time, the answered ones
+  above it, and a list of all in the corner. A reply that is picked goes into the message box with what
+  it leads to; only Enter or the button sends it.
 
 **Agents know about chat tabs** (`packages/shared/src/chatStrip.ts`). For agents every chat tab is a
 thread of its own. When a thread has several, `t3_thread_read` (and `t3_fleet_thread_read`, which
