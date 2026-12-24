@@ -55,7 +55,7 @@ function fixture(
       email?: string;
       disabled?: boolean;
       project_id?: string;
-      quota?: { observed_at: string; signals: Record<string, string> };
+      quota?: { observed_at?: string; signals: Record<string, string> };
       cooldowns?: Array<{ scope: string; model_key?: string; retry_at: string; reason: string }>;
       id_token?: { chatgpt_account_id: string; plan_type?: string; chatgpt_plan_type?: string };
     }>;
@@ -253,6 +253,22 @@ describe("CLIProxyAPI built-in management API", () => {
       });
       expect(result[1]?.usageLimits.windows[0]?.usedPercent).toBe(12);
       expect(encodeJson(result)).not.toContain("do-not-publish");
+    }),
+  );
+
+  it.effect("reads every account when the hub has not used one of them yet", () =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [
+          { ...accounts[0]!, id: "unused", disabled: true, quota: { signals: {} } },
+          { ...accounts[0]!, id: "unused-claude", provider: "claude", quota: { signals: {} } },
+          { ...accounts[0]!, id: "used" },
+        ],
+      });
+      const api = yield* test.api;
+      const { accounts: result } = yield* api.readAccounts(config);
+      expect(result.map(({ id }) => id)).toEqual(["unused-claude", "used"]);
+      expect(result[1]?.usageLimits.windows[0]?.usedPercent).toBe(78);
     }),
   );
 

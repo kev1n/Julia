@@ -1205,6 +1205,9 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   another open thread keep the worktree. Upstream (#59129) counts every thread, archived ones and
   subagents included, so a script that archives a thread and then removes its worktree was always
   refused. A thread that comes back gets its checkout restored. Test in `TaskFolders.test.ts`.
+- `apps/server/src/usage/cliproxyApi.ts`: a hub account may have no `observed_at`. Upstream requires
+  it, so one account without recorded use made the whole hub unreadable: from 2026-12-22 to 24 no
+  machine saw any account's usage. Test in `cliproxyApi.test.ts`.
 - pingdotgg/t3code#59794, unmerged, as of its commit 1355fdd26a: `DelegateLaunches.ts`,
   `RunExecutionService.ts` and `Adapters/CodexAdapter.ts` in `apps/server/src/orchestration-v2/`,
   `apps/server/src/usage/UsageLimitSources.ts` (`hubRouteOpen`),

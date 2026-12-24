@@ -45,7 +45,8 @@ const AuthFile = Schema.Struct({
   project_id: Schema.optional(Schema.String),
   quota: Schema.optional(
     Schema.Struct({
-      observed_at: Schema.String,
+      // Fork: an account without recorded use has none, and one such account must not hide the rest.
+      observed_at: Schema.optional(Schema.String),
       signals: Schema.Record(Schema.String, Schema.String),
     }),
   ),
@@ -291,7 +292,7 @@ interface HubProvider {
 }
 
 function claudeQuotaSignals(account: AuthFile) {
-  if (account.provider !== "claude" || !account.quota) return undefined;
+  if (account.provider !== "claude" || !account.quota?.observed_at) return undefined;
   const signals = account.quota.signals;
   const window = (key: string) => {
     const raw = signals[`Anthropic-Ratelimit-Unified-${key}-Utilization`];
