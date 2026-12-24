@@ -24,6 +24,8 @@ import { themeColorWithAlpha } from "../../lib/mobileTheme";
 /** Before the editor's own inset, where the thread composer has its attachment button. */
 const LEADING_SPACE = 6;
 
+const endOf = (words: string) => ({ start: words.length, end: words.length });
+
 /**
  * Fork: the message box while it answers a question: the parts and the sizes of the thread's own
  * (features/threads/ThreadComposer.tsx), without what an answer cannot carry.
@@ -60,6 +62,13 @@ export function AskBox(props: {
     setFocused(next);
     props.onFocusChange?.(next);
   };
+  // What the user adds to a picked reply, or to the draft the box opens with, belongs after it.
+  const [selection, setSelection] = useState(() => endOf(box.words));
+  const [seenPick, setSeenPick] = useState(picked);
+  if (picked !== seenPick) {
+    setSeenPick(picked);
+    if (picked) setSelection(endOf(box.words));
+  }
   // The keyboard can still hold the last word; `send` reads the draft after it has arrived.
   const send = async () => {
     if ((await editor.current?.flushPendingInput()) !== false) box.send();
@@ -138,6 +147,8 @@ export function AskBox(props: {
                   multiline
                   autoFocus={props.autoFocus}
                   value={box.words}
+                  selection={selection}
+                  onSelectionChange={setSelection}
                   readOnly={!ask.allowWords || box.sending}
                   placeholder={onLeave ? gt`Your answer` : gt`Message ${{ name: ask.by.name }}`}
                   onChangeText={box.write}

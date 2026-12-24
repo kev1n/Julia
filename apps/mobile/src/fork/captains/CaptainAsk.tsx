@@ -33,7 +33,7 @@ import { useGlobalVoiceInput } from "../../features/voice-input/VoiceInputProvid
 import { useStableCallback } from "../../lib/useStableCallback";
 import { useComposerDraft } from "../../state/use-composer-drafts";
 import { AskBox } from "./AskBox";
-import { AskQuestion, QuietButton } from "./AskQuestion";
+import { AskQuestion, QuietButton, useRoomOverKeyboard } from "./AskQuestion";
 import { newestAnswers } from "./captainFeedRows";
 import { useCaptainOfChat } from "./captainsState";
 import { Exchange, Said, SaidWords, useReplyColor } from "./Texts";
@@ -45,8 +45,8 @@ interface CaptainAsk {
   readonly box: AskBoxState | null;
   /** The message box answers `ask`; else it writes to the captain. */
   readonly answering: boolean;
-  /** The user went to the question, so its box opens the keyboard. */
-  readonly taken: boolean;
+  /** The box that answers has the keyboard: it is open here, or the user went to the question. */
+  readonly takesKeys: boolean;
   /** Questions wait, and the user put off every one. */
   readonly allPutOff: boolean;
   readonly hasNext: boolean;
@@ -59,6 +59,9 @@ interface CaptainAsk {
   readonly skip: () => void;
   readonly drop: () => void;
   readonly goAgain: () => void;
+  /** How high the question may be; unset while the keyboard is closed. */
+  readonly room: number | undefined;
+  readonly onBoxHeight: (height: number) => void;
   /** Puts pictures in the ordinary message box and shows it. */
   readonly takePictures: (uris: ReadonlyArray<string>) => void;
 }
@@ -83,6 +86,9 @@ interface ChatScreen {
   readonly asksPlainly?: boolean;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<unknown>;
 }
+
+/** "1 running" above the message box. */
+const PILL_HEIGHT = 52;
 
 const NO_CAPTAIN: CaptainScreen = { answering: false, followsEnd: false, composerRef: null };
 
@@ -161,7 +167,16 @@ export function CaptainAskProvider({
 
   const composerRef = useRef<ComposerEditorHandle>(null);
   const keyboardOpen = useKeyboardState((keyboard) => keyboard.isVisible);
+  // One that is open as the chat opens belongs to the screen before it, such as search.
+  const [keyboardIsHere, setKeyboardIsHere] = useState(!keyboardOpen);
+  if (!keyboardOpen && !keyboardIsHere) setKeyboardIsHere(true);
   const [composerTakesKeys, setComposerTakesKeys] = useState(false);
+  // The box that answers goes, on the cross or after the last answer, and the keyboard stays open.
+  const [wasAnswering, setWasAnswering] = useState(answering);
+  if (answering !== wasAnswering) {
+    setWasAnswering(answering);
+    setComposerTakesKeys(!answering && keyboardOpen);
+  }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the open keyboard to the ordinary editor once it shows again
   useEffect(() => {
     if (!composerTakesKeys) return;
@@ -172,6 +187,9 @@ export function CaptainAskProvider({
     return () => cancelAnimationFrame(frame);
   }, [composerTakesKeys]);
 
+  const [boxHeight, setBoxHeight] = useState(0);
+  const room = useRoomOverKeyboard(boxHeight + (entry?.runningCount ? PILL_HEIGHT : 0));
+
   const value: CaptainAsk | null =
     entry === null
       ? null
@@ -180,7 +198,7 @@ export function CaptainAskProvider({
           ask,
           box: queue.box,
           answering,
-          taken: ask !== null && takenKey === ask.askKey,
+          takesKeys: (keyboardOpen && keyboardIsHere) || (ask !== null && takenKey === ask.askKey),
           allPutOff: ask === null && queue.open.length > 0,
           hasNext: queue.hasNext,
           told,
@@ -192,15 +210,15 @@ export function CaptainAskProvider({
           leave: () => {
             setTakenKey(null);
             setMode("message");
-            setComposerTakesKeys(keyboardOpen);
           },
           skip: queue.skip,
           drop: queue.drop,
           goAgain: queue.goAgain,
+          room,
+          onBoxHeight: setBoxHeight,
           takePictures: (uris) => {
             setTakenKey(null);
             setMode("message");
-            setComposerTakesKeys(keyboardOpen);
             void screen.onNativePasteImages(uris);
           },
         };
@@ -258,6 +276,7 @@ export function CaptainChatEnd({ rows }: { readonly rows: ReadonlyArray<ThreadFe
           onSkip={chat.skip}
           onDrop={chat.drop}
           hasNext={chat.hasNext}
+          room={chat.answering ? chat.room : undefined}
           onOpen={isAnswerable(ask) && !chat.answering ? () => chat.take(true) : undefined}
         />
       ) : null}
@@ -283,7 +302,6 @@ export function CaptainAskBox(props: {
   readonly onFocusChange: (focused: boolean) => void;
 }) {
   const chat = use(CaptainAskContext);
-  const keyboardOpen = useKeyboardState((keyboard) => keyboard.isVisible);
   if (!chat?.answering || !chat.ask || !chat.box) return null;
   return (
     <AskBox
@@ -291,7 +309,11 @@ export function CaptainAskBox(props: {
       {...props}
       ask={chat.ask}
       box={chat.box}
-      autoFocus={keyboardOpen || chat.taken}
+      autoFocus={chat.takesKeys}
+      onHeightChange={(height) => {
+        chat.onBoxHeight(height);
+        props.onHeightChange(height);
+      }}
       onLeave={chat.leave}
       onPasteImages={chat.takePictures}
     />

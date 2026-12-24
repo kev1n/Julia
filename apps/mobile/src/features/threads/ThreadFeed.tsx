@@ -76,6 +76,7 @@ import {
   IDLE_COMPACTING_LABELS,
   fileQuotePreview,
   resolveUserMessageFileCards,
+  resolveUserMessageGrouping,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
   withoutVoiceReferences,
@@ -433,6 +434,18 @@ import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
 // iOS interactive dismissal starts only once the finger reaches the keyboard, below the floating
 // composer, so a drag toward older messages dismisses it explicitly.
 const KEYBOARD_DISMISS_DRAG_DISTANCE = 16;
+/** Fork: the list follows its end only with a row in it, and a captain that never spoke has none. */
+const CAPTAIN_FIRST_ROWS: ReadonlyArray<GroupedThreadFeedRow> = [
+  {
+    type: "thinking",
+    id: "captain-first",
+    createdAt: "",
+    runId: null,
+    terminalAssistant: false,
+    failedRun: false,
+    userMessageGrouping: resolveUserMessageGrouping(undefined, undefined, undefined),
+  },
+];
 /** Fork: a captain's question stands in the footer, so the end is followed as that grows. */
 const CAPTAIN_FEED_MAINTAIN_SCROLL_AT_END = {
   ...THREAD_FEED_MAINTAIN_SCROLL_AT_END,
@@ -474,7 +487,8 @@ export interface ThreadFeedHistoryControls {
   readonly error: string | null;
   readonly onLoadEarlier: () => void;
   /** Loads the entry: the history down to it, or the page around it when it is far back. */
-  readonly onLoadThrough: (entryId: string) => void;
+  /** Fork: false when the thread cannot load yet, as while it reconnects, and has to be asked again. */
+  readonly onLoadThrough: (entryId: string) => Promise<boolean>;
   readonly gaps: ReadonlyArray<ThreadHistoryGapSeam>;
   readonly onLoadGap: (seamItemId: string) => Promise<unknown>;
   /** A visible turn item holds a deferred turn fold, which can hide a jump target. */
@@ -5290,7 +5304,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     reflowAnchorRef,
   ]);
 
-  const renderItem = (info: { item: GroupedThreadFeedRow; index: number }) => (
+  const renderRow = (info: { item: GroupedThreadFeedRow; index: number }) => (
     <DisclosureRow
       key={info.item.id}
       itemKey={info.item.id}
@@ -5400,6 +5414,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       </MessageImageGalleryScope>
     </DisclosureRow>
   );
+  const renderItem = (info: { item: GroupedThreadFeedRow; index: number }) =>
+    info.item === CAPTAIN_FIRST_ROWS[0] ? <View style={{ height: 1 }} /> : renderRow(info);
 
   if (props.contentPresentation.kind === "unavailable" && props.queuedMessages.length === 0) {
     return (
@@ -5455,7 +5471,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
             maintainVisibleContentPosition
-            data={groupedFeed}
+            data={groupedFeed.length === 0 && answered !== null ? CAPTAIN_FIRST_ROWS : groupedFeed}
             extraData={listExtraData}
             renderItem={renderItem}
             viewabilityConfig={THREAD_MEDIA_VIEWABILITY_CONFIG}

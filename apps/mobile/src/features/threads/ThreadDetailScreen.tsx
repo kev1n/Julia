@@ -1172,8 +1172,19 @@ function ThreadDetailBody(
   const historyForJump = props.historyControls;
   // History down to the message in one request; another page if it is not
   // there yet.
+  // Fork: a thread shown from memory cannot load until it has reconnected. The jump itself lapses.
+  const [jumpAsks, setJumpAsks] = useState(0);
   const loadEarlierForJump = useEffectEvent(() => {
-    if (jumpMessageId !== null) historyForJump?.onLoadThrough(jumpMessageId);
+    if (jumpMessageId === null || !historyForJump) return;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let left = false;
+    void historyForJump.onLoadThrough(jumpMessageId).then((asked) => {
+      if (!asked && !left) retry = setTimeout(() => setJumpAsks((asks) => asks + 1), 100);
+    });
+    return () => {
+      left = true;
+      clearTimeout(retry);
+    };
   });
   // A message the feed lacks is above its top, in a gap an earlier jump left, or inside a deferred turn.
   const jumpHistoryUnloaded =
@@ -1189,8 +1200,10 @@ function ThreadDetailBody(
       finishThreadMessageJump(selectedThreadKey);
       return;
     }
-    loadEarlierForJump();
+    return loadEarlierForJump();
   }, [
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- asks again for a load that did not start
+    jumpAsks,
     contentPresentationKind,
     historyForJump?.error,
     historyForJump?.loading,

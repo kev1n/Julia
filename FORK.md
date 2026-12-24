@@ -734,8 +734,10 @@ closed job without an outcome (`crewRules.ts`).
   it leads to; only Enter or the button sends it.
 - The phone (`apps/mobile/src/fork/captains/`) shows the same chat, with its questions, and the same Needs
   you. Its box that answers (`AskBox.tsx`) is built from the parts of `ThreadComposer.tsx` at its sizes;
-  after a sync, compare the two. The feed scrolls to its end as the box takes the keyboard, so that the
-  question stays in view.
+  after a sync, compare the two. The feed scrolls to its end as the box takes the keyboard, and a question
+  too high for the space left stays while its replies scroll under it. The list follows its end only with
+  a row in it, so a chat without one gets an empty row. A jump from search asks again for history until a
+  thread that was shown from memory has reconnected, in any thread.
 
 **Outside pages** (`fork/pages/` in `apps/server/src`, `apps/web/src` and `apps/mobile/src`,
 `apps/desktop/src/fork/outsidePages.ts`, `packages/client-runtime/src/state/forkPages.ts`). The user's
@@ -1142,8 +1144,8 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `chat/usePendingThreadRequests.ts` leaves one plain question to the chat.
   `packages/provider-core/src/server/subagentProjection.ts`: no child thread gets the records.
 - Captains, `apps/mobile/src/`: `features/threads/ThreadDetailScreen.tsx` puts `CaptainAskProvider` around
-  its content and `CaptainAskBox` in the place of the composer while it answers, and scrolls to the end on
-  focus; `ThreadFeed.tsx` ends with `CaptainChatEnd` and follows it, and `pending-thread-feed.ts` carries
+  its content and `CaptainAskBox` in the place of the composer while it answers, scrolls to the end on
+  focus, and repeats a jump's lost request; `ThreadFeed.tsx` ends with `CaptainChatEnd` and follows it, and `pending-thread-feed.ts` carries
   `answeredAbove`; `ThreadRouteScreen.tsx` and `state/use-selected-thread-requests.ts` leave one plain
   question to the chat; the translations; `lib/filePreview.test.ts` stands in for `CaptainAsk`.
 - Captains: `packages/shared/src/automaticPrompts.ts` (new) and `package.json` (its export).
