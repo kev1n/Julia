@@ -761,7 +761,7 @@ export function WorktreeCleanupSection() {
               title={gt`Delete merged worktrees`}
               status={ruleStatus("worktreeOnMerge")}
               managedPaths={lockablePath("worktreeOnMerge")}
-              description={gt`Remove worktrees whose pull request is merged and whose commits are included in the default branch.`}
+              description={gt`Remove a settled or archived thread's worktree once its pull request is merged and its commits are included in the default branch.`}
               serverScoped={!isProjectScope}
               control={
                 <Switch
