@@ -1,16 +1,31 @@
 import type { AskBox as AskBoxState } from "@t3tools/client-runtime/state/ask-drafts";
 import type { AskOption } from "@t3tools/client-runtime/state/ask-options";
 import { T, useGT } from "gt-react";
-import { ArrowUpIcon, XIcon } from "lucide-react";
-import { useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { XIcon } from "lucide-react";
+import {
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 
 import ChatMarkdown from "../../components/ChatMarkdown";
+import { ComposerPrimaryActions } from "../../components/chat/ComposerPrimaryActions";
+import {
+  ComposerSurface,
+  composerMainSurfaceClassName,
+} from "../../components/chat/ComposerSurface";
+import { splitTransferredFiles } from "../../components/chat/workspaceFileDrop";
 import { InlineButton } from "../../components/ui/button";
-import { Textarea } from "../../components/ui/textarea";
+import { toastManager } from "../../components/ui/toast";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
 import { ACCENT_FILL, ACCENT_TEXT } from "./accent";
+import { sendToChat } from "./answerAsk";
 import { CaptainPortrait } from "./CaptainPortrait";
 import type { Ask, Speaker } from "./useAsk";
 
@@ -92,6 +107,35 @@ export function Exchange(props: { by: Speaker; question: string; answer: string 
 /** A long answer is read from its start. */
 const startAtTop = (element: HTMLElement | null) => element?.scrollIntoView({ block: "start" });
 
+/** The words for a question that is over go nowhere by themselves. */
+function OverChoices(props: { ask: Ask; words: string; hasNext: boolean; onDrop: () => void }) {
+  const gt = useGT();
+  const { ask, onDrop } = props;
+  const [sending, setSending] = useState(false);
+  const words = props.words.trim();
+  const send = async (chat: NonNullable<Ask["chat"]>) => {
+    setSending(true);
+    const arrived = await sendToChat(chat, words);
+    setSending(false);
+    if (arrived) onDrop();
+  };
+  return (
+    <div className="flex flex-wrap justify-end gap-x-4 gap-y-1 text-xs">
+      <span role="status" className="text-muted-foreground">
+        {gt`This no longer waits for an answer.`}
+      </span>
+      <InlineButton disabled={sending} onClick={onDrop}>
+        {props.hasNext ? gt`Next question` : gt`Discard draft`}
+      </InlineButton>
+      {ask.chat && words !== "" ? (
+        <InlineButton disabled={sending} onClick={() => void send(ask.chat!)}>
+          {gt`Send to ${{ name: ask.by.name }}`}
+        </InlineButton>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * Fork: one thing a captain waits for, as its text with the replies it offers under it. A reply that
  * is picked goes into the message box with what it leads to, and leaves with Enter.
@@ -101,6 +145,9 @@ export function AskQuestion(props: {
   readonly box: AskBoxState;
   readonly onPick: (option: AskOption) => void;
   readonly onSkip: () => void;
+  /** Leaves a question that is over, with what was written for it. */
+  readonly onDrop: () => void;
+  readonly hasNext: boolean;
   /** Set where the message box does not answer it now, but can. */
   readonly onOpen?: (() => void) | undefined;
 }) {
@@ -143,17 +190,21 @@ export function AskQuestion(props: {
           ))}
         </div>
       ) : null}
-      <div className="flex justify-end gap-4 text-xs">
-        {ask.more && !told ? (
-          <InlineButton tone="muted" onClick={() => setTold(true)}>
-            <T>Tell me more</T>
+      {ask.isOver ? (
+        <OverChoices ask={ask} words={box.words} hasNext={props.hasNext} onDrop={props.onDrop} />
+      ) : (
+        <div className="flex justify-end gap-4 text-xs">
+          {ask.more && !told ? (
+            <InlineButton tone="muted" onClick={() => setTold(true)}>
+              <T>Tell me more</T>
+            </InlineButton>
+          ) : null}
+          {ask.aside}
+          <InlineButton tone="muted" disabled={box.sending} onClick={props.onSkip}>
+            <T>Not now</T>
           </InlineButton>
-        ) : null}
-        {ask.aside}
-        <InlineButton tone="muted" disabled={box.sending} onClick={props.onSkip}>
-          <T>Not now</T>
-        </InlineButton>
-      </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -163,6 +214,8 @@ export interface AskBoxHandle {
   /** Adds what was typed while nothing had the keys. */
   readonly type: (text: string) => void;
 }
+
+const nothing = () => {};
 
 const focusAtEnd = (field: HTMLTextAreaElement | null) => {
   if (!field || field.ownerDocument.activeElement === field) return;
@@ -183,13 +236,18 @@ const focusUnlessTyping = (form: HTMLFormElement | null) => {
   }
 };
 
-/** The message box while it answers a question. */
+/**
+ * The message box while it answers a question: the parts and the sizes of the ordinary one
+ * (ChatComposer.tsx), without what an answer cannot carry.
+ */
 export function AskBox(props: {
   readonly ask: Ask;
   readonly box: AskBoxState;
   readonly ref?: Ref<AskBoxHandle>;
   /** Makes it an ordinary message box again; it then names the question it answers. */
   readonly onLeave?: (() => void) | undefined;
+  /** An answer carries words only, so a pasted picture goes to the message box of a chat. */
+  readonly onPictures: (files: File[]) => void;
 }) {
   const gt = useGT();
   const { ask, box, onLeave } = props;
@@ -205,6 +263,28 @@ export function AskBox(props: {
       },
     };
   });
+  const attach = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const { files, unreadyImages } = splitTransferredFiles(event.clipboardData);
+    if (files.length + unreadyImages === 0 || event.clipboardData.getData("text/plain")) return;
+    event.preventDefault();
+    if (files.length > 0) return props.onPictures(files);
+    toastManager.add({
+      type: "error",
+      title: gt`The pasted image has not finished copying. Paste again in a moment.`,
+    });
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Safari ends a composition before the Enter that confirms it, which then has this code.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape" && onLeave) {
+      // It would stop the captain's run.
+      event.preventDefault();
+      if (box.words === "") onLeave();
+    }
+    if (event.key !== "Enter" || event.shiftKey) return;
+    event.preventDefault();
+    box.send();
+  };
   return (
     <form
       ref={focusUnlessTyping}
@@ -212,70 +292,70 @@ export function AskBox(props: {
         event.preventDefault();
         box.send();
       }}
-      className="mx-auto w-full max-w-(--chat-content-max-width) rounded-xl border border-border bg-(--slim-box) py-1.5 ps-3.5 pe-1.5 text-sm [--contrast-placeholder:color-mix(in_oklab,var(--foreground)_55%,var(--background))] [--slim-box:var(--background)] focus-within:border-foreground/20 dark:[--slim-box:color-mix(in_srgb,var(--foreground)_4%,var(--background))] [&_textarea]:resize-none [&_textarea]:placeholder:text-placeholder [&_textarea]:px-0 [&_textarea]:py-1"
       data-testid="ask-box"
     >
-      {onLeave ? (
-        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span className="max-w-xs min-w-0 truncate" dir={textDirection(ask.question)}>
-            {ask.question}
-          </span>
-          <button
-            type="button"
-            aria-label={gt`Message ${{ name: ask.by.name }} instead`}
-            onClick={onLeave}
-            className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-          >
-            <XIcon className="size-3.5" />
-          </button>
-        </div>
-      ) : null}
-      {picked?.description ? (
-        <p
-          tabIndex={0}
-          className="max-h-40 overflow-y-auto pt-1 pe-2 pb-1.5 text-xs/4.5 text-muted-foreground wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-          dir={textDirection(picked.description)}
-        >
-          {picked.description}
-        </p>
-      ) : null}
-      <div className="flex items-end gap-2">
-        <Textarea
-          ref={field}
-          unstyled
-          className="flex min-w-0 flex-1"
-          rows={1}
-          dir="auto"
-          aria-label={gt`Your answer`}
-          placeholder={onLeave ? gt`Your answer` : gt`Message ${{ name: ask.by.name }}`}
-          value={box.words}
-          readOnly={!ask.allowWords}
-          disabled={box.sending}
-          onChange={(event) => box.write(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Escape" && onLeave) {
-              // It would stop the captain's run.
-              event.preventDefault();
-              if (box.words === "") onLeave();
-            }
-            if (event.key !== "Enter" || event.shiftKey) return;
-            event.preventDefault();
-            box.send();
-          }}
-        />
-        <button
-          type="submit"
-          aria-label={gt`Send answer`}
-          disabled={!box.canSend}
-          className={cn(
-            "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset disabled:cursor-default [&_svg]:size-4",
-            box.canSend ? ACCENT_FILL : "bg-foreground/8 text-muted-foreground",
-          )}
-        >
-          <ArrowUpIcon />
-        </button>
-      </div>
+      <ComposerSurface.Shell>
+        <ComposerSurface.Host>
+          <div className={composerMainSurfaceClassName()}>
+            {onLeave ? (
+              <div className="-mb-1.5 flex items-center justify-between gap-2 ps-4 pe-2 pt-2 text-xs text-muted-foreground">
+                <span className="max-w-xs min-w-0 truncate" dir={textDirection(ask.question)}>
+                  {ask.question}
+                </span>
+                <button
+                  type="button"
+                  aria-label={gt`Message ${{ name: ask.by.name }} instead`}
+                  onClick={onLeave}
+                  className="flex h-7 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                >
+                  <XIcon className="size-3.5" />
+                </button>
+              </div>
+            ) : null}
+            <div className="px-4 pt-3.5 pb-2 sm:pt-4">
+              {picked?.description ? (
+                <p
+                  tabIndex={0}
+                  className="max-h-40 overflow-y-auto pb-2 text-xs/4.5 text-muted-foreground wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                  dir={textDirection(picked.description)}
+                >
+                  {picked.description}
+                </p>
+              ) : null}
+              <textarea
+                ref={field}
+                className="block field-sizing-content max-h-50 min-h-[round(up,2lh,1px)] w-full resize-none bg-transparent font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground wrap-anywhere outline-none placeholder:text-placeholder max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)"
+                rows={2}
+                dir="auto"
+                aria-label={gt`Your answer`}
+                placeholder={onLeave ? gt`Your answer` : gt`Message ${{ name: ask.by.name }}`}
+                value={box.words}
+                readOnly={!ask.allowWords}
+                disabled={box.sending}
+                onChange={(event) => box.write(event.target.value)}
+                onPaste={attach}
+                onKeyDown={onKeyDown}
+              />
+            </div>
+            <div className="flex items-center justify-end px-2 pb-2">
+              <ComposerPrimaryActions
+                compact={false}
+                canOperateThread
+                pendingAction={null}
+                isRunning={false}
+                canInterrupt={false}
+                isSendBusy={box.sending}
+                sendDisabledReason={ask.isOver ? gt`This no longer waits for an answer.` : null}
+                isEnvironmentUnavailable={false}
+                isPreparingWorktree={false}
+                hasSendableContent={box.canSend}
+                onPreviousPendingQuestion={nothing}
+                onInterrupt={nothing}
+              />
+            </div>
+          </div>
+        </ComposerSurface.Host>
+      </ComposerSurface.Shell>
     </form>
   );
 }

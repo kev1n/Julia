@@ -755,6 +755,11 @@ export function usePendingThreadRequests(input: {
   );
 
   return {
+    /** Fork: the chat asks the first request, so no form does. */
+    asksPlainly:
+      input.plainQuestionsInChat &&
+      pendingRequests.userInputs[0] !== undefined &&
+      isPlainQuestion(pendingRequests.userInputs[0]),
     pendingApprovals,
     pendingUserInputs,
     activePendingApproval,

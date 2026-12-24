@@ -14,7 +14,7 @@ import { CommandId } from "@t3tools/contracts";
 import { getMessages, msg } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
-import { randomUUID } from "../../lib/utils";
+import { newMessageId, randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadEnvironment } from "../../state/threads";
 import type { AskAnswer } from "./useAsk";
@@ -94,6 +94,26 @@ export async function answerQuestion(
           threadId: thread.id,
           requestId: request.requestId,
           answers: { [question.id]: answer },
+        },
+      },
+      { reportFailure: false },
+    ),
+  );
+}
+
+/** Sends words that no question takes any more as an ordinary message. */
+export async function sendToChat(thread: EnvironmentThreadShell, text: string): Promise<boolean> {
+  return reportAnswer(
+    await runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.startTurn,
+      {
+        environmentId: thread.environmentId,
+        input: {
+          threadId: thread.id,
+          message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
         },
       },
       { reportFailure: false },

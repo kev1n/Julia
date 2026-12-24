@@ -23834,6 +23834,9 @@
   "baa9c5f39dc08b57": ["Não foi possível carregar ", ["page"], "."],
   "a8cc38d872948f7b": "Nenhuma das suas máquinas tem esta página.",
   "12422917d3108dd9": ["Escrever para ", ["name"], " em vez disso"],
-  "73c425c173b729b1": ["É disto que eu cuido: ", ["role"]],
+  "76861b6438d4d1da": ["Eu cuido disto: ", ["role"]],
+  "b190c26f5440f5fa": "Isto não espera mais uma resposta.",
+  "0acd6ee8b3fb042c": ["Enviar para ", ["name"]],
+  "c093a3ccf8e5b2a6": "Uma resposta não pode levar uma imagem.",
   "9b8bef64b4b9610a": "Equipe"
 }

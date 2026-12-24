@@ -25530,6 +25530,9 @@
   "baa9c5f39dc08b57": ["Nie udało się wczytać: ", ["page"], "."],
   "a8cc38d872948f7b": "Żaden z twoich komputerów nie ma tej strony.",
   "12422917d3108dd9": ["Napisz zamiast tego do ", ["name"]],
-  "73c425c173b729b1": ["Tym się zajmuję: ", ["role"]],
+  "76861b6438d4d1da": ["Zajmuję się tym: ", ["role"]],
+  "b190c26f5440f5fa": "To pytanie nie czeka już na odpowiedź.",
+  "0acd6ee8b3fb042c": ["Wyślij do ", ["name"]],
+  "c093a3ccf8e5b2a6": "Odpowiedź nie może zawierać obrazu.",
   "9b8bef64b4b9610a": "Załoga"
 }

@@ -4505,8 +4505,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return true;
       },
       pasteTextAtEnd: (clipboardData, options) => {
-        if (askBoxRef?.current && clipboardData.files.length === 0) {
-          askBoxRef.current.type(readPastedPlainText(clipboardData));
+        const pastedText = readPastedPlainText(clipboardData);
+        if (askBoxRef?.current && clipboardData.files.length === 0 && pastedText !== "") {
+          askBoxRef.current.type(pastedText);
           return true;
         }
         if (!canInsertComposerText) return false;

@@ -6,6 +6,7 @@ import {
   isPlainQuestion,
 } from "@t3tools/client-runtime/state/ask-options";
 import { shellKey, type ThreadAsk } from "@t3tools/client-runtime/state/captains";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { Need, OutsideNeed, ThreadNeed } from "@t3tools/client-runtime/state/needs-you";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { useNavigate } from "@tanstack/react-router";
@@ -43,20 +44,29 @@ export interface Ask {
   readonly allowWords: boolean;
   /** Null where only the thread itself can answer. */
   readonly onAnswer: ((answer: AskAnswer) => Promise<boolean>) | null;
+  /** Whose chat takes a picture, or words for a question that is over; null for a source without one. */
+  readonly chat: EnvironmentThreadShell | null;
+  /** The thread's detail, which has the words, is not here yet. */
+  readonly isLoading?: boolean;
+  /** It was answered or withdrawn elsewhere while the user wrote. */
+  readonly isOver?: boolean;
   /** Another way to answer or to read on, beside "Not now". */
   readonly aside?: ReactNode;
   readonly children?: ReactNode;
 }
 
-/** Whether a message box can answer it. */
+/** Whether it has a message box: it can be answered there, or still has the user's words in it. */
 export const isAnswerable = (ask: Ask): boolean =>
-  ask.onAnswer !== null && (ask.allowWords || ask.options.length > 0);
+  ask.isOver === true || (ask.onAnswer !== null && (ask.allowWords || ask.options.length > 0));
 
 /** Who asks: the captain, else the thread or the source itself. */
 export const speakerOf = (need: Need): Speaker =>
   need.captain
     ? { name: need.captain.captain.name, face: need.captain.captain.face }
     : { name: need.type === "thread" ? need.thread.title : need.source.label, face: null };
+
+const chatOf = (need: Need) =>
+  need.captain?.thread ?? (need.type === "thread" ? need.thread : null);
 
 const answerWords = (answer: AskAnswer) =>
   "option" in answer ? answer.option.value : answer.words;
@@ -67,6 +77,7 @@ function outsideAsk(need: OutsideNeed): Ask {
     askKey: need.key,
     needKey: need.key,
     by: speakerOf(need),
+    chat: chatOf(need),
     question: ask.question,
     more: [ask.detail, ask.context].filter(Boolean).join("\n\n"),
     moreLink: ask.link ? (
@@ -115,6 +126,7 @@ function sentenceAsk(need: ThreadNeed, ask: Extract<ThreadAsk, { type: "sentence
     askKey: need.key,
     needKey: need.key,
     by: speakerOf(need),
+    chat: chatOf(need),
     question: ask.text,
     more: "",
     options: [],
@@ -135,8 +147,10 @@ function requestAsk(
   const approvals = ask.type === "approval" ? (pending?.approvals ?? []) : [];
   return {
     askKey: `${need.key}:${request?.requestId ?? ""}`,
+    isLoading: pending === null,
     needKey: need.key,
     by: speakerOf(need),
+    chat: chatOf(need),
     question: request
       ? request.questions.map((each) => each.question).join("\n\n")
       : askText(ask, m),

@@ -4,7 +4,7 @@ import { expect, it } from "vite-plus/test";
 import type { MessagesTimelineRow } from "../../components/chat/MessagesTimeline.logic";
 import type { ChatMessage } from "../../types";
 import { captainRows, placeAnswers } from "./captainRows";
-import type { Answered } from "./useNeedQueue";
+import type { Answered } from "./needMemory";
 
 const run = RunId.make("run-1");
 const at = "2026-01-05T12:00:00.000Z";

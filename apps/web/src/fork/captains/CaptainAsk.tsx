@@ -3,7 +3,7 @@
  * end of the timeline and the message box under it answers it, until the user turns the box into an
  * ordinary one. The two boxes never share a word: each keeps its own.
  */
-import { type AskBox as AskBoxState, askBox } from "@t3tools/client-runtime/state/ask-drafts";
+import type { AskBox as AskBoxState } from "@t3tools/client-runtime/state/ask-drafts";
 import type { CaptainEntry } from "@t3tools/client-runtime/state/captains";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
@@ -31,11 +31,11 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import { AskBox, type AskBoxHandle, AskQuestion, Exchange, Said, Words } from "./AskChat";
 import { CaptainPill } from "./CaptainChat";
-import "./captainComposer.css";
 import { placeAnswers } from "./captainRows";
 import { useCaptainOfChat } from "./captainsState";
-import { type Ask, isAnswerable, useAsk } from "./useAsk";
-import { type Answered, useNeedQueue } from "./useNeedQueue";
+import type { Answered } from "./needMemory";
+import { type Ask, isAnswerable } from "./useAsk";
+import { useNeedQueue } from "./useNeedQueue";
 
 interface CaptainAsk {
   readonly entry: CaptainEntry;
@@ -49,6 +49,10 @@ interface CaptainAsk {
   readonly take: () => void;
   readonly leave: () => void;
   readonly skip: () => void;
+  readonly drop: () => void;
+  readonly hasNext: boolean;
+  /** Puts pictures in the ordinary message box and shows it. */
+  readonly takePictures: (files: File[]) => void;
   readonly goAgain: () => void;
 }
 
@@ -81,28 +85,31 @@ export function CaptainAskProvider(props: {
   readonly threadRef: ScopedThreadRef | null;
   readonly composerRef: ComposerHandleRef;
   readonly draftTarget: ScopedThreadRef | DraftId;
-  /** The ordinary message box shows a form, an approval or an edit of its own. */
-  readonly composerHeld: boolean;
-  /** That form asks what the captain's own run waits for. */
-  readonly asksInComposer: boolean;
+  /** The user edits a queued message in the ordinary message box. */
+  readonly composerEdits: boolean;
+  /** The ordinary message box shows a form or an approval. */
+  readonly composerAsks: boolean;
+  /** The captain's own run waits for one plain question, and the message box shows no form for it. */
+  readonly asksPlainly: boolean;
   readonly children: ReactNode;
 }) {
-  const { composerHeld, composerRef, draftTarget } = props;
+  const { composerAsks, composerEdits, composerRef, draftTarget } = props;
   const entry = useCaptainOfChat(props.threadRef);
   const here = entry?.key ?? "";
-  const queue = useNeedQueue(
-    here,
-    (need) =>
-      need.captain?.key === here &&
-      // An approval of the captain's own run, or a form it asks to fill in, shows as in any chat.
-      !(
-        need.type === "thread" &&
-        need.thread === entry?.thread &&
-        (need.ask.type === "approval" || (need.ask.type === "question" && props.asksInComposer))
-      ),
-  );
-  const need = entry === null ? null : queue.current;
-  const ask = useAsk(need, here);
+  const queue = useNeedQueue({
+    captain: here,
+    // What else the captain's own run waits for, an approval or a form, shows as in any chat. Its
+    // list entry can come before the request itself and stay after it.
+    skips: (need) =>
+      need.type === "thread" &&
+      need.thread.id === entry?.thread.id &&
+      need.ask.type !== "sentence" &&
+      !(need.ask.type === "question" && props.asksPlainly),
+  });
+  const ask = entry === null ? null : queue.ask;
+  // A form that comes while the user writes an answer waits for them to finish.
+  const isWriting = queue.box !== null && queue.box.words !== "";
+  const composerHeld = composerEdits || (composerAsks && !isWriting);
   const field = useRef<AskBoxHandle>(null);
   const [boxes, setBoxes] = useState<Readonly<Record<string, "answer" | "message" | undefined>>>(
     {},
@@ -154,16 +161,10 @@ export function CaptainAskProvider(props: {
       : {
           entry,
           ask,
-          box:
-            ask === null || need === null
-              ? null
-              : askBox(queue.drafts, {
-                  ...ask,
-                  send: ask.onAnswer,
-                  onAnswered: (said) => queue.onAnswered(need, said),
-                }),
+          box: queue.box,
           answering,
-          allPutOff: queue.current === null && queue.open.length > 0,
+          allPutOff: ask === null && queue.open.length > 0,
+          hasNext: queue.hasNext,
           take: () => {
             setMode("answer");
             field.current?.focus();
@@ -172,8 +173,11 @@ export function CaptainAskProvider(props: {
             flushSync(() => setMode("message"));
             composerRef.current?.focusAtEnd();
           },
-          skip: () => {
-            if (need) queue.onSkip(need);
+          skip: queue.skip,
+          drop: queue.drop,
+          takePictures: (files) => {
+            flushSync(() => setMode("message"));
+            composerRef.current?.addDroppedFiles(files);
           },
           goAgain: queue.goAgain,
         };
@@ -219,6 +223,8 @@ export function CaptainChatEnd({ rows }: { rows: ReadonlyArray<MessagesTimelineR
             chat.take();
           }}
           onSkip={chat.skip}
+          onDrop={chat.drop}
+          hasNext={chat.hasNext}
           onOpen={isAnswerable(ask) && !chat.answering ? chat.take : undefined}
         />
       ) : null}
@@ -231,7 +237,7 @@ export function CaptainChatEnd({ rows }: { rows: ReadonlyArray<MessagesTimelineR
       ) : null}
       {isSilent ? (
         <Said by={by}>
-          <Words text={gt`What I look after: ${{ role: entry.captain.role }}`} />
+          <Words text={gt`I look after this: ${{ role: entry.captain.role }}`} />
         </Said>
       ) : null}
     </div>
@@ -240,7 +246,7 @@ export function CaptainChatEnd({ rows }: { rows: ReadonlyArray<MessagesTimelineR
 
 /**
  * Above the ordinary message box of a captain's chat: how much of its crew is at work, and the box
- * that answers its question. The stylesheet makes the box after it slim, or takes it away.
+ * that answers its question, which then stands where the ordinary one did.
  */
 export function CaptainBox({ threadRef }: { threadRef: ScopedThreadRef | null }) {
   const chat = use(CaptainAskContext);
@@ -250,9 +256,16 @@ export function CaptainBox({ threadRef }: { threadRef: ScopedThreadRef | null })
   return (
     <>
       <CaptainPill threadRef={threadRef} runningCount={chat.entry.runningCount} />
-      <div data-captain-box={answering ? "answer" : "message"}>
+      <div data-captain-box className={answering ? "[&+div]:hidden" : undefined}>
         {answering && ask && box ? (
-          <AskBox key={ask.askKey} ref={field} ask={ask} box={box} onLeave={chat.leave} />
+          <AskBox
+            key={ask.askKey}
+            ref={field}
+            ask={ask}
+            box={box}
+            onLeave={chat.leave}
+            onPictures={chat.takePictures}
+          />
         ) : null}
       </div>
     </>

@@ -709,12 +709,14 @@ closed job without an outcome (`crewRules.ts`).
 - Its open questions (`CaptainAsk.tsx`, web and desktop) stand at the end of that chat, one at a time, and
   the message box answers the one that stands there; a line at its top names it. The cross on that line, or
   Escape in the empty box, makes it an ordinary message box, and a click on the question turns it back. Each
-  box keeps its own words, and a question that comes while the user writes leaves the box alone. An answer to
-  the crew or to a source outside T3 stays in the chat only until the user opens a page that is no thread,
-  since no message holds it. An approval of the captain's own run, and a form with several questions, keep
+  box keeps its own words, and a question that comes while the user writes leaves the box alone. One that
+  goes away while they write an answer stays with their words until they go on or send them to the captain.
+  Half-written answers and what was answered (`needMemory.ts`) are one for all pages and last until the app
+  is closed. An approval of the captain's own run, and a form with several questions, keep
   the ordinary message box. A captain that never spoke says its `role`.
-- Its message box (`captainComposer.css`) is upstream's, on one line, with the model below. The stylesheet
-  reads upstream's `data-chat-composer-*` marks, so look at it after a sync.
+- The box that answers (`AskBox` in `AskChat.tsx`) is built from the parts of upstream's composer at its
+  sizes, without attachments and the model; after a sync, compare the two. An answer sends words only: a
+  pasted picture goes to the message box of the captain's chat.
 - Needs you (`NeedsYouPage.tsx`, `AskChat.tsx`, `useNeedQueue.ts`) is a chat too: one question at a time, the answered ones
   above it, and a list of all in the corner. A reply that is picked goes into the message box with what
   it leads to; only Enter or the button sends it.

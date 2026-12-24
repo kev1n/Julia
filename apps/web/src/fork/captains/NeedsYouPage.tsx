@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { askBox } from "@t3tools/client-runtime/state/ask-drafts";
 import type { Need } from "@t3tools/client-runtime/state/needs-you";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -11,16 +10,18 @@ import { Button } from "../../components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "../../components/ui/empty";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { SidebarInset } from "../../components/ui/sidebar";
+import { toastManager } from "../../components/ui/toast";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { isElectron } from "../../env";
 import { cn } from "../../lib/utils";
+import { useSidebarPendingFileDropStore } from "../../sidebarPendingFileDropStore";
 import { textDirection } from "../../textDirection";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { AskBox, type AskBoxHandle, AskQuestion, Exchange } from "./AskChat";
 import { openCaptainDialog } from "./captainActions";
 import { CaptainPortrait } from "./CaptainPortrait";
 import { needText, outsideAsksAtom, useCaptains } from "./captainsState";
-import { isAnswerable, speakerOf, useAsk } from "./useAsk";
+import { isAnswerable, speakerOf } from "./useAsk";
 import { useNeedQueue } from "./useNeedQueue";
 
 function NothingWaits() {
@@ -101,15 +102,21 @@ function AllNeeds({ needs, onPick }: { needs: ReadonlyArray<Need>; onPick: (need
 const LANE_CLASS = "mx-auto w-full max-w-(--chat-content-max-width)";
 
 /** One question after what was answered before it, and the message box that answers it. */
-function CurrentNeed({ queue, need }: { queue: ReturnType<typeof useNeedQueue>; need: Need }) {
+function CurrentNeed({ queue }: { queue: ReturnType<typeof useNeedQueue> }) {
+  const gt = useGT();
+  const navigate = useNavigate();
   const field = useRef<AskBoxHandle>(null);
-  const ask = useAsk(need);
-  if (ask === null) return null;
-  const box = askBox(queue.drafts, {
-    ...ask,
-    send: ask.onAnswer,
-    onAnswered: (said) => queue.onAnswered(need, said),
-  });
+  const { ask, box } = queue;
+  if (ask === null || box === null) return null;
+  const takePictures = (files: File[]) => {
+    if (ask.chat === null) {
+      toastManager.add({ type: "error", title: gt`An answer cannot carry a picture.` });
+      return;
+    }
+    const target = scopeThreadRef(ask.chat.environmentId, ask.chat.id);
+    useSidebarPendingFileDropStore.getState().queuePendingFileDrop({ target, files });
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(target) });
+  };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto px-5">
@@ -126,13 +133,15 @@ function CurrentNeed({ queue, need }: { queue: ReturnType<typeof useNeedQueue>; 
               // Enter then sends it.
               field.current?.focus();
             }}
-            onSkip={() => queue.onSkip(need)}
+            onSkip={queue.skip}
+            onDrop={queue.drop}
+            hasNext={queue.hasNext}
           />
         </div>
       </div>
       {isAnswerable(ask) ? (
         <div className="px-5 pb-5">
-          <AskBox key={ask.askKey} ref={field} ask={ask} box={box} />
+          <AskBox key={ask.askKey} ref={field} ask={ask} box={box} onPictures={takePictures} />
         </div>
       ) : null}
     </div>
@@ -144,8 +153,8 @@ function CurrentNeed({ queue, need }: { queue: ReturnType<typeof useNeedQueue>; 
  * question at a time, and the next once it is answered or put off.
  */
 export function NeedsYouPage() {
-  const queue = useNeedQueue("needs-you");
-  const { open, current } = queue;
+  const queue = useNeedQueue();
+  const { open } = queue;
   const failed = useAtomValue(outsideAsksAtom).flatMap(({ sources }) =>
     sources.flatMap(({ label, error }) => (error ? [{ label, error }] : [])),
   );
@@ -167,8 +176,8 @@ export function NeedsYouPage() {
             {label}: {error}
           </p>
         ))}
-        {current ? (
-          <CurrentNeed queue={queue} need={current} />
+        {queue.ask ? (
+          <CurrentNeed queue={queue} />
         ) : open.length > 0 ? (
           <Empty>
             <EmptyHeader>

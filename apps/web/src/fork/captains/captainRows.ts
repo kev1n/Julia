@@ -8,7 +8,7 @@ import type { RunId } from "@t3tools/contracts";
 
 import type { MessagesTimelineRow } from "../../components/chat/MessagesTimeline.logic";
 import type { ChatMessage } from "../../types";
-import type { Answered } from "./useNeedQueue";
+import type { Answered } from "./needMemory";
 
 interface CaptainChatState {
   readonly runningRunId: RunId | null;

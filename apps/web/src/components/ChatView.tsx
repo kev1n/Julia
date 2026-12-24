@@ -1767,6 +1767,7 @@ export default function ChatView(props: ChatViewProps) {
   // Fork: fork/captains.
   const captainAsksHere = useIsCaptainChat(embedded ? null : routeThreadRef);
   const {
+    asksPlainly,
     pendingApprovals,
     pendingUserInputs,
     activePendingApproval,
@@ -5097,10 +5098,9 @@ export default function ChatView(props: ChatViewProps) {
         threadRef={subagentsOwnerRef}
         composerRef={composerRef}
         draftTarget={composerDraftTarget}
-        composerHeld={
-          queuedRunEdit.isEditing || pendingUserInputs.length > 0 || pendingApprovals.length > 0
-        }
-        asksInComposer={pendingUserInputs.length > 0}
+        composerEdits={queuedRunEdit.isEditing}
+        composerAsks={pendingUserInputs.length > 0 || pendingApprovals.length > 0}
+        asksPlainly={asksPlainly}
       >
         {content}
       </CaptainAskProvider>
