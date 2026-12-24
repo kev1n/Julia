@@ -348,7 +348,7 @@ import {
 } from "../../fork/captains/CaptainFeed";
 import { CaptainChatEnd, useAnsweredHere, useCaptainScreen } from "../../fork/captains/CaptainAsk";
 import { captainChatToolCalls, isByPerson } from "@t3tools/client-runtime/state/captain-rows";
-import { captainFeedRows } from "../../fork/captains/captainFeedRows";
+import { captainFeedRows, hiddenRunId } from "../../fork/captains/captainFeedRows";
 import { useCaptainRecordOfChat } from "../../fork/captains/captainsState";
 import { useDeferredWork } from "./useDeferredWork";
 import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
@@ -4558,7 +4558,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const jumpRunId =
     jumpReady &&
     !presentedFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
-      ? messageFoldRunId(props.feed, jumpToMessageId, basePresentedFeed, props.latestRun)
+      ? // Fork: what a captain's chat leaves out shows with the work (fork/captains).
+        ((isCaptainChat ? hiddenRunId(props.feed, jumpToMessageId) : null) ??
+        messageFoldRunId(props.feed, jumpToMessageId, basePresentedFeed, props.latestRun))
       : null;
   if (jumpRunId && !expandedTurnIds.has(jumpRunId)) {
     setInteractionState((current) => ({

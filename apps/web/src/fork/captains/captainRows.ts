@@ -2,7 +2,7 @@
 import {
   captainRows as textRows,
   type CaptainRowRole,
-  isByPerson,
+  leftOutRunId,
 } from "@t3tools/client-runtime/state/captain-rows";
 import { type Answered, placeAnswers } from "@t3tools/client-runtime/state/need-queue";
 import type { RunId } from "@t3tools/contracts";
@@ -62,15 +62,10 @@ export const newestAnswers = (
   answered: ReadonlyArray<Answered>,
 ) => placeAnswers(rows, answered, messageOf).newest;
 
-/** The turn to open for a message that no person wrote, which only its work shows. */
-export function hiddenPromptRunId(
-  entries: ReadonlyArray<TimelineEntry>,
-  entryId: string,
-): RunId | undefined {
+/** The turn to open for a message that only its work shows. */
+export function hiddenRunId(entries: ReadonlyArray<TimelineEntry>, entryId: string) {
   const entry = entries.find(({ id }) => id === entryId);
-  return entry?.kind === "message" && entry.message.role === "user" && !isByPerson(entry.message)
-    ? (entry.message.runId ?? undefined)
-    : undefined;
+  return (entry?.kind === "message" ? leftOutRunId(entry.message) : null) ?? undefined;
 }
 
 export function captainRows(

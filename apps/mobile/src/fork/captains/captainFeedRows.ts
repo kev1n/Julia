@@ -3,10 +3,12 @@ import {
   captainRows,
   type CaptainRowRole,
   type CaptainText,
+  leftOutRunId,
 } from "@t3tools/client-runtime/state/captain-rows";
 import { type Answered, placeAnswers } from "@t3tools/client-runtime/state/need-queue";
 import {
   LIVE_ACTIVITY_ROW_ID,
+  type ThreadFeedEntry,
   type ThreadFeedLatestRun,
   type ThreadFeedMessage,
 } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -95,6 +97,12 @@ export const newestAnswers = (
   rows: ReadonlyArray<ThreadFeedRow>,
   answered: ReadonlyArray<Answered>,
 ) => placeAnswers(rows, answered, messageOf).newest;
+
+/** The turn to open for a message that only its work shows. */
+export function hiddenRunId(feed: ReadonlyArray<ThreadFeedEntry>, messageId: string) {
+  const entry = feed.find((each) => each.type === "message" && each.message.id === messageId);
+  return entry?.type === "message" ? leftOutRunId(entry.message) : null;
+}
 
 export function captainFeedRows(
   rows: ReadonlyArray<Row>,

@@ -1,3 +1,5 @@
+import { RegistryContext } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   MessageId,
@@ -25,6 +27,8 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { forkAsks } from "./captainsState";
+import type { MessagesTimelineRow } from "../../components/chat/MessagesTimeline.logic";
+import { CaptainAskProvider, CaptainBox, CaptainChatEnd, useAnsweredHere } from "./CaptainAsk";
 import { needStore } from "./useNeedQueue";
 import { captainsScene, OPS_ASKS } from "../../../test/captainsScene";
 import {
@@ -408,6 +412,54 @@ it("keeps the words for a question and those for its captain apart", async () =>
     ),
   );
   expect(answers).toHaveLength(1);
+});
+
+it("leaves the feed alone while the user types an answer", async () => {
+  using _answer = takeAnswers([]);
+  await using _app = await openNeedsYou();
+  let feeds = 0;
+  let reads = 0;
+  const rows = [
+    {
+      id: "said",
+      createdAt: "2026-01-05T12:00:00.000Z",
+      get kind() {
+        reads += 1;
+        return "thinking";
+      },
+    },
+  ] as unknown as ReadonlyArray<MessagesTimelineRow>;
+  function Feed() {
+    useAnsweredHere();
+    feeds += 1;
+    return null;
+  }
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("ops"));
+  await using chat = await render(
+    <RegistryContext value={appAtomRegistry}>
+      <CaptainAskProvider
+        threadRef={threadRef}
+        composerRef={{ current: null }}
+        draftTarget={threadRef}
+        composerEdits={false}
+        composerAsks={false}
+        asksPlainly={false}
+      >
+        <Feed />
+        <CaptainChatEnd rows={rows} />
+        <CaptainBox threadRef={threadRef} />
+      </CaptainAskProvider>
+    </RegistryContext>,
+  );
+  const box = chat.getByRole("textbox", { name: "Your answer" });
+  await expect.element(box).toBeVisible();
+  // Its own answers stand between the rows, so one has to be there.
+  await userEvent.type(box, "Yes{Enter}");
+  await expect.element(chat.getByTestId("ask").getByText(OPS_ASKS[1])).toBeVisible();
+  const before = [feeds, reads];
+  await userEvent.keyboard("Only after lunch");
+  await expect.element(box).toHaveValue("Only after lunch");
+  expect([feeds, reads]).toEqual(before);
 });
 
 it("takes the empty message box for a question that comes, and no box the user writes in", async () => {

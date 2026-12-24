@@ -16,7 +16,7 @@ import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 
-import { captainFeedRows } from "./captainFeedRows";
+import { captainFeedRows, hiddenRunId } from "./captainFeedRows";
 
 const threadId = ThreadId.make("ops");
 const run = RunId.make("run-1");
@@ -119,6 +119,7 @@ function rowsOf(
       answered: [],
     });
   return {
+    feed,
     show,
     shown: show().map((row) => (row.type === "message" ? row.message.text : row.type)),
   };
@@ -183,6 +184,30 @@ it("shows what no person wrote with the work it led to, and replies in a row as 
     "activity-group",
     ["It is red.", false, true],
   ]);
+});
+
+it("shows what search finds in a message that is left out, once its turn is open", () => {
+  const next = RunId.make("run-2");
+  const told = {
+    ...wrote("told", "From a script: the build is red."),
+    runId: next,
+    createdBy: "agent",
+    creationSource: "mcp",
+  } as OrchestrationV2TurnItem;
+  const items = [
+    ...turn,
+    told,
+    { ...ran("look"), runId: next },
+    { ...said("quiet", "Nothing needed from you."), runId: next },
+  ];
+  const closed = rowsOf(items, { latestRunId: next });
+  expect(closed.shown).toEqual(["is it stuck?", "It was. Fixed."]);
+  expect(hiddenRunId(closed.feed, "asked")).toBeNull();
+  for (const id of ["told", "quiet"]) {
+    const openRunIds = [hiddenRunId(closed.feed, id)!];
+    const open = rowsOf(items, { latestRunId: next, openRunIds });
+    expect(open.show().map((row) => row.type === "message" && row.message.id)).toContain(id);
+  }
 });
 
 it("types while the captain works, and shows nothing for a turn that has nothing to tell", () => {

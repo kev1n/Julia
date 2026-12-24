@@ -92,6 +92,17 @@ function sameWork(message: CaptainMessage, work: CaptainWork): CaptainWork {
   return work;
 }
 
+/** A turn with nothing to tell says nothing. */
+const saysNothing = (message: CaptainMessage, said: CaptainMessage) =>
+  said !== message && said.text.trim() === "" && !message.attachments?.length;
+
+/** The turn to open for a message that only its work shows, as search finds it; null for any other. */
+export function leftOutRunId(message: CaptainMessage): RunId | null {
+  const isLeftOut =
+    message.role === "user" ? !isByPerson(message) : saysNothing(message, textOf(message));
+  return isLeftOut ? message.runId : null;
+}
+
 /** The row of each turn's last reply. A turn without a run ends where the user speaks next. */
 function lastReplies<Row>(
   rows: ReadonlyArray<Row>,
@@ -230,9 +241,9 @@ export function captainRows<
       turn.work = work && sameWork(message, work);
     }
     const said = textOf(message);
-    // A turn with nothing to tell says nothing.
-    if (said !== message && said.text.trim() === "" && !message.attachments?.length) continue;
-    say(row, said, turn.work);
+    if (!saysNothing(message, said)) say(row, said, turn.work);
+    else if (turn.work?.open || (message.runId !== null && chat.openRunIds.has(message.runId)))
+      keep(row, true);
   }
   hidePrompts();
   return spoken(
@@ -256,29 +267,32 @@ function spoken<
     text ? [{ id: row.id, createdAt: row.createdAt, message: text.message }] : [],
   );
   const { above } = placeAnswers(said, chat.answered, ({ message }) => message);
-  const groups = new Map<Entry<Row, Message>, Array<Entry<Row, Message>>>();
-  let group: Array<Entry<Row, Message>> | null = null;
+  type Group = { first: Entry<Row, Message>; last: Entry<Row, Message>; open: boolean };
+  const groups = new Map<Entry<Row, Message>, Group>();
+  let group: Group | null = null;
   for (const entry of entries) {
     if (entry.isWork) continue;
     if (entry.text?.message.role !== "assistant") {
       group = null;
       continue;
     }
-    if (group === null || entry.text.startsDay || above.has(entry.row.id)) group = [];
-    group.push(entry);
+    if (group === null || entry.text.startsDay || above.has(entry.row.id))
+      group = { first: entry, last: entry, open: false };
+    group.last = entry;
+    group.open ||= entry.work?.open === true;
     groups.set(entry, group);
   }
   return entries.map((entry) => {
     const { row, text, work } = entry;
     if (text === null) return row;
-    const replies = groups.get(entry) ?? [entry];
+    const replies = groups.get(entry);
     return chat.say(row, {
       ...text,
       work,
       answeredAbove: above.get(row.id) ?? [],
-      named: replies[0] === entry,
+      named: replies === undefined || replies.first === entry,
       // The one portrait opens its own reply's work, and then each of the others has its own.
-      faced: replies.at(-1) === entry || replies.some((reply) => reply.work?.open === true),
+      faced: replies === undefined || replies.last === entry || replies.open,
     });
   });
 }

@@ -6,7 +6,7 @@ import { expect, it } from "vite-plus/test";
 import type { MessagesTimelineRow } from "../../components/chat/MessagesTimeline.logic";
 import type { TimelineEntry } from "../../session-logic";
 import type { ChatMessage } from "../../types";
-import { captainRows, hiddenPromptRunId, newestAnswers } from "./captainRows";
+import { captainRows, hiddenRunId, newestAnswers } from "./captainRows";
 
 const run = RunId.make("run-1");
 const at = "2026-01-05T12:00:00.000Z";
@@ -203,13 +203,21 @@ it("shows the name and the portrait once for replies that follow each other", ()
   for (const row of captainRows(apart, chat())) expect(row).not.toMatchObject({ faceless: true });
 });
 
-it("finds the turn to open for a message that is left out", () => {
-  const entries = [
+it("shows what search finds in a message that is left out, once its turn is open", () => {
+  const rows = [
     message("asked", "user", "fix it"),
-    message("told", "user", "The build is red.", agent),
-  ].map((row) => ({ ...row, kind: "message" }) as unknown as TimelineEntry);
-  expect(hiddenPromptRunId(entries, "told")).toBe(run);
-  expect(hiddenPromptRunId(entries, "asked")).toBeUndefined();
+    message("on it", "assistant", "Fixed."),
+    message("told", "user", "The build is red.", { ...agent, runId: second }),
+    fold(false, `${second}:steer:x`),
+    message("quiet", "assistant", "Nothing needed from you.", { runId: second }),
+  ];
+  const entries = rows as unknown as ReadonlyArray<TimelineEntry>;
+  expect(shown(rows)).toEqual(["fix it", "Fixed."]);
+  expect(["asked", "on it"].map((id) => hiddenRunId(entries, id))).toEqual([undefined, undefined]);
+  for (const id of ["told", "quiet"]) {
+    const openRunIds = new Set([hiddenRunId(entries, id)!]);
+    expect(captainRows(rows, { ...chat(), openRunIds }).map((row) => row.id)).toContain(id);
+  }
 });
 
 it("keeps the replies of two runs whose work is in one fold", () => {

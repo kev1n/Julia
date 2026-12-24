@@ -188,16 +188,27 @@ export function CaptainAskProvider(props: {
   );
 }
 
+/** On its own, so that a key typed into the box does not go through the rows. */
+function JustAnswered({ rows }: { rows: ReadonlyArray<MessagesTimelineRow> }) {
+  const answered = use(AnsweredContext);
+  return (
+    <>
+      {newestAnswers(rows, answered ?? []).map((each) => (
+        <Exchange {...each} key={each.key} />
+      ))}
+    </>
+  );
+}
+
 /** The end of a captain's chat: what was just answered, the question, or who it is if nobody spoke. */
 export function CaptainChatEnd({ rows }: { rows: ReadonlyArray<MessagesTimelineRow> }) {
   const gt = useGT();
   const chat = use(CaptainAskContext);
   const answered = use(AnsweredContext);
   if (chat === null || answered === null) return null;
-  const newest = newestAnswers(rows, answered);
   const { ask, box, entry } = chat;
   const by = { name: entry.captain.name, face: entry.captain.face };
-  const isSilent = rows.length === 0 && newest.length === 0 && ask === null && !chat.allPutOff;
+  const isSilent = rows.length === 0 && answered.length === 0 && ask === null && !chat.allPutOff;
   return (
     <div
       className={cn(
@@ -206,9 +217,7 @@ export function CaptainChatEnd({ rows }: { rows: ReadonlyArray<MessagesTimelineR
       )}
       data-testid="captain-end"
     >
-      {newest.map((each) => (
-        <Exchange {...each} key={each.key} />
-      ))}
+      <JustAnswered rows={rows} />
       {ask && box ? (
         <AskQuestion
           key={ask.askKey}

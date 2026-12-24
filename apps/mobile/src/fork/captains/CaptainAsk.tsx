@@ -218,6 +218,18 @@ export function CaptainAskProvider({
   );
 }
 
+/** On its own, so that a key typed into the box does not go through the rows. */
+function JustAnswered({ rows }: { readonly rows: ReadonlyArray<ThreadFeedRow> }) {
+  const answered = use(AnsweredContext);
+  return (
+    <>
+      {newestAnswers(rows, answered ?? []).map((each) => (
+        <Exchange {...each} key={each.key} />
+      ))}
+    </>
+  );
+}
+
 /** The end of a captain's chat: what was just answered, the question, or who it is if nobody spoke. */
 export function CaptainChatEnd({ rows }: { readonly rows: ReadonlyArray<ThreadFeedRow> }) {
   const gt = useGT();
@@ -225,14 +237,11 @@ export function CaptainChatEnd({ rows }: { readonly rows: ReadonlyArray<ThreadFe
   const answered = use(AnsweredContext);
   const color = useReplyColor();
   if (chat === null || answered === null) return null;
-  const newest = newestAnswers(rows, answered);
   const { ask, box, entry } = chat;
-  const isSilent = rows.length === 0 && newest.length === 0 && ask === null && !chat.allPutOff;
+  const isSilent = rows.length === 0 && answered.length === 0 && ask === null && !chat.allPutOff;
   return (
     <View className="gap-3.5 px-1" testID="captain-end">
-      {newest.map((each) => (
-        <Exchange {...each} key={each.key} />
-      ))}
+      <JustAnswered rows={rows} />
       {ask && box ? (
         <AskQuestion
           key={ask.askKey}
