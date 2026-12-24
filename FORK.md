@@ -712,22 +712,26 @@ closed job without an outcome (`crewRules.ts`).
   without a reply keeps its own row. Approvals, errors and what asks the user something always stay. A
   turn that ends in nothing but its closing line shows nothing. Branch, scripts and terminal controls are gone
   from the header. Find in thread opens the fold of what it finds, as in any chat.
-- Its open questions (`CaptainAsk.tsx`, web and desktop) stand at the end of that chat, one at a time, and
+- Its open questions (`CaptainAsk.tsx` in each app) stand at the end of that chat, one at a time, and
   the message box answers the one that stands there; a line at its top names it. The cross on that line, or
   Escape in the empty box, makes it an ordinary message box, and a click on the question turns it back. Each
   box keeps its own words, and a question that comes while the user writes leaves the box alone. One that
-  goes away while they write an answer stays with their words until they go on or send them to the captain.
-  Half-written answers and what was answered (`needMemory.ts`) are one for all pages and last until the app
-  is closed. An approval of the captain's own run, and a form with several questions, keep
-  the ordinary message box. A captain that never spoke says its `role`.
+  goes away while they write an answer stays with their words until they go on or send them to the
+  captain. Half-written answers and what was answered are one for all pages and last until the app is
+  closed. What a question is, whose turn it is and whose the box is are one for the web and the phone
+  (`asks.ts`, `needQueue.ts` and `askDrafts.ts` in `packages/client-runtime/src/state/`). An approval of
+  the captain's own run, and a form with several questions, keep the ordinary message box. A captain that
+  never spoke says its `role`.
 - The box that answers (`AskBox` in `AskChat.tsx`) is built from the parts of upstream's composer at its
   sizes, without attachments and the model; after a sync, compare the two. An answer sends words only: a
   pasted picture goes to the message box of the captain's chat.
 - Needs you (`NeedsYouPage.tsx`, `AskChat.tsx`, `useNeedQueue.ts`) is a chat too: one question at a time, the answered ones
   above it, and a list of all in the corner. A reply that is picked goes into the message box with what
   it leads to; only Enter or the button sends it.
-- The phone (`apps/mobile/src/fork/captains/`) shows the same chat and the same Needs you, where a captain's
-  questions are answered; its chat has no question in it.
+- The phone (`apps/mobile/src/fork/captains/`) shows the same chat, with its questions, and the same Needs
+  you. Its box that answers (`AskBox.tsx`) is built from the parts of `ThreadComposer.tsx` at its sizes;
+  after a sync, compare the two. The feed scrolls to its end as the box takes the keyboard, so that the
+  question stays in view.
 
 **Outside pages** (`fork/pages/` in `apps/server/src`, `apps/web/src` and `apps/mobile/src`,
 `apps/desktop/src/fork/outsidePages.ts`, `packages/client-runtime/src/state/forkPages.ts`). The user's
@@ -1133,6 +1137,11 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   and `.logic.ts` end with `CaptainChatEnd` and carry `answeredAbove`;
   `chat/usePendingThreadRequests.ts` leaves one plain question to the chat.
   `packages/provider-core/src/server/subagentProjection.ts`: no child thread gets the records.
+- Captains, `apps/mobile/src/`: `features/threads/ThreadDetailScreen.tsx` puts `CaptainAskProvider` around
+  its content and `CaptainAskBox` in the place of the composer while it answers, and scrolls to the end on
+  focus; `ThreadFeed.tsx` ends with `CaptainChatEnd` and follows it, and `pending-thread-feed.ts` carries
+  `answeredAbove`; `ThreadRouteScreen.tsx` and `state/use-selected-thread-requests.ts` leave one plain
+  question to the chat; the translations; `lib/filePreview.test.ts` stands in for `CaptainAsk`.
 - Outside pages: `packages/contracts/src/forkPages.ts` (new), `index.ts`, `rpc.ts`, `ipc.ts`
   (`setOutsidePages`); `packages/client-runtime/package.json` (the export); `ws.ts`,
   `auth/RpcAuthorization.ts` and `observability/RpcInstrumentation.ts` in `apps/server/src/`: the RPC;

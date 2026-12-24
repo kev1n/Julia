@@ -1,7 +1,6 @@
 /**
- * Fork: the unfinished answers, by question, for as long as the page with them is open: Needs you or
- * a captain's chat (FORK.md "Captains"). The page keeps them, since the message box shows one
- * question at a time.
+ * Fork: the unfinished answers, by question (FORK.md "Captains"). needQueue.ts keeps them, since a
+ * message box shows one question at a time.
  */
 import type { AskOption } from "./askOptions.ts";
 
@@ -18,6 +17,8 @@ export type AskDrafts = Readonly<Record<string, AskDraft>>;
 
 export interface AskDraftStore {
   readonly drafts: AskDrafts;
+  /** The drafts as they are now, which can be ahead of what the page shows. */
+  readonly read: () => AskDrafts;
   readonly update: (change: (drafts: AskDrafts) => AskDrafts) => void;
   /** Questions whose answer is on its way. Two taps can come before a draft says so. */
   readonly onWay: Set<string>;
@@ -49,7 +50,7 @@ export function listedDrafts(drafts: AskDrafts, listed: ReadonlySet<string>): As
 
 /** The message box under the question `askKey`. Only `send` sends, and once. */
 export function askBox(
-  { drafts, update, onWay }: AskDraftStore,
+  { drafts, read, update, onWay }: AskDraftStore,
   ask: {
     readonly askKey: string;
     readonly needKey: string;
@@ -68,37 +69,39 @@ export function askBox(
       ...current,
       [askKey]: { ...(current[askKey] ?? fresh(needKey)), ...next },
     }));
-  const answer = draft.words.trim();
-  const canSend = ask.send !== null && answer !== "" && draft.state === "open";
-  const send = async () => {
-    if (!ask.send || !canSend || onWay.has(askKey)) return;
+  const isReady = ({ state, words }: AskDraft) => state === "open" && words.trim() !== "";
+  /** Sends what the box holds now, once; it stays there when it did not arrive. */
+  const hand = async (to: (draft: AskDraft, answer: string) => Promise<boolean>) => {
+    const now = read()[askKey] ?? fresh(needKey);
+    if (!isReady(now) || onWay.has(askKey)) return null;
     onWay.add(askKey);
     change({ state: "sending" });
-    const arrived = await ask.send(draft.picked ? { option: draft.picked } : { words: answer });
-    onWay.delete(askKey);
-    // A failed answer stays in the box.
-    if (!arrived) return change({ state: "open" });
-    change({ words: "", picked: null, state: "answered" });
-    ask.onAnswered({ question, answer });
-  };
-  /** Hands the words of a question that is over to `to`, once; they stay here when they did not arrive. */
-  const pass = async (to: (words: string) => Promise<boolean>) => {
-    if (answer === "" || draft.state !== "open" || onWay.has(askKey)) return false;
-    onWay.add(askKey);
-    change({ state: "sending" });
-    const arrived = await to(answer);
+    const answer = now.words.trim();
+    const arrived = await to(now, answer);
     onWay.delete(askKey);
     if (!arrived) change({ state: "open" });
-    return arrived;
+    return arrived ? answer : null;
+  };
+  const send = async () => {
+    const deliver = ask.send;
+    if (!deliver) return;
+    const answer = await hand(({ picked }, words) =>
+      deliver(picked ? { option: picked } : { words }),
+    );
+    if (answer === null) return;
+    change({ words: "", picked: null, state: "answered" });
+    ask.onAnswered({ question, answer });
   };
   return {
     words: draft.words,
     picked: draft.picked,
     sending: draft.state !== "open",
-    canSend,
+    canSend: ask.send !== null && isReady(draft),
     pick: (picked: AskOption) => change({ picked, words: picked.label }),
     write: (words: string) => change({ words, picked: null }),
     send: () => void send(),
-    pass,
+    /** Hands the words of a question that is over to `to`. */
+    pass: async (to: (words: string) => Promise<boolean>) =>
+      (await hand((_draft, words) => to(words))) !== null,
   };
 }

@@ -112,6 +112,7 @@ import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
 import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
+import { useCaptainRecordOfChat } from "../../fork/captains/captainsState";
 import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useMissingWorkspace } from "./useThreadWorkspace";
@@ -759,7 +760,9 @@ function ThreadRouteContent(
   });
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
-  const requests = useSelectedThreadRequests();
+  // Fork: fork/captains.
+  const isCaptainChat = useCaptainRecordOfChat(selectedThreadDetailRef) !== null;
+  const requests = useSelectedThreadRequests({ plainQuestionsInChat: isCaptainChat });
   useThreadStatusAnnouncements({
     threadKey:
       selectedThread === null || isProviderNativeSubagentThread(selectedThread.source)
@@ -1698,6 +1701,7 @@ function ThreadRouteContent(
         activePendingApprovals={requests.activePendingApprovals}
         respondingApprovalId={requests.respondingApprovalId}
         activePendingUserInput={requests.activePendingUserInput}
+        asksPlainly={requests.asksPlainly}
         activePendingUserInputDrafts={requests.activePendingUserInputDrafts}
         activePendingUserInputAnswers={requests.activePendingUserInputAnswers}
         respondingUserInputId={requests.respondingUserInputId}

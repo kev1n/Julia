@@ -110,7 +110,8 @@ function rowsOf(
     undefined,
     { toolCallVisibility: captainChatToolCalls(true, toolCalls), revealedMessageId: null },
   );
-  const show = () => captainFeedRows(rows, { latestRun: latest(status), workingSince });
+  const show = () =>
+    captainFeedRows(rows, { latestRun: latest(status), workingSince, answered: [] });
   return {
     show,
     shown: show().map((row) => (row.type === "message" ? row.message.text : row.type)),

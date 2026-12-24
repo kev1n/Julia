@@ -15699,5 +15699,12 @@
   "cc1757e88a8e6d3a": "Ma do ciebie pytanie",
   "17f925b37b929c9f": "Czeka na twoją zgodę",
   "baa9c5f39dc08b57": ["Nie udało się wczytać: ", ["page"], "."],
-  "a8cc38d872948f7b": "Żaden z twoich komputerów nie ma tej strony."
+  "a8cc38d872948f7b": "Żaden z twoich komputerów nie ma tej strony.",
+  "12422917d3108dd9": ["Napisz zamiast tego do ", ["name"]],
+  "cf492717bbb3298a": "To pytanie nie czeka już na odpowiedź.",
+  "5df4ae7aee07f400": "Następne pytanie",
+  "ab5f392a477e78d2": "Odrzuć szkic",
+  "0acd6ee8b3fb042c": ["Wyślij do ", ["name"]],
+  "76861b6438d4d1da": ["Zajmuję się tym: ", ["role"]],
+  "c093a3ccf8e5b2a6": "Odpowiedź nie może zawierać obrazu."
 }

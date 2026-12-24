@@ -1,10 +1,10 @@
+import type { Answered } from "@t3tools/client-runtime/state/need-queue";
 import { MessageId, RunId, ScheduledTaskId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
 import type { MessagesTimelineRow } from "../../components/chat/MessagesTimeline.logic";
 import type { ChatMessage } from "../../types";
-import { captainRows, placeAnswers } from "./captainRows";
-import type { Answered } from "./needMemory";
+import { captainRows, newestAnswers } from "./captainRows";
 
 const run = RunId.make("run-1");
 const at = "2026-01-05T12:00:00.000Z";
@@ -161,7 +161,7 @@ it("keeps an answer where it was given, until its own message takes its place", 
     above: captainRows(rows, { ...chat(), answered }).map((row) =>
       row.kind === "message" ? (row.answeredAbove ?? []).map(({ answer }) => answer) : [],
     ),
-    newest: placeAnswers(rows, answered).newest.map(({ answer }) => answer),
+    newest: newestAnswers(rows, answered).map(({ answer }) => answer),
   });
   const before = message("asked", "user", "is it stuck?");
   expect(place([before])).toEqual({ above: [[]], newest: ["Yes", "No"] });

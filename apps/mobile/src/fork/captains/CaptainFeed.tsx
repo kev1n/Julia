@@ -23,7 +23,7 @@ import type { NativeMarkdownTextStyle } from "../../native/SelectableMarkdownTex
 import { WorkingMark } from "./CaptainPortrait";
 import { useCaptainRecordOfChat } from "./captainsState";
 import { CrewEvents } from "./CrewEvents";
-import { BUBBLE_PADDING, Portrait, Replied, REPLY_INDENT, replyColorOf, Said } from "./Texts";
+import { BUBBLE_PADDING, Exchange, Portrait, REPLY_INDENT, replyColorOf, Said } from "./Texts";
 import { Typing } from "./Typing";
 
 /** The row's own margin on both sides, and room on the right that tells a reply from a message. */
@@ -199,8 +199,8 @@ function dressed(props: CaptainFeedRowProps & { readonly feed: CaptainFeed }): R
   const answered = answeredAsk(message);
   if (answered)
     return (
-      <View className="mb-3">
-        <Replied {...answered} />
+      <View className="mb-3 px-1">
+        <Exchange by={feed.captain} {...answered} />
       </View>
     );
   return isOwnMessage(row) ? (
@@ -236,6 +236,13 @@ export function CaptainFeedRow(props: CaptainFeedRowProps) {
   return (
     <>
       {row.type === "message" && row.startsDay ? <Day at={row.createdAt} /> : null}
+      {row.type === "message"
+        ? row.answeredAbove?.map((answered) => (
+            <View key={answered.key} className="mb-3.5 px-1">
+              <Exchange {...answered} />
+            </View>
+          ))
+        : null}
       {dressed({ ...props, feed })}
     </>
   );

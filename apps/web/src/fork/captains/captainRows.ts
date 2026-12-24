@@ -3,12 +3,11 @@ import {
   captainRows as textRows,
   type CaptainRowRole,
 } from "@t3tools/client-runtime/state/captain-rows";
-import { answeredAsk } from "@t3tools/client-runtime/state/crew-reports";
+import { type Answered, placeAnswers } from "@t3tools/client-runtime/state/need-queue";
 import type { RunId } from "@t3tools/contracts";
 
 import type { MessagesTimelineRow } from "../../components/chat/MessagesTimeline.logic";
 import type { ChatMessage } from "../../types";
-import type { Answered } from "./needMemory";
 
 interface CaptainChatState {
   readonly runningRunId: RunId | null;
@@ -51,29 +50,13 @@ function isKept(
   }
 }
 
-/**
- * Where each answer stands: above the first message that came after it, else at the end. An answer
- * that the captain itself was sent has a row of its own once it arrived, which takes its place.
- */
-export function placeAnswers(
+const messageOf = (row: MessagesTimelineRow) => (row.kind === "message" ? row.message : null);
+
+/** What the user answered after everything the chat shows. */
+export const newestAnswers = (
   rows: ReadonlyArray<MessagesTimelineRow>,
   answered: ReadonlyArray<Answered>,
-): { readonly above: ReadonlyMap<string, ReadonlyArray<Answered>>; readonly newest: Answered[] } {
-  const above = new Map<string, Answered[]>();
-  const newest: Answered[] = [];
-  for (const each of answered) {
-    const later = rows.filter((row) => row.kind === "message" && row.createdAt > each.after);
-    const arrived = later.some((row) => {
-      const said = row.kind === "message" ? answeredAsk(row.message) : null;
-      return said?.question === each.question && said.answer === each.answer;
-    });
-    if (arrived) continue;
-    const next = later[0];
-    if (next === undefined) newest.push(each);
-    else above.set(next.id, [...(above.get(next.id) ?? []), each]);
-  }
-  return { above, newest };
-}
+) => placeAnswers(rows, answered, messageOf).newest;
 
 export function captainRows(
   rows: ReadonlyArray<MessagesTimelineRow>,
@@ -108,7 +91,7 @@ export function captainRows(
               : {}),
           },
   });
-  const { above } = placeAnswers(texts, chat.answered);
+  const { above } = placeAnswers(texts, chat.answered, messageOf);
   if (above.size === 0) return texts;
   return texts.map((row) =>
     row.kind === "message" && above.has(row.id)

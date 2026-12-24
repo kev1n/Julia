@@ -222,6 +222,11 @@ import {
   selectPendingAcknowledgedMessages,
 } from "./pending-thread-feed";
 import { PendingApprovalCard } from "./PendingApprovalCard";
+import {
+  CaptainAskBox,
+  CaptainAskProvider,
+  useCaptainScreen,
+} from "../../fork/captains/CaptainAsk";
 import { CaptainPill, useCaptainPlaceholder } from "../../fork/captains/CaptainChat";
 import { ThreadHistoryNotice } from "../../fork/ThreadHistoryNotice";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
@@ -323,6 +328,8 @@ export interface ThreadDetailScreenProps {
   readonly activePendingApproval: PendingApproval | null;
   readonly activePendingApprovals: ReadonlyArray<PendingApproval>;
   readonly respondingApprovalId: RuntimeRequestId | null;
+  /** Fork: a captain's own run asks one plain question, which its chat shows (fork/captains). */
+  readonly asksPlainly?: boolean;
   readonly activePendingUserInput: PendingUserInput | null;
   readonly activePendingUserInputDrafts: Record<string, PendingUserInputDraftAnswer>;
   readonly activePendingUserInputAnswers: Record<string, string | ReadonlyArray<string>> | null;
@@ -533,7 +540,16 @@ function ThreadTimelineFeed(
 
 // Anchors, the submitted message, follow state and pending scrolls belong to
 // one thread, so the body remounts when the thread changes.
+/** Fork: with a captain's open questions, which its feed and its message box share (fork/captains). */
 export function ThreadDetailScreen(props: ThreadDetailScreenProps) {
+  return (
+    <CaptainAskProvider screen={props}>
+      <ThreadDetailContent {...props} />
+    </CaptainAskProvider>
+  );
+}
+
+function ThreadDetailContent(props: ThreadDetailScreenProps) {
   const [statusRequests, setStatusRequests] = useState<
     Record<string, BackgroundWorkStopRequest | undefined>
   >({});
@@ -704,7 +720,10 @@ function ThreadDetailBody(
   // The turn still names an archived child; the agents sheet leaves it out.
   const agentsSegment = hasSubagents ? resolveSubagentPillSegment(turnSubagents, messages) : null;
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
-  const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
+  // Fork: while a captain's question is answered, its box stands in for the composer (fork/captains).
+  const captainScreen = useCaptainScreen();
+  const composerEditorRef =
+    props.draftMode?.editorRef ?? captainScreen.composerRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
   const editingRunId = props.queuedRunEdit?.runId ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
@@ -1348,7 +1367,9 @@ function ThreadDetailBody(
     if (overlay === null) return;
     const row = measure(composerRowRef);
     contentInsetEndAdjustment.set(
-      overlay.height + (row === null ? 0 : composerRowHeight.get() - row.height),
+      // Fork: a hidden row has no height, and the overlay is then as high as it measures.
+      overlay.height +
+        (row === null || row.height === 0 ? 0 : composerRowHeight.get() - row.height),
     );
   };
   useAnimatedReaction(
@@ -1748,11 +1769,14 @@ function ThreadDetailBody(
     });
   });
 
-  const handleScrollToEnd = () => {
-    void Haptics.selectionAsync();
+  const scrollToFeedEnd = () => {
     void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => {
       freeze.set(false);
     });
+  };
+  const handleScrollToEnd = () => {
+    void Haptics.selectionAsync();
+    scrollToFeedEnd();
   };
 
   const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
@@ -2002,7 +2026,7 @@ function ThreadDetailBody(
           offset={{ closed: 0, opened: composerKeyboardOffset }}
         >
           <ComposerPopoverHost
-            hidden={composerSlotHidden}
+            hidden={composerSlotHidden || captainScreen.answering}
             popoverHeight={composerPopoverHeight}
             inFlow={questionInFlow}
           >
@@ -2288,7 +2312,22 @@ function ThreadDetailBody(
                   </ComposerPanels>
                 </View>
 
-                <View style={composerSlotHidden ? { display: "none" } : undefined}>
+                {composerSlotHidden ? null : (
+                  <CaptainAskBox
+                    bottomInset={composerBottomInset}
+                    contentMaxWidth={contentMaxWidth}
+                    onHeightChange={handleComposerHeightChange}
+                    onFocusChange={(focused) => {
+                      handleOwnedInputFocusChange(focused);
+                      if (focused && !isAtEnd) scrollToFeedEnd();
+                    }}
+                  />
+                )}
+                <View
+                  style={
+                    composerSlotHidden || captainScreen.answering ? { display: "none" } : undefined
+                  }
+                >
                   {isProviderSubagent ? (
                     <View
                       className="self-center px-3 pt-1.5"
@@ -2399,7 +2438,7 @@ function ThreadDetailBody(
                             : props.followUpBehavior
                         }
                         canSteerActiveTurn={props.canSteerActiveTurn}
-                        hidden={composerSlotHidden}
+                        hidden={composerSlotHidden || captainScreen.answering}
                         queuedEdit={
                           props.queuedRunEdit === null
                             ? null
@@ -2423,7 +2462,9 @@ function ThreadDetailBody(
                         onSendMessage={handleSendMessage}
                         onShowUsageLimits={showUsageLimits}
                         canSwitchProvider={props.canSwitchThreadProvider}
-                        onHeightChange={handleComposerHeightChange}
+                        onHeightChange={
+                          captainScreen.answering ? undefined : handleComposerHeightChange
+                        }
                         onEditorFocusChange={handleOwnedInputFocusChange}
                       />
                     </>

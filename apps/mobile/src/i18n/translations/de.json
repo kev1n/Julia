@@ -14620,5 +14620,12 @@
   "cc1757e88a8e6d3a": "Hat eine Frage an dich",
   "17f925b37b929c9f": "Wartet auf deine Freigabe",
   "baa9c5f39dc08b57": [["page"], " konnte nicht geladen werden."],
-  "a8cc38d872948f7b": "Keiner deiner Rechner hat diese Seite."
+  "a8cc38d872948f7b": "Keiner deiner Rechner hat diese Seite.",
+  "12422917d3108dd9": ["Stattdessen ", ["name"], " schreiben"],
+  "cf492717bbb3298a": "Das wartet nicht mehr auf eine Antwort.",
+  "5df4ae7aee07f400": "Nächste Frage",
+  "ab5f392a477e78d2": "Entwurf verwerfen",
+  "0acd6ee8b3fb042c": ["An ", ["name"], " senden"],
+  "76861b6438d4d1da": ["Ich kümmere mich um: ", ["role"]],
+  "c093a3ccf8e5b2a6": "Eine Antwort kann kein Bild enthalten."
 }

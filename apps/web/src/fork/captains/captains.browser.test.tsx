@@ -1,5 +1,4 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import type { Need } from "@t3tools/client-runtime/state/needs-you";
 import {
   NodeId,
   RuntimeRequestId,
@@ -25,7 +24,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { forkAsks } from "./captainsState";
-import { needMemoryAtom, stillAsking } from "./needMemory";
+import { needStore } from "./useNeedQueue";
 import { captainsScene, OPS_ASKS } from "../../../test/captainsScene";
 import {
   answerRpc,
@@ -77,7 +76,7 @@ async function openNeedsYou({
   await expect.element(page.getByText(OPS_ASKS[0]).first()).toBeInTheDocument();
   // The tests of a file share one registry, which would keep the list of the test before.
   appAtomRegistry.refresh(forkAsks.outsideAsks({ environmentId: ENVIRONMENT_ID, input: {} }));
-  appAtomRegistry.refresh(needMemoryAtom);
+  appAtomRegistry.refresh(needStore.memory);
   const resources = stack.move();
   return { router, [Symbol.asyncDispose]: () => resources.disposeAsync() };
 }
@@ -556,16 +555,6 @@ it.each(["the captain's chat", "Needs you"])(
     });
   },
 );
-
-it("keeps a half-answered question from outside while its machine is away", () => {
-  const need = (key: string) =>
-    ({ type: "outside", key, environmentId: ENVIRONMENT_ID }) as unknown as Need;
-  const before = [need("written"), need("untouched")];
-  const begun = [{ needKey: "written" }];
-  expect(stillAsking(before, [], [], begun).map(({ key }) => key)).toEqual(["written"]);
-  // Back, and the question is gone.
-  expect(stillAsking(before, [], [{ environmentId: ENVIRONMENT_ID }], begun)).toEqual([]);
-});
 
 it("says what a captain looks after when nobody spoke yet", async () => {
   const threads = captainsScene().map((thread): FakeThread =>

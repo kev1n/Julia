@@ -4,7 +4,13 @@
  * ordinary one. The two boxes never share a word: each keeps its own.
  */
 import type { AskBox as AskBoxState } from "@t3tools/client-runtime/state/ask-drafts";
+import { type Ask, isAnswerable } from "@t3tools/client-runtime/state/asks";
 import type { CaptainEntry } from "@t3tools/client-runtime/state/captains";
+import {
+  type Answered,
+  type BoxMode,
+  settledBoxMode,
+} from "@t3tools/client-runtime/state/need-queue";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import {
@@ -31,10 +37,8 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import { AskBox, type AskBoxHandle, AskQuestion, Exchange, Said, Words } from "./AskChat";
 import { CaptainPill } from "./CaptainChat";
-import { placeAnswers } from "./captainRows";
+import { newestAnswers } from "./captainRows";
 import { useCaptainOfChat } from "./captainsState";
-import type { Answered } from "./needMemory";
-import { type Ask, isAnswerable } from "./useAsk";
 import { useNeedQueue } from "./useNeedQueue";
 
 interface CaptainAsk {
@@ -111,30 +115,23 @@ export function CaptainAskProvider(props: {
   const isWriting = queue.box !== null && queue.box.words !== "";
   const composerHeld = composerEdits || (composerAsks && !isWriting);
   const field = useRef<AskBoxHandle>(null);
-  const [boxes, setBoxes] = useState<Readonly<Record<string, "answer" | "message" | undefined>>>(
-    {},
-  );
+  const [boxes, setBoxes] = useState<Readonly<Record<string, BoxMode>>>({});
   const mode = boxes[here];
-  const setMode = (next: "answer" | "message" | undefined, place = here) =>
+  const setMode = (next: BoxMode, place = here) =>
     setBoxes((all) => (all[place] === next ? all : { ...all, [place]: next }));
   const asks = ask !== null;
   const answerable = ask !== null && isAnswerable(ask);
   const answering = answerable && mode === "answer";
 
-  // A first question takes the box only while the user has nothing in it, so that no word or
-  // recording goes elsewhere than where it began.
   const settle = useStableCallback(
     (place: string, now: { asks: boolean; answerable: boolean; held: boolean }) => {
-      if (!now.asks) return setMode(undefined, place);
-      if (now.held) return setMode("message", place);
-      if (!now.answerable || mode !== undefined) return;
       const composer = composerRef.current;
-      const inUse =
+      const inUse = () =>
         messageOf(draftTarget) !== "" ||
         composer?.isVoiceInputActive() === true ||
         composer?.hasPendingAttachments() === true ||
         composer?.isModelPickerOpen() === true;
-      setMode(inUse ? "message" : "answer", place);
+      setMode(settledBoxMode(mode, { ...now, inUse }), place);
     },
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- decides before paint whose the message box is, which the composer's imperative state has a say in
@@ -197,7 +194,7 @@ export function CaptainChatEnd({ rows }: { rows: ReadonlyArray<MessagesTimelineR
   const chat = use(CaptainAskContext);
   const answered = use(AnsweredContext);
   if (chat === null || answered === null) return null;
-  const { newest } = placeAnswers(rows, answered);
+  const newest = newestAnswers(rows, answered);
   const { ask, box, entry } = chat;
   const by = { name: entry.captain.name, face: entry.captain.face };
   const isSilent = rows.length === 0 && newest.length === 0 && ask === null && !chat.allPutOff;
@@ -217,6 +214,7 @@ export function CaptainChatEnd({ rows }: { rows: ReadonlyArray<MessagesTimelineR
           key={ask.askKey}
           ask={ask}
           box={box}
+          here={entry.key}
           onPick={(option) => {
             box.pick(option);
             // Enter then sends it.

@@ -4,13 +4,17 @@ import {
   type CaptainRowRole,
   type CaptainText,
 } from "@t3tools/client-runtime/state/captain-rows";
+import { type Answered, placeAnswers } from "@t3tools/client-runtime/state/need-queue";
 import {
   LIVE_ACTIVITY_ROW_ID,
   type ThreadFeedLatestRun,
   type ThreadFeedMessage,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 
-import type { PendingThreadFeedEntry } from "../../features/threads/pending-thread-feed";
+import type {
+  PendingThreadFeedEntry,
+  ThreadFeedRow,
+} from "../../features/threads/pending-thread-feed";
 
 type Row = PendingThreadFeedEntry;
 
@@ -76,9 +80,22 @@ function say(row: Row, text: CaptainText<Row, ThreadFeedMessage>): Row {
 
 const ANSWERING = new Set(["preparing", "starting", "running"]);
 
+const messageOf = (row: ThreadFeedRow) => (row.type === "message" ? row.message : null);
+
+/** What the user answered after everything the chat shows. */
+export const newestAnswers = (
+  rows: ReadonlyArray<ThreadFeedRow>,
+  answered: ReadonlyArray<Answered>,
+) => placeAnswers(rows, answered, messageOf).newest;
+
 export function captainFeedRows(
   rows: ReadonlyArray<Row>,
-  chat: { readonly latestRun: ThreadFeedLatestRun | null; readonly workingSince: string | null },
+  chat: {
+    readonly latestRun: ThreadFeedLatestRun | null;
+    readonly workingSince: string | null;
+    /** What the user answered in this chat; the answers go to whoever asked, so no row has them. */
+    readonly answered: ReadonlyArray<Answered>;
+  },
 ): ReadonlyArray<Row> {
   const { latestRun, workingSince } = chat;
   const kept = captainRows(rows, {
@@ -94,5 +111,11 @@ export function captainFeedRows(
       createdAt: workingSince,
       runId: latestRun?.runId ?? null,
     });
-  return kept;
+  const { above } = placeAnswers(kept, chat.answered, messageOf);
+  if (above.size === 0) return kept;
+  return kept.map((row) =>
+    row.type === "message" && above.has(row.id)
+      ? { ...row, answeredAbove: above.get(row.id) }
+      : row,
+  );
 }

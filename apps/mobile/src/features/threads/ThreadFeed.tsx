@@ -346,6 +346,7 @@ import {
   useCaptainFeed,
   useShowsActions,
 } from "../../fork/captains/CaptainFeed";
+import { CaptainChatEnd, useAnsweredHere, useCaptainScreen } from "../../fork/captains/CaptainAsk";
 import { captainChatToolCalls } from "@t3tools/client-runtime/state/captain-rows";
 import { captainFeedRows } from "../../fork/captains/captainFeedRows";
 import { useCaptainRecordOfChat } from "../../fork/captains/captainsState";
@@ -432,6 +433,11 @@ import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
 // iOS interactive dismissal starts only once the finger reaches the keyboard, below the floating
 // composer, so a drag toward older messages dismisses it explicitly.
 const KEYBOARD_DISMISS_DRAG_DISTANCE = 16;
+/** Fork: a captain's question stands in the footer, so the end is followed as that grows. */
+const CAPTAIN_FEED_MAINTAIN_SCROLL_AT_END = {
+  ...THREAD_FEED_MAINTAIN_SCROLL_AT_END,
+  on: { ...THREAD_FEED_MAINTAIN_SCROLL_AT_END.on, footerLayout: true },
+} as const;
 
 const linkedThreadEnvironmentIds = (markdown: string, environmentId: EnvironmentId) =>
   hasThreadLinks(markdown)
@@ -4500,6 +4506,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [appendPendingTurn] = useState(createPendingTurnAppender);
   // Fork: a captain's chat shows texts, not the work behind them (fork/captains).
   const isCaptainChat = useCaptainRecordOfChat(props.detailRef) !== null;
+  const answered = useAnsweredHere();
+  const captainScreen = useCaptainScreen();
   const { presentation: basePresentedFeed, failedRunIds } = useThreadFeedPresentation(
     props,
     expandedTurnIds,
@@ -4517,6 +4525,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             ? captainFeedRows(basePresentedFeed, {
                 latestRun: props.latestRun,
                 workingSince: props.activeWorkStartedAt,
+                answered: answered ?? [],
               })
             : basePresentedFeed,
           { zen: isCaptainChat || props.toolCallVisibility === "zen" },
@@ -4529,6 +4538,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       appendPendingTurn,
       basePresentedFeed,
       isCaptainChat,
+      answered,
       props.latestRun,
       props.activeWorkStartedAt,
       props.toolCallVisibility,
@@ -5428,7 +5438,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             // A send with the keyboard open scrolls to the end once the keyboard has closed; following
             // the new row while it closes jumps the feed against the keyboard.
             maintainScrollAtEnd={
-              jumpReady || props.sendingWithKeyboard ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END
+              jumpReady || props.sendingWithKeyboard
+                ? false
+                : captainScreen.followsEnd
+                  ? CAPTAIN_FEED_MAINTAIN_SCROLL_AT_END
+                  : THREAD_FEED_MAINTAIN_SCROLL_AT_END
             }
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
             maintainVisibleContentPosition
@@ -5523,6 +5537,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               props.pendingHandoff ||
               props.statusLines?.length ||
               gapSeamsByRow.has(null) ||
+              answered !== null ||
               props.footer ? (
                 <>
                   {gapControls(null)}
@@ -5539,6 +5554,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                     <ThreadStatusLine key={line.key} line={line} iconColor={iconSubtleColor} />
                   ))}
                   {props.footer}
+                  {/* Fork: a captain's open question (fork/captains). */}
+                  {answered !== null && props.contentPresentation.kind === "ready" ? (
+                    <CaptainChatEnd rows={presentedFeed} />
+                  ) : null}
                 </>
               ) : null
             }
@@ -5551,6 +5570,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           />
         </View>
         {presentedFeed.length === 0 &&
+        answered === null &&
         !props.worktreeSetup &&
         props.activeWorkStartedAt === null &&
         props.contentPresentation.kind === "ready" ? (
