@@ -228,6 +228,15 @@ export function threadSupportsProviderHandoff(
   );
 }
 
+/** Compact forks always start a fresh portable session, never a native fork. */
+export function threadSupportsCompactFork(
+  projection: ProviderSessionSource | null | undefined,
+): boolean {
+  if (projection == null) return false;
+  const session = resolveThreadProviderSession(projection);
+  return session === null || session.capabilities.context.supportsFullThreadHandoff;
+}
+
 export function getUserQueuedThreadRuns(
   projection: Pick<Projection, "runs" | "messages">,
 ): ReadonlyArray<Run> {
@@ -328,6 +337,7 @@ export function canForkFromRun(run: Pick<Run, "status">): boolean {
 export function canForkProjectedAssistantItem(input: {
   readonly projectedItem: Projection["visibleTurnItems"][number];
   readonly capabilities?: OrchestrationV2ProviderCapabilities | undefined;
+  readonly contextMode?: "full" | "final_messages" | "without_tool_results";
 }): boolean {
   const item = input.projectedItem.item;
   if (item.type !== "assistant_message" || item.runId === null || item.status !== "completed") {
@@ -340,6 +350,8 @@ export function canForkProjectedAssistantItem(input: {
     return true;
   }
   const capabilities = input.capabilities;
+  if (input.contextMode !== undefined && input.contextMode !== "full")
+    return capabilities.context.supportsFullThreadHandoff;
   const canForkNatively =
     capabilities.threads.canForkThread &&
     capabilities.threads.canForkFromTurn &&

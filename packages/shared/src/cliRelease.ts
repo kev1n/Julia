@@ -43,12 +43,33 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
 }
 
 const CLI_RELEASE_DEFAULT_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;
+/** Fork: `T3CODE_FORK_RELEASE_BASE_URL` at build time (apps/server/vite.config.ts); unset in other bundles. */
+declare const __T3CODE_BUILD_FORK_RELEASE_BASE_URL__: string | undefined;
 
-export function cliReleaseDownloadBaseUrl(
-  version: string,
-  baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
-): string {
-  return `${(baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL).replace(/\/+$/, "")}/v${version}`;
+/**
+ * Fork: where this fork's builds publish their archives, under the exact version. Read at call
+ * time so tests can stub the build value. Empty: this build has no fork release host.
+ */
+function forkReleaseBaseUrl(): string {
+  return typeof __T3CODE_BUILD_FORK_RELEASE_BASE_URL__ === "undefined"
+    ? ""
+    : __T3CODE_BUILD_FORK_RELEASE_BASE_URL__.trim().replace(/\/+$/, "");
+}
+
+/** Fork: whether a version is a fork build: build metadata `+<label>.<sha>`, which upstream never sets. */
+export const isForkBuild = (version: string): boolean =>
+  /\+[0-9A-Za-z-]+\.[0-9a-f]+$/.test(version);
+
+/** Location of a release's archives and checksums, honoring explicit mirrors. */
+export function cliReleaseDownloadBaseUrl(version: string, baseUrl?: string | undefined): string {
+  const mirror = baseUrl?.trim();
+  // A fork build is published at the fork release host under the exact version, not upstream's
+  // v<version> release tags. Explicit mirrors still take priority.
+  const forkBase = forkReleaseBaseUrl();
+  if (!mirror && forkBase !== "" && isForkBuild(version)) {
+    return `${forkBase}/${version}`;
+  }
+  return `${(mirror || CLI_RELEASE_DEFAULT_BASE_URL).replace(/\/+$/, "")}/v${version}`;
 }
 
 /** `segments` added to `baseUrl`'s path, keeping its query, such as a signed mirror URL's token. */
@@ -62,9 +83,15 @@ export function releaseAssetUrl(baseUrl: string, ...segments: ReadonlyArray<stri
 export function cliReleaseAssetUrl(
   version: string,
   fileName: string,
-  baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
+  baseUrl?: string | undefined,
 ): string {
-  return releaseAssetUrl(baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL, `v${version}`, fileName);
+  const mirror = baseUrl?.trim();
+  // Fork: without a mirror, a fork build's files sit at the fork release host.
+  const forkBase = mirror ? "" : forkReleaseBaseUrl();
+  if (forkBase !== "" && isForkBuild(version)) {
+    return `${cliReleaseDownloadBaseUrl(version)}/${fileName}`;
+  }
+  return releaseAssetUrl(mirror || CLI_RELEASE_DEFAULT_BASE_URL, `v${version}`, fileName);
 }
 
 export function parseChecksums(text: string): ReadonlyMap<string, string> {

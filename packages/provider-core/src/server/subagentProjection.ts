@@ -68,6 +68,9 @@ export function makeSubagentChildThread(input: {
     launchedFrom: _launchedFrom,
     handoff: _handoff,
     group: _group,
+    // Fork: a captain is one thread and a job has one; who they start is neither (fork/captains).
+    captain: _captain,
+    crew: _crew,
     ...inherited
   } = input.parentThread;
   return {

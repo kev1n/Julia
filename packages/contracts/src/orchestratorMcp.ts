@@ -1,3 +1,6 @@
+import { Captain } from "./captain.ts";
+import { CrewMove } from "./crewBrief.ts";
+import { ThreadTag } from "./threadTags.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -38,6 +41,7 @@ import {
 import { secretRequestPageUrl } from "./secretRequest.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
+import { ThreadTriage } from "./threadTriage.ts";
 import {
   ThreadGroup,
   OrchestrationV2Actor,
@@ -156,6 +160,20 @@ export type OrchestratorMcpTarget = typeof OrchestratorMcpTarget.Type;
 export const OrchestratorMcpRuntimeMode = Schema.Union([Schema.Literal("inherit"), RuntimeMode]);
 export type OrchestratorMcpRuntimeMode = typeof OrchestratorMcpRuntimeMode.Type;
 
+/**
+ * Fork: a delegated task runs unattended, so it never takes a mode that
+ * stops to ask for approval. Its prompts would sit in a child thread nobody is
+ * watching (apps/server/src/mcp/OrchestratorMcpService.ts resolveDelegatedRuntimeMode).
+ */
+export const OrchestratorMcpDelegatedRuntimeMode = Schema.Literals([
+  "inherit",
+  "auto",
+  "full-access",
+]).annotate({
+  description:
+    "Delegated tasks never run in approval-required or auto-accept-edits; a parent in either mode cannot delegate.",
+});
+
 export const OrchestratorMcpInteractionMode = Schema.Union([
   Schema.Literal("inherit"),
   ProviderInteractionMode,
@@ -217,13 +235,15 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
     description: "Mode 'wait' only. At most 45 s. A timeout does not cancel the child.",
   }),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
-  runtimeMode: Schema.optional(
-    OrchestratorMcpRuntimeMode.annotate({
+  runtimeMode: Schema.optional(OrchestratorMcpDelegatedRuntimeMode),
+  interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
+  /** Fork: run the child on another fleet machine (apps/server/src/fork/fleet/remoteTasks.ts). */
+  machine: Schema.optional(
+    TrimmedNonEmptyString.annotate({
       description:
-        "Omit unless the user asks for a supervised child. Narrow modes pause for human approval, not read-only. Above yours is rejected.",
+        'Machine to run the child on: "auto", or a label or environmentId from t3_fleet_list coverage. "auto" picks a machine with headroom and starts the child from this checkout\'s exact code, uncommitted edits included; its work comes back as a ref here. The child is still a subagent of this thread there. Omit to run on this machine.',
     }),
   ),
-  interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
 });
 export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;
 
@@ -334,6 +354,19 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
     description: "True only on the timed-out wait call. The child keeps running.",
   }),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
+  /** Fork: set when the child runs on another fleet machine. */
+  machine: Schema.optional(Schema.String),
+  /** Fork: a fleet child's branch on its machine, once its first run ended. */
+  branch: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Fork: that branch's tip. */
+  head: Schema.optional(Schema.String),
+  /** Fork: a commit on top of `head` with the child's uncommitted work, only when it left some. */
+  snapshotHead: Schema.optional(Schema.String),
+  /**
+   * Fork: the ref here holding the child's work (`snapshotHead`, else `head`), fetched before
+   * this result was marked delivered; `git log` it from this checkout.
+   */
+  ref: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
 
@@ -504,6 +537,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   /** Absent from linked environments that predate it. */
   pinned: Schema.optional(Schema.Boolean),
   group: Schema.optional(ThreadGroup),
+  /** Its agent's catalog (fork). Absent until recorded. */
+  triage: Schema.optional(ThreadTriage),
   /** Absent from linked environments that predate it. */
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Absent from linked environments that predate it. */
@@ -519,6 +554,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   /** Set on archived threads only. */
   archivedAt: Schema.optional(IsoDateTime),
   itemCount: NonNegativeInt,
+  /** Fork: threads with the same number are chat tabs of one thread. Absent when it has one tab. */
+  tabGroup: Schema.optional(PositiveInt),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -575,6 +612,17 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
 });
 export type OrchestratorMcpThreadReadInput = typeof OrchestratorMcpThreadReadInput.Type;
 
+/** Fork: a chat tab of a thread that has several. Each tab is a thread of its own. */
+export const OrchestratorMcpThreadTab = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  status: OrchestratorMcpThreadStatus,
+  /** Its last message to the agent, or its creation. */
+  lastUsedAt: IsoDateTime,
+  closed: Schema.optional(Schema.Literal(true)),
+});
+export type OrchestratorMcpThreadTab = typeof OrchestratorMcpThreadTab.Type;
+
 export const OrchestratorMcpThreadDetail = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
@@ -617,10 +665,14 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   /** Absent from linked environments that predate it. */
   pinned: Schema.optional(Schema.Boolean),
   group: Schema.optional(ThreadGroup),
+  /** Its agent's catalog (fork). Absent until recorded. */
+  triage: Schema.optional(ThreadTriage),
   /** Absent from linked environments that predate it. */
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Absent from linked environments that predate it. */
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestratorMcpThreadBackgroundTask)),
+  /** Fork: every chat tab, this one included, last used first; on the first page of a thread with several. */
+  tabs: Schema.optional(Schema.Array(OrchestratorMcpThreadTab)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -795,6 +847,8 @@ export const OrchestratorMcpThreadInterruptInput = Schema.Struct({
    * watches and stop every task it delegated. `runId` is then not used.
    */
   stop: Schema.optional(Schema.Boolean),
+  /** Stop only the main agent; its running subagents keep working and report back. */
+  keepSubagents: Schema.optional(Schema.Boolean),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpThreadInterruptInput = typeof OrchestratorMcpThreadInterruptInput.Type;
@@ -883,6 +937,11 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
       orderKey: Schema.NullOr(TrimmedNonEmptyString),
     }),
   ),
+  /** The rules the thread keeps where it lands, such as `claude-only` (fork). */
+  tags: Schema.optional(Schema.Array(ThreadTag)),
+  /** The thread stays the captain, or keeps the crew job, that it was (fork, captain.ts). */
+  captain: Schema.optional(Captain),
+  crew: Schema.optional(CrewMove),
   /** Where the conversation comes from; with `handoffId`, this names the import. */
   source: Schema.Struct({
     environmentId: EnvironmentId,
@@ -1304,6 +1363,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "provider_unavailable",
       "model_unavailable",
       "runtime_mode_escalation_denied",
+      "runtime_mode_requires_approval",
       "interaction_mode_escalation_denied",
       "task_not_found",
       "task_not_cancellable",

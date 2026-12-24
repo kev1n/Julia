@@ -384,7 +384,8 @@ type AskedRequest =
   | { readonly type: "form"; readonly form: NativeForm };
 
 type TurnTerminal =
-  | { readonly status: "completed" | "interrupted" }
+  | { readonly status: "completed"; readonly localCommand?: true }
+  | { readonly status: "interrupted" }
   | { readonly status: "failed"; readonly failure: ReturnType<typeof makeProviderFailure> };
 
 interface ExecutionMarker {
@@ -3054,7 +3055,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 ? {}
                 : { retry: turn.retry.retry, retryStartedAt: turn.retry.startedAt }),
             }
-          : { ...base, status: terminal.status, failure: null },
+          : {
+              ...base,
+              status: terminal.status,
+              failure: null,
+              ...(terminal.status === "completed" && terminal.localCommand
+                ? { localCommand: true as const }
+                : {}),
+            },
       );
       // Cold servers list models lazily; refresh unknown windows off-stream for the next turn.
       if (window === undefined && !waitedForModels && threadDisposition === "reusable") {
@@ -5984,7 +5992,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const index = state.wakes.findIndex(
             (held) => held.messageId === turnInput.message.messageId,
           );
-          if (index < 0) return yield* finishTurn(state, { status: "completed" });
+          if (index < 0)
+            return yield* finishTurn(state, { status: "completed", localCommand: true });
           // Continuations cannot reorder; earlier wakes stranded by cancel or failed dispatch would pin the session.
           discardWakes(state, state.wakes.splice(0, index));
           yield* Effect.forkIn(stopStrays(state), sessionScope);
@@ -6122,7 +6131,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
       const finishControl = lock.withPermit(
         Effect.suspend(() =>
-          state.active === turn ? finishTurn(state, { status: "completed" }) : Effect.void,
+          state.active === turn
+            ? finishTurn(state, { status: "completed", localCommand: true })
+            : Effect.void,
         ),
       );
       const text = turnInput.message.text.trim();
@@ -6253,9 +6264,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* lock.withPermit(
             Effect.suspend(() =>
               idle()
-                ? endExecution(state, turn, {
-                    status: turn.interrupted ? "interrupted" : "completed",
-                  })
+                ? endExecution(
+                    state,
+                    turn,
+                    turn.interrupted
+                      ? { status: "interrupted" }
+                      : { status: "completed", localCommand: true },
+                  )
                 : Effect.void,
             ),
           );

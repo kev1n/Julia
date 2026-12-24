@@ -31,6 +31,8 @@ Ordinary coding tasks need no T3 tools.
       ? `Subagents: use your native tool for a child on your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model (native types too), user-asked settings, children past native slots, a separate checkout (\`isolation:"worktree"\`), or when named. Background agent: \`delegate_task\`, never a background \`Agent\`. Send async \`delegate_task\`s before any blocking \`Agent\`.`
       : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
   } Workflow only when asked.
+- Builds, tests, gates, dev servers and screenshots: \`delegate_task\` with \`machine:"auto"\`. It runs on a machine with headroom, from your exact code (uncommitted edits included), wakes you like a local child, and names the ref with its work. Light work: native subagents.
+- A named fleet machine (labels from \`t3_fleet_list\`): \`machine\` with its label, only when the user names one or the task needs that machine; \`orchestrator_capabilities\` with the same \`machine\` lists its models. It starts from the base branch without your uncommitted or unpushed work, so its task must stand alone.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
 - Reviews and re-checks: a new \`delegate_task\` by default, with original brief, prior findings and objections.
 - User wants to keep working with a reviewer: \`t3_thread_send\` to the delegate's thread even after it ends. Native: the provider's follow-up tool, if any.
@@ -38,8 +40,9 @@ Ordinary coding tasks need no T3 tools.
 - Fix small findings yourself. Asked for fewer delegates or none: \`task_cancel\` the extras, no replacements.
 - Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
 - Subagent or child: do the work yourself. No subagents unless your task says to.`,
-  `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
+  `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread or for independent work whose outcome nobody needs. They never notify you, nor do threads messaged with \`t3_fleet_thread_send\`; when you need the outcome, use a helper or \`delegate_task\`. Many threads: \`t3_thread_launch\`. A worktree of a remote branch may start on another machine: its message must stand alone, no local paths; this machine's \`environmentId\` keeps it here. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
 - Given a thread id, \`t3_thread_read\` it before you answer about it. To look back past a compaction, \`t3_thread_read\` this thread (id: \`t3_thread_list\`), never a transcript file, even if the summary names it. Asked to settle a thread, this one too: \`t3_thread_organize\`.
+- First turn of a top-level thread: call \`t3_thread_triage\`. End each of its turns with one line per open ask, \`Needs you (<kind>): <sentence that makes sense on its own>\`, else \`Nothing needed from you.\` T3 then moves it to \`waiting_on_user\` or \`done\`; call the tool again only for \`shipping\` or \`waiting\` (you check back later). Kinds: money, message (to outsiders), customer data, public, production setting, taste, choice, only you. None fits: decide, do it, say so. Never as a subagent or delegated child.
 - Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.
 - Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.
 - In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
@@ -175,12 +178,18 @@ function isT3RuntimeBlock(text: string): boolean {
   );
   if (rest === null) return false;
   const feedback = FEEDBACK_LINES.find((line) => rest.startsWith(line)) ?? "";
+  const end = skipSection(
+    rest.slice(feedback.length).trimStart(),
+    "<workspace_folders>",
+    "</workspace_folders>",
+  );
+  // Fork: a captain's or its crew's part comes last (ProviderAdapter.ts, `crewInstructions`).
   return (
-    skipSection(
-      rest.slice(feedback.length).trimStart(),
-      "<workspace_folders>",
-      "</workspace_folders>",
-    ) === ""
+    end !== null &&
+    [
+      ["<captain>", "</captain>"],
+      ["<crew>", "</crew>"],
+    ].some(([open, close]) => skipSection(end, open!, close!) === "")
   );
 }
 

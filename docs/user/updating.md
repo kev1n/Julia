@@ -2,6 +2,8 @@
 
 T3 Code clients and servers can run on different machines and must share a compatible orchestration protocol. When a server or provider is behind, the sidebar update button and **Settings → Environments** handle updates.
 
+When a server is behind your web or desktop app, choose **Review** in the update notice to see the affected machines and update them. **Update all** starts updates together for connected machines that support remote updates; machines that need a manual update keep their individual instructions.
+
 ## Update everything at once
 
 On a machine that is always on (up about 22 hours a day for two of the last three days), the desktop app and the T3 Code background service download updates for their current track in advance. On other machines, such as laptops and new installs, updates download when you choose to update. Preparing an update leaves the app and server running. Choose when to install it, since restarting can interrupt work. Nightly builds can download several times a day. The desktop app also waits for you when Windows or NetworkManager marks the connection as metered.

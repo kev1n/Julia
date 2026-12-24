@@ -1172,11 +1172,13 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   the title and all of them in their hover card (`fork/threadTriage/AskLine.tsx`); `Sidebar.tsx`
   decides which rows ask, and `Sidebar.logic.ts` keeps it on the list item, since the row is a line
   taller.
-- `apps/mobile/src/features/threads/threadList.ts`: stage order and `list-stage` headings;
-  `useThreadList.ts`, `apps/mobile/src/features/home/useThreadListActions.ts`: moves within one
+- `packages/client-runtime/src/state/threadListLayout.ts`: the phone's list builder keeps open
+  threads in stage order, puts each chat-tab strip on one row (`tabs`), sets `asks` and
+  `stageHeadings` (`threadTriageOrder.ts`); `apps/mobile/src/features/threads/threadList.ts` turns
+  those into `list-stage` rows; `useThreadList.ts`, `apps/mobile/src/features/home/useThreadListActions.ts`: moves within one
   rank; `threadSidebarGroups.ts`: stage headings inside each project; `ThreadNavigationSidebar.tsx`,
   `apps/mobile/src/features/home/HomeScreen.tsx`: draw the headings and collapse stage groups.
-  `threadList.ts`: what a row asks, passed on by both screens to `thread-list-items.tsx`, which
+  `threadListLayout.ts`: what a row asks, passed on by both screens to `thread-list-items.tsx`, which
   draws `apps/mobile/src/fork/ThreadAskLine.tsx` under the title.
 - `apps/web/src/components/Sidebar.tsx`: rows memoized again, a sortable context that holds an idle
   strategy between drags, the row layout from its own hook, a stable rename handler, and the open

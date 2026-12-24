@@ -12,6 +12,9 @@ export const ThreadTag = TrimmedNonEmptyString.check(
 );
 export type ThreadTag = typeof ThreadTag.Type;
 
+/** Fork: keeps a thread's text from every model but Claude (`apps/server/src/fork/claudeOnly.ts`). */
+export const CLAUDE_ONLY_TAG = "claude-only";
+
 /** Tags read back from storage or a peer. Lenient so a later tag rule never fails a whole thread. */
 export const StoredThreadTags = Schema.Array(Schema.String).pipe(
   Schema.catchDecoding(() => Effect.succeedSome([])),

@@ -5,59 +5,14 @@
  * `@t3tools/client-runtime/state/thread-triage-order`, shared with the web sidebar.
  */
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { ThreadListProjectFolder } from "@t3tools/client-runtime/state/thread-list";
 import {
   stageHeadings,
   stripTriageOf,
-  threadTriageGroup,
   threadTriageRank,
   type ThreadTriageGroup,
-  type TriageOf,
 } from "@t3tools/client-runtime/state/thread-triage-order";
 
-export interface ThreadListStageHeading {
-  /** The list index of the stage's first row. */
-  readonly index: number;
-  readonly stage: ThreadTriageGroup;
-  /** The project folder it heads a stage of; absent in the open list without folders. */
-  readonly folderKey?: string;
-}
-
 type Row = { readonly thread: EnvironmentThreadShell };
-
-/** Headings for the open rows `items[start, end)`, which are in stage order. */
-export function threadListStageHeadings(
-  items: ReadonlyArray<Row>,
-  start: number,
-  end: number,
-  triageOf: TriageOf<EnvironmentThreadShell>,
-  folderKey?: string,
-): ThreadListStageHeading[] {
-  return stageHeadings(items.slice(start, end), (row) =>
-    threadTriageGroup(triageOf(row.thread)),
-  ).map((heading) => ({
-    index: start + heading.index,
-    stage: heading.group,
-    ...(folderKey === undefined ? {} : { folderKey }),
-  }));
-}
-
-/** Folder mode: each project folder's shown rows by stage. */
-export function folderStageHeadings(
-  items: ReadonlyArray<Row>,
-  folders: ReadonlyArray<ThreadListProjectFolder>,
-  triageOf: TriageOf<EnvironmentThreadShell>,
-): ThreadListStageHeading[] {
-  return folders.flatMap((folder) =>
-    threadListStageHeadings(
-      items,
-      folder.startIndex,
-      folder.startIndex + folder.rowCount,
-      triageOf,
-      folder.key,
-    ),
-  );
-}
 
 /** Inserts each heading before its first row, above a thread group heading that starts there. */
 export function withStageHeadings<Item extends { readonly type: string; readonly key: string }>(

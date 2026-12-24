@@ -217,7 +217,15 @@
     "./threadFindBlockTags": "./src/threadFindBlockTags.ts",
     "./assistantInsights": "./src/assistantInsights.ts",
     "./hostRequest": "./src/hostRequest.ts",
-    "./turnFoldReplies": "./src/turnFoldReplies.ts"
+    "./turnFoldReplies": "./src/turnFoldReplies.ts",
+    "./finalMessageHistory": "./src/finalMessageHistory.ts",
+    "./automaticPrompts": "./src/automaticPrompts.ts",
+    "./closingLine": "./src/closingLine.ts",
+    "./chatStrip": "./src/chatStrip.ts",
+    "./accountChoice": "./src/accountChoice.ts",
+    "./machineChoice": "./src/machineChoice.ts",
+    "./forkTelemetry": "./src/forkTelemetry.ts",
+    "./machineCardsCopy": "./src/machineCardsCopy.ts"
   },
   "dependencies": {
     "@noble/curves": "catalog:",

@@ -7,6 +7,7 @@ import {
   toSortableTimestamp,
 } from "./threadSort.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
+import { waitingAsks } from "./threadTriageOrder.ts";
 
 type WorkingThreadInput = Pick<
   EnvironmentThreadShell,
@@ -19,6 +20,7 @@ type WorkingThreadInput = Pick<
   | "latestRun"
   | "runtime"
   | "remoteWorking"
+  | "triage"
 >;
 
 export function isThreadWorking(thread: WorkingThreadInput): boolean {
@@ -30,6 +32,8 @@ export function isThreadWorking(thread: WorkingThreadInput): boolean {
 export function isThreadRunWorking(thread: WorkingThreadInput): boolean {
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return false;
   if (thread.pendingSubagentRequest != null) return false;
+  // Fork: what it asks needs the user, whatever work goes on (threadTriageOrder.ts).
+  if (waitingAsks(thread.triage)) return false;
   if (thread.remoteWorking) return true;
   if (!threadRuntimeIsActive(thread.runtime) && thread.runtime?.status !== "idle") return false;
   const run = thread.latestRun;
@@ -76,7 +80,7 @@ const ORDER_CLOCK_SKEW_MS = 60_000;
 // Shells are immutable, so an unchanged row keeps its key while others stream updates.
 const inboxKeys = new WeakMap<InboxThreadInput, { at: number | undefined; key: string }>();
 
-function inboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: number): string {
+export function inboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: number): string {
   const cached = inboxKeys.get(thread);
   if (cached !== undefined && cached.at === observedReturnAt) return cached.key;
   const key = computeInboxThreadSortKey(thread, observedReturnAt);

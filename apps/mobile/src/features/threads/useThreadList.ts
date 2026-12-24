@@ -11,7 +11,6 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import {
   buildThreadListItems,
-  buildThreadListRowItems,
   getThreadListOrderedSection,
   resolveOlderSettledScopes,
   threadListInboxReturns,
@@ -29,7 +28,7 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
-import { resolveThreadListSnoozePresetsByEnvironment } from "./threadList";
+import { buildThreadListRowItems, resolveThreadListSnoozePresetsByEnvironment } from "./threadList";
 import { computeThreadMoveAvailability } from "./threadOrder";
 import { triageRankKey } from "../../fork/threadListStages";
 

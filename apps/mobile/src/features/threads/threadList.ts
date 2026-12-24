@@ -1,5 +1,8 @@
 import {
+  buildThreadListRowItems as buildSharedThreadListRowItems,
   THREAD_LIST_SETTLED_PAGE_COUNT,
+  threadListRowsAreEqual as sharedThreadListRowsAreEqual,
+  type ThreadListLayout,
   type ThreadListRowItem as SharedThreadListRowItem,
   type ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -14,6 +17,12 @@ import { mSource, msg, part as gtPart, plural } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
+import { stageCollapseKey, withStageHeadings } from "../../fork/threadListStages";
+
+export {
+  buildThreadListItems,
+  getThreadListOrderedSection,
+} from "@t3tools/client-runtime/state/thread-list";
 
 /** Fork: a stage's heading in the open threads (fork/threadListStages.ts). */
 export interface ThreadListStageListItem {
@@ -39,6 +48,47 @@ export function isThreadListRowItem(value: { readonly type: string }): value is 
     value.type === "list-snoozed-shelf" ||
     value.type === "list-settled-shelf"
   );
+}
+
+/** Fork: the shared rows with a heading before each open stage's first row. */
+export function buildThreadListRowItems(
+  input: Parameters<typeof buildSharedThreadListRowItems<PendingNewTask>>[0] & {
+    readonly stageHeadings?: ThreadListLayout["stageHeadings"];
+  },
+): ThreadListRowItem[] {
+  const rows: ThreadListRowItem[] = buildSharedThreadListRowItems(input);
+  const headingByRowKey = new Map<string, ThreadListRowItem>(
+    (input.stageHeadings ?? []).flatMap((heading) => {
+      const thread = input.items[heading.index]?.thread;
+      if (!thread) return [];
+      const stageRow: ThreadListStageListItem = {
+        type: "list-stage",
+        key: `list-stage:${heading.folderKey ?? ""}:${heading.stage}`,
+        stage: heading.stage,
+        ...(heading.folderKey === undefined
+          ? {}
+          : { collapseKey: stageCollapseKey(`active:${heading.folderKey}`, heading.stage) }),
+      };
+      return [[`list-thread:${thread.environmentId}:${thread.id}`, stageRow] as const];
+    }),
+  );
+  return withStageHeadings(rows, headingByRowKey);
+}
+
+export function threadListRowsAreEqual(
+  previous: ThreadListRowItem,
+  item: ThreadListRowItem,
+): boolean {
+  if (previous.type === "list-stage" || item.type === "list-stage") {
+    return (
+      previous.type === "list-stage" &&
+      item.type === "list-stage" &&
+      previous.stage === item.stage &&
+      previous.collapseKey === item.collapseKey &&
+      previous.expanded === item.expanded
+    );
+  }
+  return sharedThreadListRowsAreEqual(previous, item);
 }
 
 export function resolveThreadListSnoozePresetsByEnvironment(

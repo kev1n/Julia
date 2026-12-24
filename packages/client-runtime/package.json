@@ -305,7 +305,21 @@
     "./composer-editor/inline-context-references": "./src/composerEditor/inlineContextReferences.ts",
     "./composer-editor/selection": "./src/composerEditor/selection.ts",
     "./composer-editor/attachment-insertion": "./src/composerEditor/attachmentInsertion.ts",
-    "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts"
+    "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts",
+    "./context-window": "./src/contextWindow.ts",
+    "./state/workspace-chat-sessions": "./src/state/workspaceChatSessions.ts",
+    "./state/captains": "./src/state/captains.ts",
+    "./state/asks": "./src/state/asks.ts",
+    "./state/need-queue": "./src/state/needQueue.ts",
+    "./state/ask-options": "./src/state/askOptions.ts",
+    "./state/ask-drafts": "./src/state/askDrafts.ts",
+    "./state/captain-rows": "./src/state/captainRows.ts",
+    "./state/crew-reports": "./src/state/crewReports.ts",
+    "./state/needs-you": "./src/state/needsYou.ts",
+    "./state/fork-asks": "./src/state/forkAsks.ts",
+    "./state/fork-pages": "./src/state/forkPages.ts",
+    "./state/thread-triage-order": "./src/state/threadTriageOrder.ts",
+    "./state/subagent-thread-list": "./src/state/subagentThreadList.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

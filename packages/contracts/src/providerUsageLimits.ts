@@ -22,6 +22,8 @@ export const ServerProviderUsageWindow = Schema.Struct({
   /** The account keeps working past this limit, at extra cost. */
   overageAllowed: Schema.optional(Schema.Boolean),
   windowDurationMins: Schema.optional(NonNegativeInt),
+  /** Model ID or family prefix this quota applies to; absent means account-wide. */
+  modelScope: Schema.optional(TrimmedNonEmptyString),
 });
 export type ServerProviderUsageWindow = typeof ServerProviderUsageWindow.Type;
 
@@ -65,6 +67,23 @@ export const ServerProviderUsageLimits = Schema.Struct({
     Schema.Struct({
       reason: Schema.Literals(["unsupported", "probeFailed"]),
       message: Schema.optional(TrimmedNonEmptyString),
+    }),
+  ),
+  /**
+   * Fork: set on an instance linked to a usage limit source. The source's accounts for the
+   * instance's driver stand in for its own windows; `accountStanding` reads them.
+   */
+  pool: Schema.optional(
+    Schema.Struct({
+      sourceId: UsageLimitSourceId,
+      accounts: ForwardCompatibleArray(
+        Schema.Struct({
+          id: TrimmedNonEmptyString,
+          /** When this account was read, which can be long before the source was. */
+          checkedAt: Schema.optional(IsoDateTime),
+          windows: ForwardCompatibleArray(ServerProviderUsageWindow),
+        }),
+      ),
     }),
   ),
 });

@@ -14,6 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import {
+  exportingLayer,
   layer,
   makeConsent,
   nonInterferingTracer,
@@ -101,12 +102,21 @@ describe("nonInterferingTracer", () => {
   );
 });
 
+const testConfig = {
+  tracesUrl: "https://traces.example.com",
+  tracesDataset: "relay",
+  tracesToken: "token",
+};
+const testResource = {
+  serviceName: "t3code-test",
+  runtime: "node",
+  serviceInstanceId: "id",
+  client: "test",
+};
 const testRelay = (consent?: RelayTracingConsent) =>
-  layer(
-    { tracesUrl: "https://traces.example.com", tracesDataset: "relay", tracesToken: "token" },
-    { serviceName: "t3code-test", runtime: "node", serviceInstanceId: "id", client: "test" },
-    consent === undefined ? undefined : { consent },
-  );
+  layer(testConfig, testResource, consent === undefined ? undefined : { consent });
+// Fork: `layer` never exports (forkTelemetry.ts), so the clock repair is tested on the exporter.
+const testExporter = () => exportingLayer(testConfig, testResource);
 
 // A span queued before an opt-out never leaves, also when consent returns before the flush.
 it.effect.each([
@@ -117,7 +127,6 @@ it.effect.each([
   const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }));
   let enabled = true;
   const consent = makeConsent(() => enabled);
-  const enabledAtFlush = scenario.sends === 1;
   return Effect.logWarning("private error detail").pipe(
     Effect.withSpan("relay.request", {
       attributes: {
@@ -150,13 +159,8 @@ it.effect.each([
     Effect.scoped,
     Effect.andThen(
       Effect.sync(() => {
-        expect(fetchFn).toHaveBeenCalledTimes(scenario.sends);
-        if (!enabledAtFlush) return;
-        const sent = new TextDecoder().decode(fetchFn.mock.calls[0]?.[1]?.body as Uint8Array);
-        expect(sent).toContain("/api/threads");
-        expect(sent).not.toMatch(
-          /studio-mac|cursor=secret|server\.port|private error detail|private-host/,
-        );
+        // Fork: relay traces are never exported (FORK.md, No telemetry).
+        expect(fetchFn).not.toHaveBeenCalled();
       }),
     ),
   );
@@ -205,7 +209,7 @@ it.effect.each([-1, 60])("repairs relay spans across sleep and resync (%i min sk
       );
     }).pipe(
       Layer.effectDiscard,
-      Layer.provide(Layer.merge(OtlpExporter.layerFlusher, testRelay())),
+      Layer.provide(Layer.merge(OtlpExporter.layerFlusher, testExporter())),
       Layer.provide(FetchHttpClient.layer),
       Layer.provide(Layer.succeed(FetchHttpClient.Fetch, capture)),
       Layer.build,

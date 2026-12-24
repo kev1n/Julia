@@ -68,6 +68,19 @@ import {
   type ThreadListRowStatusInput,
   type ThreadListStatus,
 } from "./threadStatus.ts";
+import {
+  folderStageHeadings,
+  orderByThreadTriage,
+  stripTriageOf,
+  threadListStageHeadings,
+  waitingAsks,
+  type ThreadListStageHeading,
+} from "./threadTriageOrder.ts";
+import {
+  groupWorkspaceChatSessions,
+  sessionSortAnchor,
+  type WorkspaceChatSection,
+} from "./workspaceChatSessions.ts";
 
 /** A queued or drafted task listed above the threads; each app brings its own shape. */
 export interface ThreadListPendingTask {
@@ -462,12 +475,14 @@ export function getThreadListOrderedSection(input: {
       ? reconcilePendingThreadOrder(input.pendingOrder, ordered)
       : null;
   // Moves plan against the visible order, which keeps group members together.
-  return [
-    ...adjacentGroupMembers(
-      applyPendingThreadOrder(ordered, input.section, pending),
-      input.section !== "pinned",
-    ),
-  ];
+  const grouped = adjacentGroupMembers(
+    applyPendingThreadOrder(ordered, input.section, pending),
+    input.section !== "pinned",
+  );
+  // Fork: open threads list by stage, then urgency and importance (threadTriageOrder.ts).
+  return input.section === "active"
+    ? orderByThreadTriage(grouped, stripTriageOf(visible))
+    : [...grouped];
 }
 
 export type ThreadListVariant = "card" | "slim" | "folder";
@@ -796,6 +811,11 @@ export interface ThreadListItem {
   readonly pinned: boolean;
   readonly wokeAt: string | null;
   readonly isLast: boolean;
+  /** Fork: every chat tab in this row's strip, oldest first (`groupWorkspaceChatSessions`).
+      `thread` is the selected tab, else the most recently sent one. */
+  readonly tabs?: ReadonlyArray<EnvironmentThreadShell>;
+  /** Fork: what a row under "Waiting on you" asks, on a line under its title. */
+  readonly asks?: ReturnType<typeof waitingAsks>;
 }
 
 export interface ThreadListLayout {
@@ -816,6 +836,8 @@ export interface ThreadListLayout {
   readonly contentOnlyThreadKeys: ReadonlySet<string>;
   /** In list order. */
   readonly groupHeadings?: ReadonlyArray<ThreadListGroupHeadingPlacement>;
+  /** Fork: the open rows' stage headings, in list order. */
+  readonly stageHeadings?: ReadonlyArray<ThreadListStageHeading>;
 }
 
 export interface ThreadListGroupListItem {
@@ -998,6 +1020,8 @@ export function threadListRowsAreEqual<P extends ThreadListPendingTask>(
         previous.item.variant === item.item.variant &&
         previous.item.snoozed === item.item.snoozed &&
         previous.item.pinned === item.item.pinned &&
+        sameTabs(previous.item.tabs, item.item.tabs) &&
+        previous.item.asks === item.item.asks &&
         previous.item.wokeAt === item.item.wokeAt &&
         previous.snoozeWakeLabelText === item.snoozeWakeLabelText &&
         previous.timeLabel === item.timeLabel &&
@@ -1046,6 +1070,17 @@ export function threadListRowsAreEqual<P extends ThreadListPendingTask>(
         previous.disabled === item.disabled
       );
   }
+}
+
+/** Sessions are rebuilt every partition, so compare their tabs by element. */
+function sameTabs(
+  previous: ReadonlyArray<EnvironmentThreadShell> | undefined,
+  next: ReadonlyArray<EnvironmentThreadShell> | undefined,
+): boolean {
+  if (previous === undefined || next === undefined) return previous === next;
+  return (
+    previous.length === next.length && previous.every((thread, index) => thread === next[index])
+  );
 }
 
 // Shells are replaced on change, so a shell's status checks and parsed label time stay valid.
@@ -1306,7 +1341,7 @@ export function buildThreadListItems(input: {
   const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
   sortSettledThreadsReusingLast ??= createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
   sortSectionsReusingLast ??= createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
-  const partition = partitionThreadList({
+  const partitionInput = {
     threads: input.threads,
     now,
     environmentId: input.environmentId,
@@ -1317,16 +1352,79 @@ export function buildThreadListItems(input: {
     sortActiveBySend: projectFolders !== null,
     isWorking: input.isWorking,
     inboxReturnAt: input.inboxReturnAt,
+  };
+  const ungrouped = partitionThreadList({
+    ...partitionInput,
     sortSettled: sortSettledThreadsReusingLast,
     sortSections: sortSectionsReusingLast,
   });
+
+  // Fork: chat tabs sharing a strip are one row, as in the web sidebar. The session sits in
+  // its highest-priority tab's section and shows the selected tab, else the most recently sent.
+  const sectionByThread = new Map<EnvironmentThreadShell, WorkspaceChatSection>();
+  for (const [section, threads] of [
+    ["pinned", ungrouped.pinnedThreads],
+    ["active", ungrouped.activeThreads],
+    ["working", ungrouped.workingThreads],
+    ["snoozed", ungrouped.snoozedThreads],
+    ["settled", ungrouped.settledThreads],
+  ] as const) {
+    for (const thread of threads) sectionByThread.set(thread, section);
+  }
+  const selectedThread =
+    input.selectedThreadKey == null
+      ? undefined
+      : ungrouped.visibleThreads.find(
+          (thread) => `${thread.environmentId}:${thread.id}` === input.selectedThreadKey,
+        );
+  const sessionByThread = new Map(
+    groupWorkspaceChatSessions(
+      ungrouped.visibleThreads,
+      selectedThread
+        ? { environmentId: selectedThread.environmentId, threadId: selectedThread.id }
+        : null,
+      (thread) => sectionByThread.get(thread)!,
+    ).map((session) => [session.thread, session] as const),
+  );
+  const tabsOf = (thread: EnvironmentThreadShell) => sessionByThread.get(thread)?.chats ?? [thread];
+  // Switching tabs must not move a session, so each strip sorts by its anchor.
+  const shownBySortProxy = new Map<EnvironmentThreadShell, EnvironmentThreadShell>();
+  const sectionByProxy = new Map<EnvironmentThreadShell, WorkspaceChatSection>();
+  for (const thread of ungrouped.visibleThreads) {
+    const session = sessionByThread.get(thread);
+    if (!session) continue;
+    const proxy = sessionSortAnchor(session);
+    shownBySortProxy.set(proxy, thread);
+    sectionByProxy.set(proxy, session.section);
+  }
+  const shown = (list: readonly EnvironmentThreadShell[]) =>
+    list.map((thread) => shownBySortProxy.get(thread) ?? thread);
+  // A chat with several tabs takes its most pressing tab's catalog.
+  const rowTriageOf = stripTriageOf(ungrouped.visibleThreads);
+  // The section sorters remember one input, so a tabbed list sorts its sessions without them.
+  const sorted =
+    sessionByThread.size === ungrouped.visibleThreads.length
+      ? ungrouped
+      : partitionThreadList({
+          ...partitionInput,
+          triageOf: rowTriageOf,
+          threads: [...sectionByProxy.keys()],
+          overrideThread: (thread) => ({ section: sectionByProxy.get(thread)!, thread }),
+        });
+  const partition = {
+    pinnedThreads: shown(sorted.pinnedThreads),
+    activeThreads: shown(sorted.activeThreads),
+    workingThreads: shown(sorted.workingThreads),
+    snoozedThreads: shown(sorted.snoozedThreads),
+    settledThreads: shown(sorted.settledThreads),
+  };
 
   if (foldSearchQuery(input.searchQuery).length > 0) {
     // Searching lists every match across shelves, in the order the palette and
     // the web sidebar use. Each row keeps its shelf's look.
     const { projectTitleByKey, environmentLabelById } = input;
     const { results, contentMatches } = searchThreadList(
-      filterSearchableThreads(partition.searchableThreads),
+      filterSearchableThreads(ungrouped.searchableThreads),
       input.searchQuery,
       input.messageMatches,
       Date.parse(now),
@@ -1350,9 +1448,9 @@ export function buildThreadListItems(input: {
         threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
       ),
     );
-    const slim = new Set([...partition.snoozedThreads, ...partition.settledThreads]);
-    const snoozedThreads = new Set(partition.snoozedThreads);
-    const pinnedThreads = new Set(partition.pinnedThreads);
+    const slim = new Set([...ungrouped.snoozedThreads, ...ungrouped.settledThreads]);
+    const snoozedThreads = new Set(ungrouped.snoozedThreads);
+    const pinnedThreads = new Set(ungrouped.pinnedThreads);
     return {
       items: results.map((thread, index) => ({
         thread,
@@ -1361,6 +1459,7 @@ export function buildThreadListItems(input: {
         pinned: pinnedThreads.has(thread),
         wokeAt: slim.has(thread) ? null : resolveThreadListWokeAt(thread, { now }),
         isLast: index === results.length - 1,
+        tabs: tabsOf(thread),
       })),
       hiddenSettledCount: 0,
       listedSettledThreads: [],
@@ -1370,7 +1469,7 @@ export function buildThreadListItems(input: {
       snoozedShelfHeaderIndex: null,
       settledCount: 0,
       settledShelfHeaderIndex: null,
-      nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
+      nextSnoozeWakeAt: ungrouped.nextSnoozeWakeAt,
       contentOnlyThreadKeys,
     };
   }
@@ -1382,9 +1481,12 @@ export function buildThreadListItems(input: {
   const orderedActive =
     projectFolders !== null || workingShelfEnabled
       ? partition.activeThreads
-      : adjacentGroupMembers(
-          applyPendingThreadOrder(partition.activeThreads, "active", pending),
-          true,
+      : orderByThreadTriage(
+          adjacentGroupMembers(
+            applyPendingThreadOrder(partition.activeThreads, "active", pending),
+            true,
+          ),
+          rowTriageOf,
         );
   const selectedThreadKey = input.selectedThreadKey ?? null;
   const shelves = deriveThreadListShelves({
@@ -1435,10 +1537,13 @@ export function buildThreadListItems(input: {
         pinned: shape.pinned && thread.pinnedAt != null,
         wokeAt: shape.variant !== "slim" ? resolveThreadListWokeAt(thread, { now }) : null,
         isLast: false,
+        tabs: tabsOf(thread),
+        asks: section === "active" ? waitingAsks(rowTriageOf(thread)) : undefined,
       });
     }
   };
   push("pinned", orderedPinned, { variant: "card", snoozed: false, pinned: true });
+  const activeStart = items.length;
   let folders: ThreadListProjectFolder[] | null = null;
   if (projectFolders !== null) {
     const built = buildProjectFolderSections({
@@ -1452,6 +1557,10 @@ export function buildThreadListItems(input: {
   } else {
     push("active", orderedActive, { variant: "card", snoozed: false, pinned: false });
   }
+  // Fork: with folders, each project's threads split by stage inside its folder.
+  const stageHeadings = folders
+    ? folderStageHeadings(items, folders, rowTriageOf)
+    : threadListStageHeadings(items, activeStart, items.length, rowTriageOf);
   const workingShelfHeaderIndex = shelves.workingCount > 0 ? items.length : null;
   push(
     "working",
@@ -1488,8 +1597,9 @@ export function buildThreadListItems(input: {
     snoozedShelfHeaderIndex,
     settledCount: shelves.settledCount,
     settledShelfHeaderIndex,
-    nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
+    nextSnoozeWakeAt: ungrouped.nextSnoozeWakeAt,
     contentOnlyThreadKeys: NO_CONTENT_ONLY_KEYS,
     groupHeadings,
+    stageHeadings,
   };
 }

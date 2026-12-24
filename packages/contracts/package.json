@@ -92,7 +92,14 @@
     "./workspaceFolders": "./src/workspaceFolders.ts",
     "./worktreeMcp": "./src/worktreeMcp.ts",
     "./worktreeSetup": "./src/worktreeSetup.ts",
-    "./wrapped": "./src/wrapped.ts"
+    "./wrapped": "./src/wrapped.ts",
+    "./captain": "./src/captain.ts",
+    "./crewBrief": "./src/crewBrief.ts",
+    "./threadTriage": "./src/threadTriage.ts",
+    "./forkAsks": "./src/forkAsks.ts",
+    "./forkPages": "./src/forkPages.ts",
+    "./forkThreadHistory": "./src/forkThreadHistory.ts",
+    "./threadTags": "./src/threadTags.ts"
   },
   "dependencies": {
     "effect": "catalog:"
