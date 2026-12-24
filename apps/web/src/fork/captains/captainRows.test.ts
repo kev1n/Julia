@@ -3,7 +3,8 @@ import { expect, it } from "vite-plus/test";
 
 import type { MessagesTimelineRow } from "../../components/chat/MessagesTimeline.logic";
 import type { ChatMessage } from "../../types";
-import { captainRows } from "./captainRows";
+import { captainRows, placeAnswers } from "./captainRows";
+import type { Answered } from "./useNeedQueue";
 
 const run = RunId.make("run-1");
 const at = "2026-01-05T12:00:00.000Z";
@@ -48,6 +49,7 @@ const turn = (expanded: boolean) => [
 const chat = (runningRunId: RunId | null = null) => ({
   runningRunId,
   pendingApprovalRequestIds: new Set(["held"]),
+  answered: [],
 });
 const shown = (rows: ReadonlyArray<MessagesTimelineRow>, running: RunId | null = null) =>
   captainRows(rows, chat(running)).map((row) =>
@@ -139,4 +141,36 @@ it("keeps what holds or ended the turn, and drops a command that only failed", (
     work("crash", { sourceActivityKind: "runtime.error" }),
   ];
   expect(captainRows(rows, chat(run)).map(({ id }) => id)).toEqual(["asked", "approval", "crash"]);
+});
+
+it("keeps an answer where it was given, until its own message takes its place", () => {
+  const given = (question: string, answer: string): Answered => ({
+    key: question,
+    captain: "ops",
+    by: { name: "Ops", face: null },
+    question,
+    answer,
+    after: at,
+  });
+  const later = (id: string, text: string, more: Partial<ChatMessage> = {}) => ({
+    ...message(id, "user", text, more),
+    createdAt: "2026-01-05T12:05:00.000Z",
+  });
+  const answered = [given("Ship it?", "Yes"), given("Pay?", "No")];
+  const place = (rows: ReadonlyArray<MessagesTimelineRow>) => ({
+    above: captainRows(rows, { ...chat(), answered }).map((row) =>
+      row.kind === "message" ? (row.answeredAbove ?? []).map(({ answer }) => answer) : [],
+    ),
+    newest: placeAnswers(rows, answered).newest.map(({ answer }) => answer),
+  });
+  const before = message("asked", "user", "is it stuck?");
+  expect(place([before])).toEqual({ above: [[]], newest: ["Yes", "No"] });
+  expect(place([before, later("next", "and now?")])).toEqual({
+    above: [[], ["Yes", "No"]],
+    newest: [],
+  });
+  const arrived = later("sent", "You asked (choice): Ship it?\n\nThe user's answer: Yes", {
+    creationSource: "server",
+  });
+  expect(place([before, arrived])).toEqual({ above: [[], ["No"]], newest: [] });
 });

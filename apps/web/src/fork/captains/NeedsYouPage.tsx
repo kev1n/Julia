@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { askBox } from "@t3tools/client-runtime/state/ask-drafts";
 import type { Need } from "@t3tools/client-runtime/state/needs-you";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { ListIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "../../components/ui/empty";
@@ -12,14 +13,15 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popov
 import { SidebarInset } from "../../components/ui/sidebar";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { isElectron } from "../../env";
+import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { Replied, Said, type Speaker, Words } from "./AskChat";
+import { AskBox, type AskBoxHandle, AskQuestion, Exchange } from "./AskChat";
 import { openCaptainDialog } from "./captainActions";
 import { CaptainPortrait } from "./CaptainPortrait";
-import { needsYouAtom, needText, outsideAsksAtom, useCaptains } from "./captainsState";
-import { NeedChat, speakerOf } from "./NeedChat";
-import { useAskDrafts } from "./useAskDrafts";
+import { needText, outsideAsksAtom, useCaptains } from "./captainsState";
+import { isAnswerable, speakerOf, useAsk } from "./useAsk";
+import { useNeedQueue } from "./useNeedQueue";
 
 function NothingWaits() {
   const navigate = useNavigate();
@@ -50,13 +52,6 @@ function NothingWaits() {
       </EmptyContent>
     </Empty>
   );
-}
-
-interface Answered {
-  readonly key: string;
-  readonly by: Speaker;
-  readonly question: string;
-  readonly answer: string;
 }
 
 /** Every open question in one line each, to go straight to one. */
@@ -103,50 +98,64 @@ function AllNeeds({ needs, onPick }: { needs: ReadonlyArray<Need>; onPick: (need
   );
 }
 
+const LANE_CLASS = "mx-auto w-full max-w-(--chat-content-max-width)";
+
+/** One question after what was answered before it, and the message box that answers it. */
+function CurrentNeed({ queue, need }: { queue: ReturnType<typeof useNeedQueue>; need: Need }) {
+  const field = useRef<AskBoxHandle>(null);
+  const ask = useAsk(need);
+  if (ask === null) return null;
+  const box = askBox(queue.drafts, {
+    ...ask,
+    send: ask.onAnswer,
+    onAnswered: (said) => queue.onAnswered(need, said),
+  });
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto px-5">
+        <div className={cn(LANE_CLASS, "flex flex-1 flex-col justify-end gap-4 py-6")}>
+          {queue.answered.map((answered) => (
+            <Exchange {...answered} key={answered.key} />
+          ))}
+          <AskQuestion
+            key={ask.askKey}
+            ask={ask}
+            box={box}
+            onPick={(option) => {
+              box.pick(option);
+              // Enter then sends it.
+              field.current?.focus();
+            }}
+            onSkip={() => queue.onSkip(need)}
+          />
+        </div>
+      </div>
+      {isAnswerable(ask) ? (
+        <div className="px-5 pb-5">
+          <AskBox key={ask.askKey} ref={field} ask={ask} box={box} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * Fork: everything that waits on the user, over all captains, threads and machines, as a chat: one
  * question at a time, and the next once it is answered or put off.
  */
 export function NeedsYouPage() {
-  const needs = useAtomValue(needsYouAtom);
-  const drafts = useAskDrafts(needs);
+  const queue = useNeedQueue("needs-you");
+  const { open, current } = queue;
   const failed = useAtomValue(outsideAsksAtom).flatMap(({ sources }) =>
     sources.flatMap(({ label, error }) => (error ? [{ label, error }] : [])),
   );
-  const { captain } = useSearch({ from: "/_chat/needs-you" });
-  const [answered, setAnswered] = useState<ReadonlyArray<Answered>>([]);
-  const [sent, setSent] = useState<ReadonlyArray<string>>([]);
-  const [putOff, setPutOff] = useState<ReadonlySet<string>>(new Set());
-  const [pickedKey, setPickedKey] = useState<string | null>(null);
-
-  // A list still holds what was just answered until it is read again. A question that left the list
-  // and comes back is a new one.
-  const listed = new Set(needs.map(({ key }) => key));
-  if (sent.some((key) => !listed.has(key))) setSent(sent.filter((key) => listed.has(key)));
-  if ([...putOff].some((key) => !listed.has(key)))
-    setPutOff(new Set([...putOff].filter((key) => listed.has(key))));
-  const open = needs.filter(({ key }) => !sent.includes(key));
-  const inTurn = open.filter(({ key }) => !putOff.has(key));
-  const current =
-    open.find(({ key }) => key === pickedKey) ??
-    (captain ? inTurn.find((need) => need.captain?.key === captain) : undefined) ??
-    inTurn[0] ??
-    null;
-  const earlier = answered.map(({ key, by, question, answer }) => (
-    <div key={key} className="flex flex-col gap-4">
-      <Said by={by}>
-        <Words text={question} />
-      </Said>
-      <Replied text={answer} />
-    </div>
-  ));
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <WorkspacePageHeader backToThreads electron={isElectron}>
         <h1 className="truncate text-sm font-medium">
           <T>Needs you</T>
         </h1>
-        {open.length > 0 ? <AllNeeds needs={open} onPick={({ key }) => setPickedKey(key)} /> : null}
+        {open.length > 0 ? <AllNeeds needs={open} onPick={({ key }) => queue.pick(key)} /> : null}
       </WorkspacePageHeader>
       <div className="flex min-h-0 flex-1 flex-col bg-background" data-testid="needs-you">
         {failed.map(({ label, error }) => (
@@ -159,32 +168,7 @@ export function NeedsYouPage() {
           </p>
         ))}
         {current ? (
-          <NeedChat
-            key={current.key}
-            need={current}
-            earlier={earlier}
-            drafts={drafts}
-            onAnswered={(said) => {
-              // The user can be at another question by now.
-              setPickedKey((key) => (key === current.key ? null : key));
-              // What holds a thread's run has one key for each thread; its next question follows at once.
-              if (current.type === "outside" || current.ask.type === "sentence")
-                setSent((before) => [...before, current.key]);
-              setAnswered((before) => [
-                ...before,
-                {
-                  key: `${before.length}:${current.key}`,
-                  by: speakerOf(current),
-                  ...said,
-                },
-              ]);
-            }}
-            onTouch={() => setPickedKey(current.key)}
-            onSkip={() => {
-              setPickedKey(null);
-              setPutOff((before) => new Set(before).add(current.key));
-            }}
-          />
+          <CurrentNeed queue={queue} need={current} />
         ) : open.length > 0 ? (
           <Empty>
             <EmptyHeader>
@@ -193,7 +177,7 @@ export function NeedsYouPage() {
               </EmptyTitle>
             </EmptyHeader>
             <EmptyContent>
-              <Button variant="outline" onClick={() => setPutOff(new Set())}>
+              <Button variant="outline" onClick={queue.goAgain}>
                 <T>Go through them again</T>
               </Button>
             </EmptyContent>

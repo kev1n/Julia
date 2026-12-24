@@ -24,6 +24,7 @@ import {
   update,
 } from "./captains.testkit.ts";
 import * as CaptainTool from "./captainTool.ts";
+import { captainRefusal } from "./crewRules.ts";
 
 /** Calls a tool as the agent of a thread with a live turn. */
 const callAs = Effect.fn("test.callAs")(function* (
@@ -85,6 +86,19 @@ const workingCaptain = (machine: Machine, id: string) =>
   );
 const crewOf = (machine: Machine, id: string) =>
   machine.on(shellOf(id)).pipe(Effect.map((shell) => shell?.crew ?? null));
+
+it("keeps both records off a thread that another one delegated to", () => {
+  const parentThreadId = ThreadId.make("captain");
+  const child = {
+    id: ThreadId.make("task"),
+    lineage: { parentThreadId, relationshipToParent: "subagent", rootThreadId: parentThreadId },
+  } as const;
+  const captain = { name: "Ada", role: "Runs releases", face: "captain", position: 0 };
+  assert.isNotNull(captainRefusal(child, { captain }));
+  assert.isNotNull(captainRefusal(child, { crew: jobFor("desk", "captain") }));
+  // A copy made before is taken off.
+  assert.isNull(captainRefusal({ ...child, captain }, { captain: null }));
+});
 
 describe("captain tools", () => {
   it.effect("make, change and undo a captain, which can be in no crew", () =>

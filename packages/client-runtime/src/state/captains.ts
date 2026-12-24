@@ -73,6 +73,10 @@ export const shellKey = (thread: Pick<EnvironmentThreadShell, "environmentId" | 
 export const isGone = (thread: EnvironmentThreadShell) =>
   thread.archivedAt !== null || thread.deletedAt !== null;
 
+/** Its parent's marks may have been copied onto it. A captain that moved to a new tab is a fork. */
+const isChild = (thread: EnvironmentThreadShell) =>
+  thread.lineage.relationshipToParent === "subagent";
+
 /** The same sentence twice in one thread is one ask. */
 export function threadAsks(thread: EnvironmentThreadShell): ReadonlyArray<ThreadAsk> {
   const needs = waitingAsks(thread.triage);
@@ -153,7 +157,7 @@ export function deriveCaptains(
   const captainThreads: EnvironmentThreadShell[] = [];
   const crewThreads: EnvironmentThreadShell[] = [];
   for (const thread of threads) {
-    if ((!thread.captain && !thread.crew) || isGone(thread)) continue;
+    if ((!thread.captain && !thread.crew) || isGone(thread) || isChild(thread)) continue;
     (thread.captain ? captainThreads : crewThreads).push(thread);
   }
   if (captainThreads.length === 0) return EMPTY_CAPTAINS_VIEW;

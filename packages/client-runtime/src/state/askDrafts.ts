@@ -1,6 +1,7 @@
 /**
- * Fork: the unfinished answers of Needs you, by question, for as long as its page is open (FORK.md
- * "Captains"). The page keeps them, since the message box shows one question at a time.
+ * Fork: the unfinished answers, by question, for as long as the page with them is open: Needs you or
+ * a captain's chat (FORK.md "Captains"). The page keeps them, since the message box shows one
+ * question at a time.
  */
 import type { AskOption } from "./askOptions.ts";
 
@@ -21,6 +22,8 @@ export interface AskDraftStore {
   /** Questions whose answer is on its way. Two taps can come before a draft says so. */
   readonly onWay: Set<string>;
 }
+
+export type AskBox = ReturnType<typeof askBox>;
 
 const fresh = (needKey: string): AskDraft => ({ needKey, words: "", picked: null, state: "open" });
 

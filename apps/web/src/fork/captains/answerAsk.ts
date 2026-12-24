@@ -17,7 +17,7 @@ import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadEnvironment } from "../../state/threads";
-import type { AskAnswer } from "./AskChat";
+import type { AskAnswer } from "./useAsk";
 import { forkAsks } from "./captainsState";
 
 async function reportAnswer(result: AtomCommandResult<unknown, unknown>): Promise<boolean> {

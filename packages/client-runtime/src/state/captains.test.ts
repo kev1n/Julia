@@ -25,6 +25,7 @@ interface Fields {
   readonly createdAt?: string;
   readonly settledOverride?: "settled";
   readonly archivedAt?: string;
+  readonly lineage?: { readonly relationshipToParent: "subagent" | "fork" | null };
 }
 
 const thread = (id: string, { working, ...fields }: Fields = {}) =>
@@ -46,6 +47,7 @@ const thread = (id: string, { working, ...fields }: Fields = {}) =>
       ? { status: "running", providerInstanceId: ProviderInstanceId.make("codex") }
       : null,
     source: { latestVisibleMessage: null },
+    lineage: { relationshipToParent: null },
     ...fields,
   }) as unknown as EnvironmentThreadShell;
 
@@ -107,6 +109,19 @@ describe("deriveCaptains", () => {
       each.id === "ops" ? { ...each, archivedAt: NOW } : each,
     );
     expect(isUnderCaptains(deriveCaptains(archived), threads[3]!)).toBe(false);
+  });
+
+  it("lists no child of a thread that copied its parent's marks, but a captain that moved", () => {
+    const child = { lineage: { relationshipToParent: "subagent" } } as const;
+    const moved = { lineage: { relationshipToParent: "fork" } } as const;
+    const copies = deriveCaptains([
+      thread("ops", { captain: captain("Ops", 0), ...moved }),
+      thread("task", { captain: captain("Ops", 0), ...child }),
+      thread("step", { crew: crewOf("ops"), ...child }),
+    ]);
+    expect(copies.captains.map((entry) => [entry.thread.id, entry.crew.length])).toEqual([
+      ["ops", 0],
+    ]);
   });
 
   it("keeps every entry that a change elsewhere leaves alone", () => {
