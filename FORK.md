@@ -594,7 +594,7 @@ When the next run is already live, as when a wake-up follows at once, an end lea
 that run. It only stores what its closing line asks, if the user has typed nothing since it ended.
 
 The asks are stored with the catalog (`needs`, each a kind and a sentence, both plain text) and stay
-until the user writes: a prompt the user typed (as `threadLength.ts` counts them) clears them when
+until the user writes: a prompt the user typed (not `/compact` or Resume) clears them when
 it starts a run, or at the end of the run it was sent into. A run started by a wake-up, a helper's
 result, a pull request watch, a schedule or another agent keeps them: the thread is in Doing, where
 the lists show no ask, and shows it again if that run ends without a closing line. A closing line
@@ -611,14 +611,6 @@ event, stored in the thread's JSON (no migration) without counting as activity, 
 app (web, desktop or phone; top level, not delegated, not from a scheduled task, not settled or
 snoozed) still uncataloged, the server records that it asked (`triageNudgedAt`) and queues one short
 message asking the agent to catalog it, once per thread.
-
-Long threads go wrong more often, so at every 25th prompt the user typed in one the server queues a
-message asking the agent to split it into a new thread per open outcome (`threadLength.ts`). It
-numbers the prompts from the web, desktop and phone apps, not scheduled ones, `/compact` or Resume,
-and asks when the run that answered a multiple of 25 completes, whoever created the thread; never in
-a subagent, delegated or side thread, one a scheduled task started, or one that is settled, archived
-or snoozed. A thread that is long already is asked at its next multiple. The message's id carries
-the multiple, so each is asked once.
 
 The open threads (not Pins, Working, Snoozed or Settled) list by stage, Waiting on you, Doing,
 Shipping, Done, Uncataloged, then Waiting (below Uncataloged: owner decision, 2026-12-18), each
