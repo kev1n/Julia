@@ -69,6 +69,7 @@ import { UsageAccessCard } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
+import { MachinesSection } from "../../fork/machines";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
 import type { UsageChartMetric } from "./usageChartData";
 import {
@@ -78,11 +79,13 @@ import {
   useUsageMixColors,
 } from "./usageProviders";
 
-type UsageView = UsageChartMetric | "limits";
+type UsageView = UsageChartMetric | "limits" | "machines";
 const VIEW_OPTIONS = [
   { value: "cost", label: msg({ context: "usage view tab" })`Cost` },
   { value: "tokens", label: msg({ context: "usage view tab" })`Tokens` },
   { value: "limits", label: msg({ context: "usage view tab, subscription limits" })`Limits` },
+  // Fork: Usage > Machines
+  { value: "machines", label: msg({ context: "usage view tab" })`Machines` },
 ] as const satisfies readonly { value: UsageView; label: string | Msg }[];
 
 const WINDOW_OPTIONS = [
@@ -216,6 +219,7 @@ function UsageScreen(props: {
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
   const showingLimits = view === "limits";
+  const showingMachines = view === "machines";
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
   const progress = usageProgress(
     selectedEnvironments,
@@ -318,7 +322,7 @@ function UsageScreen(props: {
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
           refreshControl={
-            showingLimits || canReadDiagnostics ? (
+            !showingMachines && (showingLimits || canReadDiagnostics) ? (
               <RefreshControl
                 refreshing={showingLimits ? limits.refreshing : refreshingUsage}
                 onRefresh={showingLimits ? () => void limits.refresh() : refreshWindow}
@@ -354,7 +358,7 @@ function UsageScreen(props: {
             </Pressable>
             {wide ? (
               <View className="flex-row items-center gap-3">
-                {showingLimits ? (
+                {showingLimits || showingMachines ? (
                   <View className="flex-1" />
                 ) : (
                   <SegmentedControl
@@ -383,11 +387,16 @@ function UsageScreen(props: {
               />
             )}
             <Animated.View
-              key={showingLimits ? "limits" : "usage"}
+              key={showingMachines ? "machines" : showingLimits ? "limits" : "usage"}
               entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
               className="gap-4"
             >
-              {accessPrompts.length > 0 ? (
+              {showingMachines ? (
+                <MachinesSection
+                  selectedEnvironmentIds={selectedEnvironmentIds}
+                  active={isFocused}
+                />
+              ) : accessPrompts.length > 0 ? (
                 <UsageAccessCard prompts={accessPrompts} />
               ) : showingLimits ? (
                 <UsageLimitsSection

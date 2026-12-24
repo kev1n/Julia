@@ -7,6 +7,7 @@ import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
 import { type M, useMessages, msg, part, plural } from "gt-react-native";
@@ -17,6 +18,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
+import { workspaceChatTabs } from "@t3tools/client-runtime/state/workspace-chat-sessions";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
@@ -41,6 +43,7 @@ import {
   createThreadMovePlanner,
   threadDropLifecycle,
 } from "../threads/threadOrder";
+import { sameTriageRankRows } from "../../fork/threadListStages";
 import { threadCanArchive } from "./threadArchive";
 import { resolveThreadTitleRename } from "../threads/thread-title-rename";
 import { useStableCallback } from "../../lib/useStableCallback";
@@ -74,6 +77,35 @@ function actionFailureMessage(action: ThreadListAction, cause: Cause.Cause<unkno
     return errorDisplayMessage(error, m) ?? error.message;
   }
   return m(ACTION_FAILURES[action]);
+}
+
+/** `thread` plus the other tabs in its workspace that `include` accepts. Settle
+    and snooze move a tabbed thread as one, as on web, or its row lingers until
+    every tab is parked separately. */
+function withOtherTabs(
+  thread: EnvironmentThreadShell,
+  include: (chat: EnvironmentThreadShell) => boolean,
+): EnvironmentThreadShell[] {
+  return [
+    thread,
+    ...workspaceChatTabs(
+      appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+      thread,
+    ).filter((chat) => chat.id !== thread.id && include(chat)),
+  ];
+}
+
+/** Runs `action` on every tab and reports the target's result. */
+async function actOnTabs(
+  tabs: readonly EnvironmentThreadShell[],
+  action: (thread: EnvironmentThreadShell) => Promise<boolean>,
+): Promise<boolean> {
+  const [result] = await Promise.all(tabs.map(action));
+  return result === true;
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
 }
 
 function selectionHaptic(): void {
@@ -257,17 +289,23 @@ function confirmThreadDeletion(
   thread: EnvironmentThreadShell,
 ) {
   if (!checkThreadOperationPermission(m, thread, actionFailureTitle(m, "delete"))) return;
+  const tabs = withOtherTabs(thread, () => true);
   const title = m(msg("Delete thread?"));
-  const message = m(
-    msg`“${{ title: thread.title }}” will be permanently deleted, including its terminal history.`,
-  );
+  const message =
+    tabs.length > 1
+      ? m(
+          msg`“${{ title: thread.title }}” and its ${{ count: tabs.length }} chat tabs will be permanently deleted, including their terminal history.`,
+        )
+      : m(
+          msg`“${{ title: thread.title }}” will be permanently deleted, including its terminal history.`,
+        );
   Dialog.confirm({
     title,
     message,
     confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
     destructive: true,
     onConfirm: () => {
-      void executeAction("delete", thread);
+      void actOnTabs(tabs, (chat) => executeAction("delete", chat));
     },
   });
 }
@@ -289,6 +327,7 @@ export function useThreadListActions(): {
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
     options?: { readonly skipActiveReorder?: boolean },
+    projectRefs?: readonly ScopedProjectRef[],
   ) => Promise<boolean>;
   readonly renameThread: (thread: EnvironmentThreadShell) => void;
   readonly regenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -336,7 +375,11 @@ export function useThreadListActions(): {
   const titleRegenerationInFlightThreadKeys = useRef(new Set<string>());
   const bulkDeleteInFlight = useRef(false);
 
-  const archiveThread = (thread: EnvironmentThreadShell) => executeAction("archive", thread);
+  const archiveThread = (thread: EnvironmentThreadShell) =>
+    actOnTabs(
+      withOtherTabs(thread, () => true),
+      (chat) => executeAction("archive", chat),
+    );
   const runUndoPlan = async (
     thread: EnvironmentThreadShell,
     action: "Settled" | "Snoozed" | "Unpinned",
@@ -479,13 +522,21 @@ export function useThreadListActions(): {
     });
   };
   const settleThread = async (thread: EnvironmentThreadShell) => {
+    const stripTabs = withOtherTabs(thread, () => true);
     const key = scopedThreadKey(thread.environmentId, thread.id);
-    const plan = ThreadUndo.planThreadUndo("settle", thread);
+    const undoAnchor =
+      stripTabs.find((chat) => chat.pinnedAt != null) ??
+      stripTabs.find((chat) => chat.snoozedUntil != null) ??
+      thread;
+    const plan = ThreadUndo.planThreadUndo("settle", undoAnchor);
     const sequence = ThreadUndo.nextSequence();
     let claim: ReturnType<typeof ThreadUndo.begin> | undefined;
     const succeeded = await executeAction("settle", thread, () => {
-      ThreadUndo.invalidate("pin", key);
-      ThreadUndo.invalidate("snooze", key);
+      for (const chat of stripTabs) {
+        const chatKey = scopedThreadKey(chat.environmentId, chat.id);
+        ThreadUndo.invalidate("pin", chatKey);
+        ThreadUndo.invalidate("snooze", chatKey);
+      }
       claim = ThreadUndo.begin("settle", key);
     });
     if (claim) {
@@ -494,7 +545,7 @@ export function useThreadListActions(): {
     }
     return succeeded;
   };
-  const snoozeThread = async (thread: EnvironmentThreadShell, snoozedUntil: string) => {
+  const snoozeChat = async (thread: EnvironmentThreadShell, snoozedUntil: string) => {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not snooze thread")), true)) {
       return false;
     }
@@ -564,6 +615,15 @@ export function useThreadListActions(): {
     })().finally(() => {
       snoozeInFlightThreadKeys.current.delete(key);
     });
+  };
+  // The server snoozes every open tab of the strip with the one it is given.
+  const snoozeThread = (thread: EnvironmentThreadShell, snoozedUntil: string) => {
+    const now = nowIso();
+    const openTabs = withOtherTabs(thread, () => true).filter(
+      (chat) => chat.settledOverride !== "settled",
+    );
+    const blocked = openTabs.find((chat) => !canSnooze(chat, { now }));
+    return snoozeChat(blocked ?? openTabs[0] ?? thread, snoozedUntil);
   };
   const unsnoozeThread = async (thread: EnvironmentThreadShell) => {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not wake thread")), true)) {
@@ -639,9 +699,15 @@ export function useThreadListActions(): {
       if (shell.pinnedAt == null || shell.pinOrderKey == null) continue;
       if (firstKey === null || shell.pinOrderKey < firstKey) firstKey = shell.pinOrderKey;
     }
+    // Same placement as web: a fresh pin takes the top of the arranged
+    // run, and a strip keeps the slot a pinned tab already holds.
     const orderKey =
       restoreOrderKey === undefined
-        ? (pinOrderKeyBetween(null, firstKey) ?? undefined)
+        ? (withOtherTabs(thread, (chat) => chat.pinnedAt != null).find(
+            (chat) => chat.pinnedAt != null && chat.pinOrderKey != null,
+          )?.pinOrderKey ??
+          pinOrderKeyBetween(null, firstKey) ??
+          undefined)
         : (restoreOrderKey ?? undefined);
     ThreadUndo.invalidate("pin", scopedThreadKey(thread.environmentId, thread.id));
     // Pinning clears snooze, so older Settled or Snoozed undos would fight this pin.
@@ -683,7 +749,11 @@ export function useThreadListActions(): {
     }
     selectionHaptic();
     const sequence = ThreadUndo.nextSequence();
-    const plan = ThreadUndo.planThreadUndo("unpin", thread);
+    const pinnedAnchor =
+      withOtherTabs(thread, (chat) => chat.pinnedAt != null).find(
+        (chat) => chat.pinnedAt != null,
+      ) ?? thread;
+    const plan = ThreadUndo.planThreadUndo("unpin", pinnedAnchor);
     const claim = ThreadUndo.begin("pin", scopedThreadKey(thread.environmentId, thread.id));
     const result = await withThreadDismissal(
       scopedThreadKey(thread.environmentId, thread.id),
@@ -828,6 +898,7 @@ export function useThreadListActions(): {
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
     options?: { readonly skipActiveReorder?: boolean },
+    projectRefs?: readonly ScopedProjectRef[],
   ) => {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not move thread")))) return false;
     if (getPendingThreadOrder() !== null || appAtomRegistry.get(threadDropBusyAtom)) return false;
@@ -888,9 +959,31 @@ export function useThreadListActions(): {
       now: new Date().toISOString(),
       queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),
     });
+    const projectKeys =
+      projectRefs && new Set(projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
+    const projectOrder = projectKeys
+      ? ordered.filter((row) => projectKeys.has(`${row.environmentId}:${row.projectId}`))
+      : ordered;
+    // Fork: open threads move only among their own catalog rank (fork/threadListStages.ts).
+    const scopedOrder =
+      section === "active" ? sameTriageRankRows(projectOrder, thread, shells) : projectOrder;
+    let pendingDirection = direction;
+    if ((projectKeys || section === "active") && typeof direction === "string") {
+      const index = scopedOrder.findIndex(
+        (row) => row.id === thread.id && row.environmentId === thread.environmentId,
+      );
+      const neighbour = scopedOrder[index + (direction === "up" ? -1 : 1)];
+      if (!neighbour) return false;
+      pendingDirection = {
+        targetId: scopedThreadKey(neighbour.environmentId, neighbour.id),
+        placement: direction === "up" ? "before" : "after",
+      };
+    }
     const assignments = createThreadMovePlanner({
-      allThreads: shells,
-      ordered,
+      allThreads: projectKeys
+        ? shells.filter((row) => projectKeys.has(`${row.environmentId}:${row.projectId}`))
+        : shells,
+      ordered: scopedOrder,
       section,
       reorderableEnvironmentIds: new Set(
         [...configs.keys()].filter((environmentId) => connectedEnvironmentIds.has(environmentId)),
@@ -918,7 +1011,7 @@ export function useThreadListActions(): {
             section,
             ordered,
             movedId: scopedThreadKey(thread.environmentId, thread.id),
-            direction,
+            direction: pendingDirection,
             assignments,
           }),
         );

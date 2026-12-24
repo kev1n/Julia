@@ -61,7 +61,7 @@ function rowStatusLabel(
     case "running":
       return resolve(msg({ context: "agent status" })`Working`);
     case "waiting":
-      return resolve(msg({ context: "agent status" })`Waiting`);
+      return resolve(msg({ context: "agent status" })`Working`);
     case "idle":
       return resolve(msg({ context: "agent status" })`Idle`);
     case "completed":

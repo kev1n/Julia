@@ -76,6 +76,12 @@ export function useSelectedThreadDetailHistory(): EnvironmentThreadState["histor
   );
 }
 
+export function useThreadProjection(ref: ScopedThreadRef | null): EnvironmentThread | null {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.threadAtom(ref),
+  );
+}
+
 /** Keeps its value through streamed text; runs, sessions, and item status still update. */
 export function useQuietThreadStructure(
   ref: ScopedThreadRef | null,

@@ -7,6 +7,7 @@ import {
   resolveSnoozePresets,
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
+import type { ThreadTriageGroup } from "@t3tools/client-runtime/state/thread-triage-order";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { mSource, msg, part as gtPart, plural } from "gt-react-native";
@@ -14,11 +15,22 @@ import { mSource, msg, part as gtPart, plural } from "gt-react-native";
 import type { MessageResolver } from "../../i18n/messages";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 
-export type ThreadListRowItem = SharedThreadListRowItem<PendingNewTask>;
+/** Fork: a stage's heading in the open threads (fork/threadListStages.ts). */
+export interface ThreadListStageListItem {
+  readonly type: "list-stage";
+  readonly key: string;
+  readonly stage: ThreadTriageGroup;
+  /** Its project and stage, for collapsing; from its first row when absent (fork/threadListStages.ts). */
+  readonly collapseKey?: string;
+  readonly expanded?: boolean;
+}
+
+export type ThreadListRowItem = SharedThreadListRowItem<PendingNewTask> | ThreadListStageListItem;
 
 export function isThreadListRowItem(value: { readonly type: string }): value is ThreadListRowItem {
   return (
     value.type === "list-thread" ||
+    value.type === "list-stage" ||
     value.type === "list-group" ||
     value.type === "list-pending" ||
     value.type === "list-project-folder" ||

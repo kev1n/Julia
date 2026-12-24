@@ -2,6 +2,7 @@ import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { msg, useMessages, type Msg } from "gt-react-native";
 
+import { hasMachinePicture, MachinePicture } from "../fork/machinePictures";
 import { SymbolView, type AppSymbolName } from "./ui/AppSymbol";
 
 export const ENVIRONMENT_MACHINE_SYMBOLS: typeof MACHINE_SYMBOLS &
@@ -23,6 +24,16 @@ export function EnvironmentMachineSymbol(props: {
   readonly tintColorClassName: string;
 }) {
   const m = useMessages();
+  if (hasMachinePicture(props.kind)) {
+    // Fork: machine pictures
+    return (
+      <MachinePicture
+        kind={props.kind}
+        size={props.size}
+        accessibilityLabel={m(ENVIRONMENT_MACHINE_KIND_LABELS[props.kind])}
+      />
+    );
+  }
   return (
     <SymbolView
       accessibilityLabel={m(ENVIRONMENT_MACHINE_KIND_LABELS[props.kind])}

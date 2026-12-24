@@ -161,6 +161,7 @@ export function AutoSettleSettingsRows(props: {
     patch: Partial<AutoSettleSettings> & {
       autoResumeLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
+      continueLimitedThreadsElsewhere?: boolean;
     },
   ) => props.write(patch);
 
@@ -187,6 +188,14 @@ export function AutoSettleSettingsRows(props: {
     <View className="gap-6">
       {!projectSelected ? (
         <SettingsSection title={gt`Usage limits`}>
+          {/* Fork: the fallback models are chosen in desktop Settings > Threads. */}
+          <SettingsSwitchRow
+            icon="arrow.triangle.branch"
+            label={gt`Continue on another account`}
+            value={uniformMobileSetting(displayTargets, "continueLimitedThreadsElsewhere")}
+            disabled={disabled}
+            onValueChange={(value) => writeToAll({ continueLimitedThreadsElsewhere: value })}
+          />
           <SettingsSwitchRow
             icon="clock"
             label={gt`Resume after usage limits`}

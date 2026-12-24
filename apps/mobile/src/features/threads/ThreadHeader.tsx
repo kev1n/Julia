@@ -10,7 +10,7 @@ import {
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -35,6 +35,7 @@ import {
 } from "../layout/AdaptiveWorkspaceLayout";
 import type { ThreadInspectorMode } from "./thread-inspector-navigation";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
+import { CaptainTitle, useCaptainHeader } from "../../fork/captains/CaptainChat";
 import {
   threadTerminalMenu,
   useThreadGitMenuDefinition,
@@ -45,6 +46,8 @@ export function ThreadHeader(props: {
   readonly thread?: EnvironmentThreadShell;
   readonly title: string;
   readonly subtitle: string;
+  /** Fork: the part of the subtitle a captain's header keeps (fork/captains). */
+  readonly statusLabel?: string | null;
   readonly subtitleAccent?: boolean;
   readonly gitControls: ThreadGitControlsProps;
   readonly activityMenu?: AppBarMenu | null;
@@ -127,7 +130,12 @@ export function ThreadHeader(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const actions: AppBarAction[] = [];
+  // Fork: a captain's header is its portrait and name, with its crew one tap away (fork/captains).
+  const captain = useCaptainHeader({
+    environmentId,
+    threadId: ThreadId.make(String(props.gitControls.threadId)),
+  });
+  const actions: AppBarAction[] = captain ? [captain.crewAction] : [];
   if (props.hasThreadCwd) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
@@ -166,9 +174,14 @@ export function ThreadHeader(props: {
 
   const bar = (
     <AppBar
-      title={props.title}
-      titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
-      subtitle={props.subtitle}
+      title={captain?.captain.name ?? props.title}
+      titleMenu={{ items: captain ? [] : titleMenu, paneWidth: panes.contentPaneWidth }}
+      titleContent={
+        captain ? (
+          <CaptainTitle captain={captain.captain} status={props.statusLabel ?? ""} />
+        ) : undefined
+      }
+      subtitle={captain ? (props.statusLabel ?? null) : props.subtitle}
       subtitleAccent={props.subtitleAccent}
       onBackToList={goBack}
       backInSplitView={
