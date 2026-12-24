@@ -1510,6 +1510,10 @@ Each feature is independent of the packaging and the scripts.
   whatever those settings say, a thread whose run ended without a reply (a scheduled check that
   found nothing) and a finished task delegated from a linked environment; on the fork both follow
   the settings. Finished subagents, which only ever nest under a parent, still settle.
+- "Delete merged worktrees" waits until the thread is settled or archived, and for a worktree that
+  independent threads share until every one of them is. Upstream removes it as soon as the pull request merges and no turn
+  runs, with its ignored files (notes, `.env`), while the thread may go on; the next turn then gets
+  a new checkout without them. The other rules, such as days without activity, are upstream's.
 - A scheduled task that writes into one thread goes on after a failed run. Upstream holds
   everything queued in a thread when its run fails or is stopped, or when the server restarts,
   until a person resumes it, and skips a task while a copy of its own is held, so one failure

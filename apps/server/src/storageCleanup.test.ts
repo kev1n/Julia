@@ -1316,6 +1316,12 @@ it.live.each([
     outcome: "kept",
   },
   {
+    name: "keeps a merged task folder whose thread is still open",
+    trackedCommit: false,
+    open: true,
+    outcome: "kept",
+  },
+  {
     name: "removes a task folder detached at the head of a squash-merged pull request with its branch deleted",
     trackedCommit: false,
     detachedReview: true,
@@ -1373,6 +1379,7 @@ it.live.each([
       yield* command(projectCheckout, ["push", "origin", "task"]);
       const headSha = (yield* command(repo, ["rev-parse", "task"])).stdout.trim();
       const detachedReview = "detachedReview" in row;
+      const open = "open" in row;
       if (detachedReview) {
         yield* command(projectCheckout, ["checkout", "--detach"]);
         yield* command(repo, ["merge", "--squash", "task"]);
@@ -1402,6 +1409,7 @@ it.live.each([
           branch: detachedReview ? "t3/review-task" : "task",
           worktreePath: projectCheckout,
           status: "completed",
+          settledAt: open ? null : at(-DAY_MS),
           createdAt: at(-3 * DAY_MS),
           latestRunCompletedAt: at(-2 * DAY_MS),
           updatedAt: at(-2 * DAY_MS),
@@ -1511,6 +1519,7 @@ it.live.each([
           branch: "task",
           worktreePath: projectCheckout,
           status: "completed",
+          settledAt: at(-DAY_MS),
           createdAt: at(-3 * DAY_MS),
           latestRunCompletedAt: at(-2 * DAY_MS),
           updatedAt: at(-2 * DAY_MS),
@@ -1691,6 +1700,7 @@ if (operation === "create") {
           branch: "task",
           worktreePath: projectCheckout,
           status: "completed",
+          settledAt: at(-DAY_MS),
           createdAt: at(-3 * DAY_MS),
           latestRunCompletedAt: at(-2 * DAY_MS),
           updatedAt: at(-2 * DAY_MS),
@@ -3682,6 +3692,93 @@ describe("storage cleanup reports and local file policies", () => {
             outcome: "removed",
           });
           expect(yield* fs.exists(worktree)).toBe(false);
+        }),
+      ),
+  );
+  // Fork: a merged pull request does not end a thread, so its checkout waits for the settle.
+  it.effect.each([
+    ["open", "kept", "Not settled"],
+    ["settled", "removed", "Pull request was merged"],
+    ["archived", "removed", "Pull request was merged"],
+    ["shared with an open thread", "kept", "A thread using it is not settled"],
+    [
+      "unarchived during the check",
+      "kept",
+      "Thread activity or shared worktree changed since check",
+    ],
+    ["detached and open", "kept", "Repository or branch changed"],
+  ] as const)(
+    "keeps a squash-merged worktree until its thread is finished: %s",
+    ([state, outcome, reason]) =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture({
+            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+            worktreeOnMerge: true,
+            worktreeAfterDays: null,
+          });
+          const { repo, worktree, command, fs } = fixture;
+          const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+          yield* command(remote, ["init", "--bare", "-b", "main"]);
+          yield* command(repo, ["remote", "add", "origin", remote]);
+          for (const content of ["first\n", "second\n"]) {
+            yield* fs.writeFileString(`${worktree}/tracked.txt`, content);
+            yield* command(worktree, ["commit", "-am", "work"]);
+          }
+          const headSha = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+          yield* command(repo, ["merge", "--squash", "feature"]);
+          yield* command(repo, ["commit", "-m", "squash pull request"]);
+          yield* command(repo, ["push", "origin", "main"]);
+          if (state === "detached and open") {
+            yield* command(worktree, ["checkout", "--detach"]);
+            yield* command(repo, ["branch", "-D", "feature"]);
+          }
+          fixture.setBranchPullRequests({
+            feature: {
+              number: 7,
+              title: "Work",
+              url: "https://github.com/example/repo/pull/7",
+              baseRef: "main",
+              headRef: "feature",
+              headSha,
+              state: "merged",
+              repositoryKey: null,
+              updatedAt: "2026-06-08T12:00:00.000Z",
+            } as GitManager.GitBranchPullRequest,
+          });
+          yield* fs.writeFileString(`${worktree}/.env`, "local data\n");
+          const thread = shell({
+            branch: "feature",
+            worktreePath: worktree,
+            status: "completed",
+            createdAt: at(-3 * DAY_MS),
+            updatedAt: at(-DAY_MS),
+            settledAt: state === "settled" || state.startsWith("shared") ? at(-DAY_MS) : null,
+            archivedAt: state === "archived" || state.startsWith("unarchived") ? at(-DAY_MS) : null,
+          });
+          const other = shell({
+            id: ThreadId.make("other"),
+            branch: "feature",
+            worktreePath: worktree,
+            status: "completed",
+            createdAt: at(-3 * DAY_MS),
+            updatedAt: at(-2 * DAY_MS),
+            lineage: {
+              parentThreadId: null,
+              rootThreadId: ThreadId.make("other"),
+              relationshipToParent: null,
+            },
+          });
+          fixture.setThreads(state.startsWith("shared") ? [thread, other] : [thread]);
+          if (state.startsWith("unarchived"))
+            fixture.setDuringPullRequestLookup(() =>
+              Effect.sync(() => fixture.setThreads([{ ...thread, archivedAt: null }])),
+            );
+
+          const report = yield* fixture.service.runNow;
+          expect(report.entries[0]).toMatchObject({ outcome, reason });
+          expect(yield* fs.exists(`${worktree}/.env`)).toBe(outcome === "kept");
         }),
       ),
   );

@@ -1888,9 +1888,14 @@ const make = Effect.gen(function* () {
           settledFor !== null &&
           settings.worktreeSettledAfterDays !== null &&
           settledFor >= settings.worktreeSettledAfterDays * DAY_MS;
+        // Fork: threads that share a worktree without an owner must all be finished.
+        const finished = (deleted || worktreeOwner(group) === undefined ? group : [thread]).every(
+          (member) =>
+            member.archivedAt !== null ||
+            worktreeSettlementChain(member, threadsById, now, serverSettings).length > 0,
+        );
         // A worktree is unchanged before its first commit, so only finished threads qualify.
-        const unchangedApplies =
-          settings.worktreeUnchanged && (settledThread !== undefined || thread.archivedAt !== null);
+        const unchangedApplies = settings.worktreeUnchanged && finished;
         let eligible = deleted || old || settled;
         let removalReason = deleted
           ? "thread was deleted"
@@ -1904,12 +1909,14 @@ const make = Effect.gen(function* () {
               ? settledFor === null
                 ? "not settled"
                 : `settled for ${settledDays} of ${formatDays(settings.worktreeSettledAfterDays)}`
-              : settings.worktreeOnMerge
+              : settings.worktreeOnMerge && finished
                 ? "not merged"
                 : unchangedApplies
                   ? "has commits beyond the default branch"
-                  : settings.worktreeUnchanged
-                    ? "not settled"
+                  : settings.worktreeOnMerge || settings.worktreeUnchanged
+                    ? group.length > 1
+                      ? "a thread using it is not settled"
+                      : "not settled"
                     : "no rules apply";
         // The merge and unchanged rules read Git, which a scratch folder does not have.
         if (scratch && !eligible)
@@ -1986,6 +1993,7 @@ const make = Effect.gen(function* () {
                   previous === undefined ||
                   shell.branch !== thread.branch ||
                   !Equal.equals(shell.settledAt, previous.settledAt) ||
+                  !Equal.equals(shell.archivedAt, previous.archivedAt) ||
                   (shell.settledAt !== null &&
                     !Equal.equals(shell.updatedAt, previous.updatedAt)) ||
                   !storageCleanupThreadIdle(shell, now, serverSettings) ||
@@ -2198,6 +2206,9 @@ const make = Effect.gen(function* () {
         if (changed !== false && !detached) return yield* keepChanged;
         const keepNotDue = (reason: string) =>
           detached ? keepChanged : Effect.sync(() => keep(reason));
+        // Fork: an open thread goes on after its pull request merges, and removal would take its
+        // ignored files, such as notes and .env.
+        if (!eligible && !finished) return yield* keepNotDue(notDueReason);
         const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
         let trackedHeads: ReadonlyMap<string, string> | null = null;
         if (!eligible) {
