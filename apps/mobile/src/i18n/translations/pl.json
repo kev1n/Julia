@@ -15699,5 +15699,6 @@
   "cc1757e88a8e6d3a": "Ma do ciebie pytanie",
   "17f925b37b929c9f": "Czeka na twoją zgodę",
   "baa9c5f39dc08b57": ["Nie udało się wczytać: ", ["page"], "."],
-  "a8cc38d872948f7b": "Żaden z twoich komputerów nie ma tej strony."
+  "a8cc38d872948f7b": "Żaden z twoich komputerów nie ma tej strony.",
+  "35818e28367992c3": [["duration"], " za najnowszą wersją"]
 }

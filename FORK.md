@@ -147,7 +147,11 @@ and `totalDiskBytes` of the home volume (optional, so an older server shows disk
 While the tab is open and the window visible (phone: screen focused and app in front) the client
 asks each connected server again every 5 seconds, the server's own snapshot cache; otherwise it
 asks nothing. A machine whose connection is down, or whose server stops answering, shows
-`Offline · last seen 12m ago` from the newest snapshot time this client saw. The phone has the
+`Offline · last seen 12m ago` from the newest snapshot time this client saw. A machine whose build
+is three days older than the newest one on any paired machine shows `3d 4h behind the newest version`
+(the build time is in the version). That is a reason to look, for example at something there that
+never stops running, a broken installer or a release without a Linux archive; nothing is forced. An
+offline machine shows only that it is offline, since it cannot update. The phone has the
 same tab on its Usage screen, drawn from the same `machineCards.ts`.
 
 Wherever a machine is picked, each machine also shows those numbers on one line
