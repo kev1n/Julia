@@ -30,6 +30,7 @@ import {
   type ThreadListItem,
 } from "./threadList";
 import { computeThreadMoveAvailability } from "./threadOrder";
+import { triageRankKey } from "../../fork/threadListStages";
 
 /**
  * Screens' select handlers read the content-only key set; a fresh one per list rebuild gave
@@ -190,6 +191,8 @@ export function useThreadList(input: {
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
+  /** Groups threads that reorder together; the sidebar moves threads only within a project group. */
+  readonly projectGroupKey?: (thread: LayoutInput["threads"][number]) => string;
 }) {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
@@ -239,22 +242,29 @@ export function useThreadList(input: {
     input.pendingOrder != null || activeReorderDisabled
       ? ""
       : reorderableSectionMask(orderedReorderSections.active, input.activeReorderEnvironmentIds);
-  // Compute move availability per section; per-row planning is quadratic.
+  // Compute move availability per section and project group; per-row planning is quadratic.
   const moveAvailability = useMemo(() => {
+    const projectKey = input.projectGroupKey ?? (() => "");
     const sectionAvailability = (
       section: "pinned" | "active",
       ordered: ReadonlyArray<LayoutInput["threads"][number]>,
       reorderMask: string,
-    ) =>
-      ordered.length === 0
+    ) => {
+      // Fork: open threads move only among their own catalog rank (fork/threadListStages.ts).
+      const groupKey = section === "active" ? triageRankKey(threads, projectKey) : projectKey;
+      const allByGroup = groupRows(threads, groupKey);
+      return ordered.length === 0
         ? []
-        : computeThreadMoveAvailability({
-            allThreads: threads,
-            section,
-            pendingOrder: input.pendingOrder,
-            reorderableEnvironmentIds: reorderableEnvironmentIdsForMask(ordered, reorderMask),
-            ordered,
-          });
+        : [...groupRows(ordered, groupKey)].flatMap(([key, rows]) => [
+            ...computeThreadMoveAvailability({
+              allThreads: allByGroup.get(key) ?? [],
+              section,
+              pendingOrder: input.pendingOrder,
+              reorderableEnvironmentIds: reorderableEnvironmentIdsForMask(ordered, reorderMask),
+              ordered: rows,
+            }),
+          ]);
+    };
     return new Map([
       ...sectionAvailability("pinned", orderedReorderSections.pinned, pinnedReorderMask),
       ...(activeReorderDisabled
@@ -263,6 +273,7 @@ export function useThreadList(input: {
     ]);
   }, [
     threads,
+    input.projectGroupKey,
     input.pendingOrder,
     orderedReorderSections,
     pinnedReorderMask,
@@ -410,6 +421,7 @@ export function useThreadList(input: {
       moveAvailability,
       shelfPreferencesLoading: !input.shelfPreferencesLoaded,
       groupHeadings: layout.groupHeadings,
+      stageHeadings: layout.stageHeadings,
       resolve: messages,
     });
   }, [
@@ -482,4 +494,15 @@ export function useThreadListProjectFolders(input: {
     ): EnvironmentProject | undefined =>
       resolveProjectFolderNewThreadProject({ scope, preferredProjectRef, canOperate }),
   };
+}
+
+function groupRows<Row>(rows: ReadonlyArray<Row>, keyOf: (row: Row) => string) {
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  return groups;
 }

@@ -76,6 +76,7 @@ import {
   IDLE_COMPACTING_LABELS,
   fileQuotePreview,
   resolveUserMessageFileCards,
+  resolveUserMessageGrouping,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
   withoutVoiceReferences,
@@ -337,6 +338,20 @@ import {
   type ThreadFeedRow,
 } from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
+import {
+  type CaptainFeed,
+  CaptainFeedRow,
+  CaptainReplyBubble,
+  CaptainRowActions,
+  captainRowStyle,
+  useCaptainFeed,
+  useShowsActions,
+} from "../../fork/captains/CaptainFeed";
+import { CaptainChatEnd, useAnsweredHere, useCaptainScreen } from "../../fork/captains/CaptainAsk";
+import { captainChatToolCalls, isByPerson } from "@t3tools/client-runtime/state/captain-rows";
+import { captainFeedRows, hiddenRunId } from "../../fork/captains/captainFeedRows";
+import { useCaptainRecordOfChat } from "../../fork/captains/captainsState";
+import { useDeferredWork } from "./useDeferredWork";
 import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
@@ -380,11 +395,9 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import {
   environmentThreadDetails,
   environmentThreadShells,
-  threadEnvironment,
   threadFamilies,
 } from "../../state/threads";
 import { ThreadWorkflowOpening, useWorkflowOpening } from "./thread-workflow-opening";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { useV2ItemSupport } from "../../state/v2-item-support";
 import {
   fileRoutePathSegments,
@@ -421,6 +434,23 @@ import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
 // iOS interactive dismissal starts only once the finger reaches the keyboard, below the floating
 // composer, so a drag toward older messages dismisses it explicitly.
 const KEYBOARD_DISMISS_DRAG_DISTANCE = 16;
+/** Fork: the list follows its end only with a row in it, and a captain that never spoke has none. */
+const CAPTAIN_FIRST_ROWS: ReadonlyArray<GroupedThreadFeedRow> = [
+  {
+    type: "thinking",
+    id: "captain-first",
+    createdAt: "",
+    runId: null,
+    terminalAssistant: false,
+    failedRun: false,
+    userMessageGrouping: resolveUserMessageGrouping(undefined, undefined, undefined),
+  },
+];
+/** Fork: a captain's question stands in the footer, so the end is followed as that grows. */
+const CAPTAIN_FEED_MAINTAIN_SCROLL_AT_END = {
+  ...THREAD_FEED_MAINTAIN_SCROLL_AT_END,
+  on: { ...THREAD_FEED_MAINTAIN_SCROLL_AT_END.on, footerLayout: true },
+} as const;
 
 const linkedThreadEnvironmentIds = (markdown: string, environmentId: EnvironmentId) =>
   hasThreadLinks(markdown)
@@ -457,7 +487,8 @@ export interface ThreadFeedHistoryControls {
   readonly error: string | null;
   readonly onLoadEarlier: () => void;
   /** Loads the entry: the history down to it, or the page around it when it is far back. */
-  readonly onLoadThrough: (entryId: string) => void;
+  /** Fork: false when the thread cannot load yet, as while it reconnects, and has to be asked again. */
+  readonly onLoadThrough: (entryId: string) => Promise<boolean>;
   readonly gaps: ReadonlyArray<ThreadHistoryGapSeam>;
   readonly onLoadGap: (seamItemId: string) => Promise<unknown>;
   /** A visible turn item holds a deferred turn fold, which can hide a jump target. */
@@ -582,6 +613,7 @@ function AssistantForkButton(props: {
   const gt = useGT();
   const { fork, busy } = useForkFromRun(props.environmentId, props.sourceTitle);
   const canFork = canForkProjectedAssistantItem({
+    contextMode: "without_tool_results",
     projectedItem: props.projectedItem,
     capabilities: support.providerSession?.capabilities,
   });
@@ -2029,33 +2061,13 @@ function RunFoldButton({
   iconColor: ColorValue;
 }) {
   const gt = useGT();
-  const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
-  const anchorsKey = entry.deferredWorkItemIds?.join("\n") ?? "";
-  const [failed, setFailed] = useState(false);
-  const load = () => {
-    if (!anchorsKey) return;
-    void Promise.all(
-      anchorsKey
-        .split("\n")
-        .map((workAnchorId) => loadWork({ environmentId, input: { threadId, workAnchorId } })),
-    ).then((results) =>
-      setFailed(
-        results.some((result) => result._tag === "Failure" || result.value._tag === "error"),
-      ),
-    );
-  };
-  const loadOnExpand = useEffectEvent(load);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Restored expanded folds load their deferred server history on mount.
-  useEffect(() => {
-    if (entry.expanded && anchorsKey && environmentId && threadId) loadOnExpand();
-  }, [entry.expanded, anchorsKey, environmentId, threadId]);
-  const error = anchorsKey && failed ? gt`Couldn't load work. Tap to retry.` : null;
-  const loading = entry.expanded && anchorsKey !== "" && !failed;
-  const toggle = () => {
-    setFailed(false);
-    if (error && entry.expanded) load();
-    else onToggle(entry.runId);
-  };
+  const { failed, loading, toggle } = useDeferredWork({
+    fold: entry,
+    environmentId,
+    threadId,
+    onToggle,
+  });
+  const error = failed ? gt`Couldn't load work. Tap to retry.` : null;
 
   return (
     <View className="min-w-0 flex-1">
@@ -2150,6 +2162,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   const m = useMessages();
   const parentGallery = useContext(FilePreviewGallery);
   const { message, detailRef, attachments, showAssistantMeta, failedRun, iconSubtleColor } = props;
+  const showsActions = useShowsActions();
   const itemId = message.projectedItem?.item.id;
   const liveText = useAtomValue(
     message.streaming && detailRef !== null && itemId !== undefined
@@ -2174,7 +2187,8 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
     >
       {renderedText.trim().length > 0 ? (
-        <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
+        // Fork: gives the images their width, and in a captain's chat a bubble (fork/captains).
+        <CaptainReplyBubble imageWidth={props.markdownContentWidth} wide={hasWideBlock}>
           <AssistantMarkdownContent
             markdown={renderedText}
             environmentId={props.environmentId}
@@ -2189,7 +2203,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             readAloudId={readAloudId}
             readAloudReadable={showAssistantMeta}
           />
-        </MarkdownImageAvailableWidthContext>
+        </CaptainReplyBubble>
       ) : null}
       <MessageAttachmentList
         attachments={attachments}
@@ -2197,7 +2211,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         onPressPreview={props.onPressPreview}
         onPlaybackStart={props.onPlaybackStart}
       />
-      {showAssistantMeta ? (
+      {showAssistantMeta && showsActions ? (
         <View className="mt-1 flex-row items-center gap-1">
           <CopyTextButton
             accessibilityLabel={m(msg("Copy message"))}
@@ -2252,7 +2266,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   return <FilePreviewGallery value={gallery}>{content}</FilePreviewGallery>;
 });
 
-function renderFeedEntry(
+function renderPlainFeedEntry(
   info: { item: GroupedThreadFeedRow; index: number },
   props: Pick<
     ThreadFeedProps,
@@ -2287,7 +2301,7 @@ function renderFeedEntry(
     readonly onToggleWorkRow: (rowId: string, anchorKey: string) => void;
     readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
-    readonly onToggleTurnFold: (runId: RunId) => void;
+    readonly onToggleTurnFold: (runId: RunId, heldRowId?: string) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
@@ -2308,6 +2322,8 @@ function renderFeedEntry(
     readonly contentWidth: number;
     readonly threadTitle: string;
     readonly workflowOpening: WorkflowOpening | null;
+    /** Fork: a sent message of a captain's chat is only its words (fork/captains). */
+    readonly hidesActions?: boolean;
     readonly m: ReturnType<typeof useMessages>;
   },
 ) {
@@ -2446,7 +2462,10 @@ function renderFeedEntry(
   if (entry.type === "sent-message") {
     return (
       <View className="mb-1 px-1">
-        <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
+        <CaptainReplyBubble
+          imageWidth={props.markdownContentWidth}
+          wide={hasWideMarkdownBlock(entry.text, WIDE_MARKDOWN_BLOCK_OPTIONS)}
+        >
           <AssistantMarkdownContent
             markdown={entry.text}
             environmentId={props.environmentId}
@@ -2458,18 +2477,20 @@ function renderFeedEntry(
             renderImage={props.renderMarkdownImage}
             skills={props.skills}
           />
-        </MarkdownImageAvailableWidthContext>
+        </CaptainReplyBubble>
         {entry.text.trim().length > 0 ? (
-          <View className="mt-1 flex-row items-center gap-1">
-            <CopyTextButton
-              accessibilityLabel={m(msg("Copy message"))}
-              text={entry.text}
-              onBeforeCopy={props.onCancelPendingWorkRowCopy}
-              tintColor={iconSubtleColor}
-              buttonSize={props.replyActionSize.button}
-              iconSize={props.replyActionSize.icon}
-            />
-          </View>
+          <CaptainRowActions>
+            <View className="mt-1 flex-row items-center gap-1">
+              <CopyTextButton
+                accessibilityLabel={m(msg("Copy message"))}
+                text={entry.text}
+                onBeforeCopy={props.onCancelPendingWorkRowCopy}
+                tintColor={iconSubtleColor}
+                buttonSize={props.replyActionSize.button}
+                iconSize={props.replyActionSize.icon}
+              />
+            </View>
+          </CaptainRowActions>
         ) : null}
       </View>
     );
@@ -2971,7 +2992,7 @@ function renderFeedEntry(
               ) : null}
             </View>
           ) : null}
-          {bubbleBodyVisible ? (
+          {bubbleBodyVisible && (!props.hidesActions || entry.pendingMessage) ? (
             <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
               {foldRowId !== null && senderRef ? (
                 <OpenSenderThreadButton
@@ -3109,6 +3130,25 @@ function renderFeedEntry(
       renderReasoning={props.renderReasoning}
       onPressPreview={props.onPressPreview}
     />
+  );
+}
+
+/** Fork: the row, dressed when the chat is a captain's (fork/captains). */
+function renderFeedEntry(
+  info: Parameters<typeof renderPlainFeedEntry>[0],
+  props: Parameters<typeof renderPlainFeedEntry>[1] & { readonly captainFeed: CaptainFeed | null },
+) {
+  const { captainFeed } = props;
+  return (
+    <CaptainFeedRow
+      feed={captainFeed}
+      row={info.item}
+      environmentId={props.environmentId}
+      threadId={props.threadId}
+      onToggleWork={(runId) => props.onToggleTurnFold(runId, info.item.id)}
+    >
+      {renderPlainFeedEntry(info, { ...props, ...captainRowStyle(captainFeed, info.item) })}
+    </CaptainFeedRow>
   );
 }
 
@@ -3414,6 +3454,7 @@ function useThreadFeedPresentation(
   expandedTurnIds: ReadonlySet<RunId>,
   expandedWorkGroups: Record<string, boolean>,
   revealedMessageId: MessageId | null,
+  isCaptainChat: boolean,
 ) {
   const [feedCache] = useState(createThreadFeedCache);
   const messages = useMessages();
@@ -3435,7 +3476,10 @@ function useThreadFeedPresentation(
         hasSubagents: props.onOpenAgents !== undefined,
         environmentId: props.environmentId,
         childThreadInputs: props.childThreadInputs,
-        toolCallVisibility: props.toolCallVisibility ?? "showAll",
+        toolCallVisibility: captainChatToolCalls(
+          isCaptainChat,
+          props.toolCallVisibility ?? "showAll",
+        ),
         revealedMessageId,
         windowsHost: props.windowsHost ?? false,
       },
@@ -4458,10 +4502,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // the committed list holds the target row with end maintenance off.
   // Opening at the last user message rides the same path once, from the first rows the feed shows.
   const [openAnchorMessageId, setOpenAnchorMessageId] = useState<MessageId | null | undefined>();
+  // Fork: a captain's chat shows texts, not the work behind them (fork/captains).
+  const isCaptainChat = useCaptainRecordOfChat(props.detailRef) !== null;
   if (openAnchorMessageId === undefined && props.feed.length > 0) {
     const lastUserMessage =
       props.openAtLastUserMessage && !props.jumpToMessageId
-        ? props.feed.findLast((entry) => entry.type === "message" && entry.message.role === "user")
+        ? props.feed.findLast(
+            (entry) =>
+              entry.type === "message" &&
+              entry.message.role === "user" &&
+              (!isCaptainChat || isByPerson(entry.message)),
+          )
         : undefined;
     setOpenAnchorMessageId(lastUserMessage?.type === "message" ? lastUserMessage.message.id : null);
   }
@@ -4474,29 +4525,56 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
   }
   const [appendPendingTurn] = useState(createPendingTurnAppender);
+  const answered = useAnsweredHere();
+  const captainScreen = useCaptainScreen();
   const { presentation: basePresentedFeed, failedRunIds } = useThreadFeedPresentation(
     props,
     expandedTurnIds,
     expandedWorkGroups,
     revealedMessageId,
+    isCaptainChat,
   );
   // Keep these derivations separate so React Compiler can reuse extraData. A fresh
   // extraData makes LegendList recheck fixed sizes for every row, including offscreen ones.
   const presentedFeed = useMemo(
     () =>
       appendGuestPendingMessages(
-        appendPendingTurn(basePresentedFeed, { zen: props.toolCallVisibility === "zen" }, m),
+        appendPendingTurn(
+          isCaptainChat
+            ? captainFeedRows(basePresentedFeed, {
+                latestRun: props.latestRun,
+                workingSince: props.activeWorkStartedAt,
+                openRunIds: expandedTurnIds,
+                answered: answered ?? [],
+              })
+            : basePresentedFeed,
+          { zen: isCaptainChat || props.toolCallVisibility === "zen" },
+          m,
+        ),
         guestShare,
         m,
       ),
-    [appendPendingTurn, basePresentedFeed, props.toolCallVisibility, m, guestShare],
+    [
+      appendPendingTurn,
+      basePresentedFeed,
+      isCaptainChat,
+      expandedTurnIds,
+      answered,
+      props.latestRun,
+      props.activeWorkStartedAt,
+      props.toolCallVisibility,
+      m,
+      guestShare,
+    ],
   );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
   const jumpRunId =
     jumpReady &&
     !presentedFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
-      ? messageFoldRunId(props.feed, jumpToMessageId, presentedFeed, props.latestRun)
+      ? // Fork: what a captain's chat leaves out shows with the work (fork/captains).
+        (messageFoldRunId(props.feed, jumpToMessageId, basePresentedFeed, props.latestRun) ??
+        (isCaptainChat ? hiddenRunId(props.feed, jumpToMessageId) : null))
       : null;
   if (jumpRunId && !expandedTurnIds.has(jumpRunId)) {
     setInteractionState((current) => ({
@@ -4555,7 +4633,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
   const historyLoading = props.historyControls?.loading ?? false;
+  // Fork: how a captain's chat dresses its rows; null in any other thread (fork/captains).
+  const captainFeed = useCaptainFeed(props.detailRef, contentWidth, markdownStyles, theme);
   const listExtraData = {
+    captainFeed,
     appearance: listAppearanceData,
     pendingFoldMessageId,
     setupAnchorId: presentedFeed[setupAnchorIndex]?.id,
@@ -5085,8 +5166,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onToggleWorkRow(rowId, anchorKey);
   });
 
-  const onToggleTurnFold = (runId: RunId) => {
-    preserveDisclosurePosition(`run-fold:${runId}`);
+  const onToggleTurnFold = (runId: RunId, heldRowId?: string) => {
+    if (heldRowId === undefined) preserveDisclosurePosition(`run-fold:${runId}`);
+    // Fork: a captain's reply stays where it is while its work opens above it.
+    else listRef.current?.anchorVisibleContent({ key: heldRowId });
     setInteractionState((current) => {
       const next = new Set(current.expandedTurnIds);
       if (next.has(runId)) {
@@ -5127,7 +5210,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       case "work-toggle":
         return entry.thought || entry.streamingThoughtItemId ? undefined : WORK_GROUP_TOGGLE_HEIGHT;
       case "thinking":
-        return WORK_GROUP_TOGGLE_HEIGHT;
+        return isCaptainChat ? undefined : WORK_GROUP_TOGGLE_HEIGHT;
       case "activity-group":
         if (entry.activities[0]?.projectedItem.item.type === "subagent") {
           return undefined;
@@ -5221,7 +5304,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     reflowAnchorRef,
   ]);
 
-  const renderItem = (info: { item: GroupedThreadFeedRow; index: number }) => (
+  const renderRow = (info: { item: GroupedThreadFeedRow; index: number }) => (
     <DisclosureRow
       key={info.item.id}
       itemKey={info.item.id}
@@ -5263,6 +5346,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             />
           ) : null}
           {renderFeedEntry(info, {
+            captainFeed,
             m,
             detailRef: props.detailRef,
             formatMessageTime,
@@ -5330,6 +5414,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       </MessageImageGalleryScope>
     </DisclosureRow>
   );
+  const renderItem = (info: { item: GroupedThreadFeedRow; index: number }) =>
+    info.item === CAPTAIN_FIRST_ROWS[0] ? <View style={{ height: 1 }} /> : renderRow(info);
 
   if (props.contentPresentation.kind === "unavailable" && props.queuedMessages.length === 0) {
     return (
@@ -5377,11 +5463,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             // A send with the keyboard open scrolls to the end once the keyboard has closed; following
             // the new row while it closes jumps the feed against the keyboard.
             maintainScrollAtEnd={
-              jumpReady || props.sendingWithKeyboard ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END
+              jumpReady || props.sendingWithKeyboard
+                ? false
+                : captainScreen.followsEnd
+                  ? CAPTAIN_FEED_MAINTAIN_SCROLL_AT_END
+                  : THREAD_FEED_MAINTAIN_SCROLL_AT_END
             }
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
             maintainVisibleContentPosition
-            data={groupedFeed}
+            data={groupedFeed.length === 0 && answered !== null ? CAPTAIN_FIRST_ROWS : groupedFeed}
             extraData={listExtraData}
             renderItem={renderItem}
             viewabilityConfig={THREAD_MEDIA_VIEWABILITY_CONFIG}
@@ -5472,6 +5562,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               props.pendingHandoff ||
               props.statusLines?.length ||
               gapSeamsByRow.has(null) ||
+              answered !== null ||
               props.footer ? (
                 <>
                   {gapControls(null)}
@@ -5488,6 +5579,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                     <ThreadStatusLine key={line.key} line={line} iconColor={iconSubtleColor} />
                   ))}
                   {props.footer}
+                  {/* Fork: a captain's open question (fork/captains). */}
+                  {answered !== null && props.contentPresentation.kind === "ready" ? (
+                    <CaptainChatEnd rows={presentedFeed} />
+                  ) : null}
                 </>
               ) : null
             }
@@ -5500,6 +5595,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           />
         </View>
         {presentedFeed.length === 0 &&
+        answered === null &&
         !props.worktreeSetup &&
         props.activeWorkStartedAt === null &&
         props.contentPresentation.kind === "ready" ? (

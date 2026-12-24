@@ -113,6 +113,7 @@ vi.mock("../../state/atom-registry", async () => {
                             threadSnooze: true,
                             threadPinning: true,
                             threadPinReorder: true,
+                            threadActiveReorder: true,
                             threadTitleRegeneration: true,
                           },
                         },
@@ -369,6 +370,63 @@ describe("thread reorder connection availability", () => {
       expect.objectContaining({ action: "reorderActive", environmentId: primaryEnvironmentId }),
     ]);
   });
+});
+
+it("arranges only the selected project even with keyless read-only threads elsewhere", async () => {
+  const moved = makeThread({ pinnedAt: "2026-09-02T00:00:00.000Z" });
+  const neighbour = makeThread({
+    id: ThreadId.make("neighbour"),
+    pinnedAt: moved.pinnedAt,
+    createdAt: "2026-09-02T00:00:00.000Z",
+  });
+  const other = makeThread({
+    id: ThreadId.make("foreign"),
+    environmentId: otherEnvironmentId,
+    projectId: ProjectId.make("another-project"),
+    pinnedAt: moved.pinnedAt,
+  });
+  state.shells = [moved, other, neighbour];
+  expect(
+    await useThreadListActions().moveThread(moved, "up", undefined, [
+      { environmentId: primaryEnvironmentId, projectId: moved.projectId },
+    ]),
+  ).toBe(true);
+  expect(state.requests.map((request) => request.input.threadId).sort()).toEqual([
+    "neighbour",
+    "thread",
+  ]);
+  state.requests = [];
+  expect(
+    await useThreadListActions().moveThread(moved, "up", undefined, [
+      { environmentId: otherEnvironmentId, projectId: other.projectId },
+    ]),
+  ).toBe(false);
+  expect(state.requests).toEqual([]);
+});
+
+it("moves active threads against project neighbours, not interleaved global neighbours", async () => {
+  const moved = makeThread({ id: ThreadId.make("moved"), createdAt: "2026-09-01T00:00:00.000Z" });
+  const neighbour = makeThread({
+    id: ThreadId.make("neighbour"),
+    createdAt: "2026-09-03T00:00:00.000Z",
+  });
+  const foreign = makeThread({
+    id: ThreadId.make("foreign"),
+    projectId: ProjectId.make("another-project"),
+    environmentId: otherEnvironmentId,
+    createdAt: "2026-09-02T00:00:00.000Z",
+  });
+  state.shells = [moved, neighbour, foreign];
+  expect(
+    await useThreadListActions().moveThread(moved, "up", undefined, [
+      { environmentId: primaryEnvironmentId, projectId: moved.projectId },
+    ]),
+  ).toBe(true);
+  expect(
+    state.requests
+      .map((request) => ({ action: request.action, id: request.input.threadId }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
+  ).toEqual([{ action: "reorderActive", id: "moved" }]);
 });
 
 describe("thread action undo", () => {
@@ -855,5 +913,44 @@ describe("bulk thread actions", () => {
 
     actions.confirmDeleteThreads([first]);
     expect(state.dialogs).toHaveLength(2);
+  });
+});
+
+describe("tabbed threads", () => {
+  const tab = (id: string, input: Partial<EnvironmentThreadShell> = {}) =>
+    makeThread({
+      id: ThreadId.make(id),
+      chatGroupId: ThreadId.make("thread"),
+      worktreePath: "/repo/worktrees/feature",
+      ...input,
+    });
+  const calls = () => state.requests.map(({ action, input }) => ({ action, ...input }));
+
+  it("pins a strip into the slot it already holds with one command", async () => {
+    const thread = tab("thread");
+    state.shells = [
+      thread,
+      tab("second", { pinnedAt: "2026-09-02T00:00:00.000Z", pinOrderKey: "m" }),
+    ];
+    expect(await useThreadListActions().pinThread(thread)).toBe(true);
+    expect(calls()).toEqual([{ action: "pin", threadId: "thread", orderKey: "m" }]);
+  });
+
+  it("unpins a strip with one command", async () => {
+    const pinnedAt = "2026-09-02T00:00:00.000Z";
+    const thread = tab("thread", { pinnedAt, pinOrderKey: "a" });
+    state.shells = [thread, tab("second", { pinnedAt, pinOrderKey: "a" }), tab("third")];
+    expect(await useThreadListActions().unpinThread(thread)).toBe(true);
+    expect(calls()).toEqual([{ action: "unpin", threadId: "thread" }]);
+  });
+
+  it("archives every tab in a strip", async () => {
+    const thread = tab("thread");
+    state.shells = [thread, tab("second")];
+    expect(await useThreadListActions().archiveThread(thread)).toBe(true);
+    expect(calls()).toEqual([
+      { action: "archive", threadId: "thread" },
+      { action: "archive", threadId: "second" },
+    ]);
   });
 });

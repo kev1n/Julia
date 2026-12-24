@@ -112,6 +112,7 @@ import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
 import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
+import { useCaptainRecordOfChat } from "../../fork/captains/captainsState";
 import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useMissingWorkspace } from "./useThreadWorkspace";
@@ -693,7 +694,6 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 function ThreadRouteHeader(
   props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle"> & {
     readonly project: EnvironmentProject | null;
-    readonly statusLabel: string | null;
     readonly statusAccent: boolean;
     readonly environmentLabel: string | null;
     readonly originLabel: string | null;
@@ -711,6 +711,7 @@ function ThreadRouteHeader(
   return (
     <ThreadHeader
       {...headerProps}
+      statusLabel={statusLabel}
       subtitle={subtitle}
       subtitleAccent={statusLabel !== null && statusAccent}
     />
@@ -759,7 +760,9 @@ function ThreadRouteContent(
   });
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
-  const requests = useSelectedThreadRequests();
+  // Fork: fork/captains.
+  const isCaptainChat = useCaptainRecordOfChat(selectedThreadDetailRef) !== null;
+  const requests = useSelectedThreadRequests({ plainQuestionsInChat: isCaptainChat });
   useThreadStatusAnnouncements({
     threadKey:
       selectedThread === null || isProviderNativeSubagentThread(selectedThread.source)
@@ -834,12 +837,13 @@ function ThreadRouteContent(
           input: { threadId: selectedThread.id },
         });
       },
-      onLoadThrough: (throughEntryId: string) => {
-        void loadEarlierHistory({
+      onLoadThrough: async (throughEntryId: string) => {
+        const result = await loadEarlierHistory({
           environmentId: selectedThread.environmentId,
           // The feed draws gaps, so a message far back loads as the page around it.
           input: { threadId: selectedThread.id, throughEntryId, detach: true },
         });
+        return result._tag === "Failure" || result.value._tag !== "noop";
       },
     };
   })();
@@ -1097,31 +1101,38 @@ function ThreadRouteContent(
     void navigation.navigate("Connections");
   };
   const confirmedStopTargetsRef = useRef(new Set<string>());
-  const handleStopThread = useStableCallback((threadKey: string, confirmedRunId: RunId | null) => {
-    if (
-      !selectedThread ||
-      scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
-      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
-      composer.interruptibleRunId === null ||
-      (confirmedRunId !== null && confirmedRunId !== composer.interruptibleRunId)
-    ) {
-      return;
-    }
-    confirmedStopTargetsRef.current.add(
-      JSON.stringify([
-        selectedThread.environmentId,
-        selectedThread.id,
-        composer.interruptibleRunId,
-      ]),
-    );
-    return interruptThreadTurn({
-      environmentId: selectedThread.environmentId,
-      input: {
-        threadId: selectedThread.id,
-        runId: composer.interruptibleRunId,
-      },
-    });
-  });
+  const handleStopThread = useStableCallback(
+    (
+      threadKey: string,
+      confirmedRunId: RunId | null,
+      options?: { readonly keepSubagents?: boolean },
+    ) => {
+      if (
+        !selectedThread ||
+        scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
+        !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
+        composer.interruptibleRunId === null ||
+        (confirmedRunId !== null && confirmedRunId !== composer.interruptibleRunId)
+      ) {
+        return;
+      }
+      confirmedStopTargetsRef.current.add(
+        JSON.stringify([
+          selectedThread.environmentId,
+          selectedThread.id,
+          composer.interruptibleRunId,
+        ]),
+      );
+      return interruptThreadTurn({
+        environmentId: selectedThread.environmentId,
+        input: {
+          threadId: selectedThread.id,
+          runId: composer.interruptibleRunId,
+          ...(options?.keepSubagents === true ? { keepSubagents: true } : {}),
+        },
+      });
+    },
+  );
 
   const handleResumeQueue = async () => {
     if (!selectedThread || missingWorkspace) return;
@@ -1361,22 +1372,26 @@ function ThreadRouteContent(
           composer.interruptibleRunId ?? worktreeSetup?.startedAt,
         ])
       : null;
-  const stopConfirmedRun = useStableCallback(async (target: string) => {
-    if (!selectedThread || target !== stopTarget) return;
-    confirmedStopTargetsRef.current.add(target);
-    if (awaitingBootstrapTurn) {
-      const result = await handleCancelWorktreeSetup();
-      if (result?._tag !== "Success" || result.value.cancelled) return;
-    }
-    void handleStopThread(
-      scopedThreadKey(selectedThread.environmentId, selectedThread.id),
-      composer.interruptibleRunId,
-    );
-  });
-  const handleRequestStopThread = () => {
+  const stopConfirmedRun = useStableCallback(
+    async (target: string, options?: { readonly keepSubagents?: boolean }) => {
+      if (!selectedThread || target !== stopTarget) return;
+      confirmedStopTargetsRef.current.add(target);
+      if (awaitingBootstrapTurn) {
+        const result = await handleCancelWorktreeSetup();
+        if (result?._tag !== "Success" || result.value.cancelled) return;
+      }
+      void handleStopThread(
+        scopedThreadKey(selectedThread.environmentId, selectedThread.id),
+        composer.interruptibleRunId,
+        options,
+      );
+    },
+  );
+  const handleRequestStopThread = (options?: { readonly keepSubagents?: boolean }) => {
     if (!selectedThread || stopTarget === null) return;
-    if (confirmedStopTargetsRef.current.has(stopTarget)) {
-      void stopConfirmedRun(stopTarget);
+    // Picking from the stop-subagents menu is already a deliberate choice.
+    if (options !== undefined || confirmedStopTargetsRef.current.has(stopTarget)) {
+      void stopConfirmedRun(stopTarget, options);
       return;
     }
     Dialog.confirm({
@@ -1687,6 +1702,7 @@ function ThreadRouteContent(
         activePendingApprovals={requests.activePendingApprovals}
         respondingApprovalId={requests.respondingApprovalId}
         activePendingUserInput={requests.activePendingUserInput}
+        asksPlainly={requests.asksPlainly}
         activePendingUserInputDrafts={requests.activePendingUserInputDrafts}
         activePendingUserInputAnswers={requests.activePendingUserInputAnswers}
         respondingUserInputId={requests.respondingUserInputId}
@@ -1694,6 +1710,7 @@ function ThreadRouteContent(
         historyControls={historyControls}
         activeThreadBusy={composer.activeThreadBusy}
         canStopThread={stopTarget !== null}
+        keptSubagentCount={awaitingBootstrapTurn ? 0 : composer.keptSubagentCount}
         queuedRunEdit={composer.queuedRunEdit}
         composerDraftKey={composer.composerDraftKey}
         followUpBehavior={composer.followUpBehavior}

@@ -90,6 +90,7 @@ import {
   ThreadListPendingRow,
   ThreadListRow,
   ThreadListSettledShelfHeader,
+  ThreadListProjectHeader,
   ThreadListShowMoreRow,
   ThreadListSnoozedShelfHeader,
   ThreadListWorkingShelfHeader,
@@ -102,7 +103,6 @@ import {
   threadListRowsAreEqual,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
-  type ThreadListRowItem,
 } from "../threads/threadList";
 import {
   insertThreadListShelfSpacer,
@@ -112,6 +112,15 @@ import {
 } from "../threads/thread-list-shelf-anchor";
 import { useThreadListScrollAnchor } from "../threads/thread-list-scroll-anchor";
 import { useThreadListShelfPreferences } from "../threads/use-thread-list-shelf-preferences";
+import {
+  groupThreadSidebarItems,
+  useCollapsedProjectKeys,
+  type GroupedSidebarRow,
+} from "../threads/threadSidebarGroups";
+import { useThreadsOutsideCaptains } from "../../fork/captains/captainsState";
+import { HomeCaptains } from "../../fork/captains/HomeCaptains";
+import { ThreadListStageHeader } from "../../fork/ThreadListStageHeader";
+import { collapseStageRows } from "../../fork/threadListStages";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 import {
   buildHomeProjectScopes,
@@ -197,7 +206,7 @@ interface HomeScreenProps {
 
 const ESTIMATED_THREAD_LIST_ROW_HEIGHT = 72;
 
-type HomeListItem = ThreadListRowItem | ThreadListShelfSpacerItem;
+type HomeListItem = GroupedSidebarRow | ThreadListShelfSpacerItem;
 // Rows away from the viewport skip their swipe actions (see
 // swipe-row-activation), so render further ahead: a fast fling then reaches
 // rows that are already built instead of rows still being rebuilt.
@@ -214,11 +223,11 @@ const ANDROID_LIST_TOP_SPACER_HEIGHT = 16;
 function createListScrollAnchor() {
   let anchor: { readonly key: string; readonly viewOffset: number } | null = null;
   return {
-    record: (state: LegendListState | undefined) => {
+    record: (state: LegendListState | undefined, headerSize: number) => {
       const row = state?.data[state.start] as { readonly key: string } | undefined;
       if (!state || !row) return;
-      // Row positions exclude the list header (the spacer below); the scroll offset includes it.
-      const top = state.positionAtIndex(state.start) + ANDROID_LIST_TOP_SPACER_HEIGHT;
+      // Row positions exclude the list header; the scroll offset includes it.
+      const top = state.positionAtIndex(state.start) + headerSize;
       anchor = { key: row.key, viewOffset: top - state.scroll };
     },
     resolve: (rows: ReadonlyArray<{ readonly key: string }>): ListScrollTarget | undefined => {
@@ -266,6 +275,8 @@ export function HomeScreen(props: HomeScreenProps) {
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const [initialScrollOffset] = useState(() => workspace?.getScrollOffset("threads") ?? 0);
   const [scrollAnchor] = useState(createListScrollAnchor);
+  // Fork: the captains make the header taller than its spacer (fork/captains).
+  const listHeaderSizeRef = useRef(ANDROID_LIST_TOP_SPACER_HEIGHT);
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
   const contentBackground = sidebarSurface ? "bg-drawer" : "bg-screen";
@@ -374,7 +385,8 @@ export function HomeScreen(props: HomeScreenProps) {
         "threads",
         Math.max(0, event.nativeEvent.contentOffset.y + contentTopInset),
       );
-      if (Platform.OS === "android") scrollAnchor.record(listRef.current?.getState());
+      if (Platform.OS === "android")
+        scrollAnchor.record(listRef.current?.getState(), listHeaderSizeRef.current);
     }
     clearTimeout(activationTimerRef.current);
     activationTimerRef.current = setTimeout(
@@ -492,6 +504,12 @@ export function HomeScreen(props: HomeScreenProps) {
   } = useThreadListShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(props.threads);
+  // Fork: captains and their crews list in a section of their own; search still finds them
+  // (fork/captains).
+  const { ordinary: listedThreads, hasCaptains } = useThreadsOutsideCaptains(props.threads, {
+    searching: hasSearchQuery,
+    visible: props.visible,
+  });
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,
@@ -501,7 +519,7 @@ export function HomeScreen(props: HomeScreenProps) {
   } = useThreadListProjectFolders({
     enabled: boringSidebarEnabled,
     projectScopes,
-    threads: props.threads,
+    threads: listedThreads,
     filterScope: scopedProjectGroup,
     collapsedKeys: collapsedProjectFolderKeys,
     selectedThreadKey,
@@ -532,7 +550,7 @@ export function HomeScreen(props: HomeScreenProps) {
     olderSettledShelf,
     olderSettledFailed,
   } = useThreadList({
-    threads: props.threads,
+    threads: listedThreads,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: scopedProjectGroup === null ? null : scopedProjectGroup.projectRefs,
@@ -603,7 +621,25 @@ export function HomeScreen(props: HomeScreenProps) {
     actions: props.bulkActions,
     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
   });
-  const homeListItems = insertThreadListShelfSpacer(threadListItems);
+  // Project headers inside each section, as in the web sidebar. A search, or
+  // a single project already in scope, reads better flat.
+  const [collapsedProjectKeys, toggleProjectCollapsed] = useCollapsedProjectKeys();
+  const groupedByProject = props.searchQuery.trim().length === 0 && scopedProjectGroup === null;
+  const groupedListItems: readonly GroupedSidebarRow[] = !groupedByProject
+    ? threadListItems
+    : groupThreadSidebarItems({
+        items: threadListItems,
+        scopes: projectScopes,
+        collapsedKeys: collapsedProjectKeys,
+        selectedThreadKey,
+      });
+  // Fork: collapsed stage groups, kept with the project headers' state (fork/threadListStages.ts).
+  const stagedListItems = collapseStageRows(
+    groupedListItems,
+    collapsedProjectKeys,
+    selectedThreadKey,
+  );
+  const homeListItems = insertThreadListShelfSpacer(stagedListItems);
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
@@ -620,7 +656,8 @@ export function HomeScreen(props: HomeScreenProps) {
         ? workspace.bottomClearance
         : Math.max(insets.bottom, 16, (fabTop ?? 0) + 12),
   );
-  const listMounted = hasAnyThreads && (Platform.OS !== "android" || threadListItems.length > 0);
+  const showsList = threadListItems.length > 0 || hasCaptains;
+  const listMounted = hasAnyThreads && (Platform.OS !== "android" || showsList);
   // Android unmounts the list for an empty search. A remount measures rows afresh, so a pixel
   // offset drifts; anchor on the row that was at the top when returning to the unfiltered list.
   const [lastListMounted, setLastListMounted] = useState(listMounted);
@@ -639,7 +676,7 @@ export function HomeScreen(props: HomeScreenProps) {
     estimatedItemSize: ESTIMATED_THREAD_LIST_ROW_HEIGHT,
     nativeTopInset: Platform.OS === "ios" ? contentTopInset : 0,
     paddingBottom: listPaddingBottom,
-    hasShelves: homeListItems !== threadListItems,
+    hasShelves: homeListItems !== stagedListItems,
   });
   const { bindContainer, maintainVisibleContentPosition } = useThreadListScrollAnchor(
     homeListItems,
@@ -654,6 +691,7 @@ export function HomeScreen(props: HomeScreenProps) {
     () => listRef.current?.getState(),
   );
   useThreadJumpShortcuts(threadListItems, selectThread, props.onSelectPendingTask);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the list's visible range after commit to enable swipe gestures on those rows
   useEffect(() => {
     if (swipeEnabled) activateVisibleRows(homeListItems);
@@ -666,13 +704,34 @@ export function HomeScreen(props: HomeScreenProps) {
     if (isThreadListRowItem(previous) && isThreadListRowItem(item)) {
       return threadListRowsAreEqual(previous, item);
     }
-    return false;
+    return (
+      previous.type === "project-header" &&
+      item.type === "project-header" &&
+      previous.key === item.key &&
+      previous.scope === item.scope &&
+      previous.count === item.count &&
+      previous.expanded === item.expanded
+    );
   };
 
   const renderItem = ({ item }: { readonly item: HomeListItem }) => {
     if (item.type === "list-shelf-spacer") {
       return <ThreadListShelfSpacer store={shelfAnchor.store} />;
     }
+    if (item.type === "project-header") {
+      return (
+        <ThreadListProjectHeader
+          pane={primaryColumn ? "sidebar" : "screen"}
+          project={item.scope.representative}
+          title={item.scope.title}
+          count={item.count}
+          expanded={item.expanded}
+          onToggle={() => toggleProjectCollapsed(item.collapseKey)}
+          onNewThread={props.onNewThreadInProject}
+        />
+      );
+    }
+    if (item.type === "list-show-more") return null;
     if (item.type === "list-pending") {
       const pendingScopeKey = scopedProjectKey(
         item.pendingTask.environmentId,
@@ -706,6 +765,16 @@ export function HomeScreen(props: HomeScreenProps) {
           onSwipeableWillOpen={handleSwipeableWillOpen}
           simultaneousSwipeGesture={homeScrollGesture}
           activationKey={item.key}
+        />
+      );
+    }
+    if (item.type === "list-stage") {
+      return (
+        <ThreadListStageHeader
+          stage={item.stage}
+          expanded={item.expanded !== false}
+          onToggle={() => item.collapseKey && toggleProjectCollapsed(item.collapseKey)}
+          pane={sidebarSurface ? "sidebar" : "screen"}
         />
       );
     }
@@ -796,6 +865,8 @@ export function HomeScreen(props: HomeScreenProps) {
         hasQueuedMessages={item.hasQueuedMessages}
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}
+        tabs={item.item.tabs}
+        asks={item.item.asks}
         wokeAt={item.item.wokeAt}
         snoozePresetMinute={item.snoozePresetMinute}
         resolvedSnoozePresets={
@@ -805,8 +876,14 @@ export function HomeScreen(props: HomeScreenProps) {
         }
         snoozeWakeLabelText={item.snoozeWakeLabelText}
         timeLabel={item.timeLabel}
+        folder={groupedByProject}
         showTrailingDivider={item.showTrailingDivider}
-        project={projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null}
+        // A project header already names grouped rows; pins sit outside the groups.
+        project={
+          groupedByProject && !item.item.pinned
+            ? null
+            : (projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null)
+        }
         projectIconFallbacks={projectIconFallbacksByKey.get(
           scopedProjectKey(thread.environmentId, thread.projectId),
         )}
@@ -892,6 +969,7 @@ export function HomeScreen(props: HomeScreenProps) {
     threadSearchMatchByKey,
     rowLayout,
     threadSwipes,
+    groupedByProject,
   };
 
   // A hidden list gets no layout, so it never reports its rows as laid out.
@@ -1027,6 +1105,13 @@ export function HomeScreen(props: HomeScreenProps) {
           }
         />
       ) : null}
+      <HomeCaptains
+        visible={props.visible}
+        searching={hasSearchQuery}
+        surface={sidebarSurface ? "drawer" : "screen"}
+        selectedThreadKey={selectedThreadKey}
+        onSelectThread={onSelectThread}
+      />
     </>
   );
 
@@ -1069,7 +1154,7 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && threadListItems.length === 0) {
+  if (Platform.OS === "android" && !showsList) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface="screen">
@@ -1125,6 +1210,9 @@ export function HomeScreen(props: HomeScreenProps) {
                 ListHeaderComponent={listHeader}
                 // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
                 ListHeaderComponentStyle={{ zIndex: 1 }}
+                onMetricsChange={({ headerSize }) => {
+                  listHeaderSizeRef.current = headerSize;
+                }}
                 ListFooterComponent={
                   settledShelfExpanded && threadListLayout.hiddenSettledCount > 0 ? (
                     <ThreadListShowMoreRow
