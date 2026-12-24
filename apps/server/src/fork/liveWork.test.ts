@@ -89,3 +89,62 @@ it.effect("ignores leftover background rows of a stopped provider session", () =
     assert.deepEqual(yield* databaseWith("stopped"), []);
   }),
 );
+
+it.effect("waits between two turns of a deploy, but not for forgotten marks or open watches", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const databasePath = path.join(
+      yield* fs.makeTempDirectoryScoped({ prefix: "live-work-between-" }),
+      "statev2.sqlite",
+    );
+    const server = yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      const thread = Effect.fnUntraced(function* (id: string, endedAgo: string, payload: string) {
+        yield* sql`INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+          VALUES (${id}, 'project-1', ${id}, 'claudeAgent', 'full-access', 'default', '2026-12-23', '2026-12-23', ${payload})`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+          VALUES (${`run-${id}`}, ${id}, 1, 'claudeAgent', 'completed', '2026-12-23',
+            strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ${endedAgo}), '{"startedAt":"2026-12-23"}')`;
+      });
+      const watching = (checksPending: boolean) =>
+        `{"triage":{"stage":"waiting"},"pullRequests":[{"number":1,"watch":{"checksPending":${checksPending}}}]}`;
+      yield* thread("deploying", "-20 minutes", '{"triage":{"stage":"shipping"}}');
+      yield* thread("forgot its mark", "-10 hours", '{"triage":{"stage":"shipping"}}');
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+        VALUES ('cancelled in the queue', 'forgot its mark', 2, 'claudeAgent', 'cancelled', '2026-12-23',
+          strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '{"startedAt":null}')`;
+      yield* thread(
+        "settled",
+        "-5 minutes",
+        '{"triage":{"stage":"shipping"},"settledOverride":"settled"}',
+      );
+      yield* thread("checks run", "-5 minutes", watching(true));
+      yield* thread("checks passed", "-5 minutes", watching(false));
+      const wakeUp = (id: string, schedule: string, enabled: number, due: string) =>
+        sql`INSERT INTO scheduled_tasks
+          (task_id, title, prompt, enabled, schedule_json, project_id, thread_id, workspace_strategy_json,
+            model_selection_json, runtime_mode, interaction_mode, created_by, creation_source, created_at,
+            updated_at, next_run_at, last_run_status, run_count)
+          VALUES (${id}, ${id}, 'Look', ${enabled}, ${schedule}, 'project-1', 'checks passed', '{}', '{}',
+            'full-access', 'default', 'agent', 'mcp', '2026-12-23', '2026-12-23',
+            strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ${due}), 'never', 0)`;
+      yield* wakeUp("soon", '{"type":"once"}', 1, "+30 minutes");
+      yield* wakeUp("tomorrow", '{"type":"once"}', 1, "+20 hours");
+      yield* wakeUp("switched off", '{"type":"once"}', 0, "+30 minutes");
+      yield* wakeUp("repeating", '{"type":"interval","everyMs":1800000}', 1, "+10 minutes");
+      return yield* serverLiveWork;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: databasePath })));
+    const lines = server.map((item) => `${item.kind}\t${item.title}\t${item.what}`).toSorted();
+    assert.deepEqual(lines, [
+      "between turns\tchecks run\tpull request checks",
+      "between turns\tdeploying\tmerging or deploying",
+      "wake-up\tchecks passed\tsoon",
+    ]);
+    assert.deepEqual((yield* liveWork(databasePath)).toSorted(), lines);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
