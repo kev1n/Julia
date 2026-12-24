@@ -15,6 +15,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  workspaceChatStripState,
+  workspaceChatTabs,
+} from "@t3tools/client-runtime/state/workspace-chat-sessions";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -46,9 +50,10 @@ import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orc
 import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
-  readEnvironmentSupportsAutoSettleOptOut,
   readProjects,
+  readEnvironmentSupportsAutoSettleOptOut,
   readThreadShell,
+  readThreadShells,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
@@ -63,6 +68,7 @@ import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
+import { isCaptainMenuId, runCaptainMenu, withCaptainMenu } from "../fork/captains/captainMenu";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 
@@ -148,6 +154,11 @@ export function useThreadActionMenu(input: {
     const groups = joinableGroups([thread]);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
+    const stripTabs = workspaceChatTabs(readThreadShells(), thread);
+    const stripState =
+      stripTabs.length > 1
+        ? workspaceChatStripState(stripTabs, { now: now.toISOString(), configLoaded })
+        : null;
     const items = buildThreadActionMenuItems(
       {
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
@@ -159,11 +170,17 @@ export function useThreadActionMenu(input: {
         canRename: onStartRename !== undefined,
         ...(groups ? { grouped: !!thread.group, groups } : {}),
         branch: thread.branch ?? null,
-        isPinned: thread.pinnedAt != null,
-        isSettled: supports.settlement && thread.settledOverride === "settled",
+        isPinned: stripState ? stripState.isPinned : thread.pinnedAt != null,
+        isSettled: stripState
+          ? stripState.isSettled
+          : supports.settlement && thread.settledOverride === "settled",
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
-        isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
-        canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
+        isSnoozed: stripState
+          ? stripState.isSnoozed
+          : supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
+        canSnoozeNow: stripState
+          ? stripState.canSnoozeNow
+          : canSnooze(thread, { now: now.toISOString() }),
         isRegeneratingTitle,
         isRunning: !threadRuntimeCanArchive(thread.runtime),
         hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
@@ -177,7 +194,8 @@ export function useThreadActionMenu(input: {
         ...(shortcutLabel ? { shortcutLabel } : {}),
       },
       m,
-    );
+      // Fork: a move starts from the composer's machine picker or the agent's card, not a menu.
+    ).filter((item) => item.id !== "continue-elsewhere");
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
       if (!api) return;
@@ -194,6 +212,7 @@ export function useThreadActionMenu(input: {
         );
         return;
       }
+      if (isCaptainMenuId(action)) return runCaptainMenu(threadRef, action);
       if (action.startsWith("snooze:")) {
         const preset =
           action === "snooze:custom"
@@ -396,12 +415,19 @@ export function useThreadActionMenu(input: {
         case "archive": {
           if (confirmThreadArchive) {
             const confirmed = await settlePromise(() =>
-              api.dialogs.confirm(m(msg`Archive thread "${{ title: thread.title }}"?`)),
+              api.dialogs.confirm(
+                stripTabs.length > 1
+                  ? m(
+                      msg`Archive thread "${{ title: stripTabs[0]!.title }}" and its ${{ count: stripTabs.length }} chat tabs?`,
+                    )
+                  : m(msg`Archive thread "${{ title: thread.title }}"?`),
+              ),
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
           }
           let didArchive = false;
           const result = await archiveThread(threadRef, {
+            scope: "strip",
             onArchived: () => {
               didArchive = true;
             },
@@ -422,7 +448,11 @@ export function useThreadActionMenu(input: {
             const confirmed = await settlePromise(() =>
               api.dialogs.confirm(
                 [
-                  m(msg`Delete thread "${{ title: thread.title }}"?`),
+                  stripTabs.length > 1
+                    ? m(
+                        msg`Delete thread "${{ title: stripTabs[0]!.title }}" and its ${{ count: stripTabs.length }} chat tabs?`,
+                      )
+                    : m(msg`Delete thread "${{ title: thread.title }}"?`),
                   m(msg("This permanently clears conversation history for this thread.")),
                 ].join("\n"),
                 { variant: "destructive" },
@@ -430,7 +460,7 @@ export function useThreadActionMenu(input: {
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
           }
-          const deleted = await deleteThread(threadRef);
+          const deleted = await deleteThread(threadRef, { scope: "strip" });
           if (
             deleted._tag === "Failure" &&
             !isAtomCommandInterrupted(deleted) &&
@@ -445,7 +475,8 @@ export function useThreadActionMenu(input: {
           return;
       }
     };
-    return { items, run };
+    // Fork: with what captains and crews add (fork/captains).
+    return { items: withCaptainMenu(items, threadRef, m), run };
   };
 
   const openMenu = (position: { x: number; y: number }, source?: ContextMenuSource) => {

@@ -198,6 +198,7 @@ export function ProviderInstanceDetail({
   secretSources,
   account,
   managedRuntime,
+  usageLink,
   acpProjects = NO_PROJECTS,
   hiddenModels,
   favoriteModels,
@@ -231,6 +232,8 @@ export function ProviderInstanceDetail({
   }) => ReactNode;
   /** Replaces the launch fields where T3 Code manages the runtime itself. */
   readonly managedRuntime: ReactNode;
+  /** Fork: the usage hub link row (`UsageSourceLinkRow`). */
+  readonly usageLink?: ReactNode;
   readonly acpProjects?: typeof NO_PROJECTS | undefined;
   readonly hiddenModels: ReadonlyArray<string>;
   readonly favoriteModels: ReadonlyArray<string>;
@@ -627,6 +630,7 @@ export function ProviderInstanceDetail({
             }
           />
         ) : null}
+        {usageLink}
       </SettingsSection>
 
       <SettingsSection title={gt`Launch settings`} {...inertWhenReadOnly}>

@@ -1,3 +1,5 @@
+import { reachesPastTab } from "../fork/outsidePages.ts";
+
 // Electron allows one debugger per webContents; share the manager's attachment.
 
 export interface CdpRelayTarget {
@@ -276,6 +278,9 @@ export function createCdpRelayConnection(
   let runtimeReset: Promise<unknown> | undefined;
 
   const pageCommand = (command: CdpCommand, received?: () => void): Promise<unknown> => {
+    if (reachesPastTab(command.method, command.params)) {
+      return Promise.reject(new Error("Only this preview tab's page can be attached."));
+    }
     const child = sessions.get(command.sessionId!) === "page" ? undefined : command.sessionId;
     const owner =
       child === undefined && command.sessionId !== PAGE_SESSION_ID ? command.sessionId : undefined;

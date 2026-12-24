@@ -52,6 +52,7 @@ import {
   MessagesSquare,
   Plus,
   TerminalSquare,
+  UsersIcon,
   Volume2Icon,
   VolumeOffIcon,
   WorkflowIcon,
@@ -181,6 +182,8 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
+  /** Fork: only in a captain's chat (fork/captains). */
+  onAddCrew?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -214,7 +217,7 @@ function shouldOpenDefaultBrowserProfileFromMenuClick(pointerType: string | unde
 }
 
 const SURFACE_DISABLED_REASONS = {
-  browser: msg("Browser previews are only available in the T3 Code desktop app."),
+  browser: msg("Browser previews are only available in the Julia desktop app."),
   terminal: msg("Terminal surfaces are only available from a project thread."),
   files: msg("Files are only available when a project is open."),
   diff: msg("Diff is only available for server threads in Git repositories."),
@@ -376,6 +379,8 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
+  /** Fork: only in a captain's chat (fork/captains). */
+  onAddCrew?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -463,6 +468,18 @@ function RightPanelEmptyState(props: {
             available: props.subagentsAvailable,
             disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.subagents),
             onClick: props.onAddSubagents,
+          },
+        ]
+      : []),
+    ...(props.onAddCrew
+      ? [
+          {
+            label: msg("Crew"),
+            icon: UsersIcon,
+            shortcut: "C",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddCrew,
           },
         ]
       : []),
@@ -680,6 +697,8 @@ function surfaceTitle(
       return resolve(msg("Linked items"));
     case "subagents":
       return resolve(msg("Subagents"));
+    case "crew":
+      return resolve(msg("Crew"));
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -797,6 +816,8 @@ function SurfaceIcon({
           ) : null}
         </>
       );
+    case "crew":
+      return <UsersIcon className="size-3 shrink-0" />;
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -1438,6 +1459,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           },
         ]
       : []),
+    ...(props.onAddCrew
+      ? [
+          {
+            label: msg("Crew"),
+            icon: UsersIcon,
+            shortcut: "C",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddCrew,
+          },
+        ]
+      : []),
     ...(props.onAddSideChat
       ? [
           {
@@ -1997,6 +2030,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
+            onAddCrew={props.onAddCrew}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}

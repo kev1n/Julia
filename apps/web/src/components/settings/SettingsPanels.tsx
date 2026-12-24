@@ -129,6 +129,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
+import { LimitFailoverRow, modelOrderIsDefault, SyncAutofixModelsRow } from "./ModelOrderSettings";
 import { useSearchableSetting } from "./settingsSearch";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
@@ -563,6 +564,14 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(!sameSnoozePresets(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
       ? [gt`Snooze options`]
       : []),
+    ...(!modelOrderIsDefault("syncAutofixModelSelections", settings.syncAutofixModelSelections)
+      ? [gt`Fork sync auto-fix models`]
+      : []),
+    ...(settings.continueLimitedThreadsElsewhere !==
+      DEFAULT_UNIFIED_SETTINGS.continueLimitedThreadsElsewhere ||
+    !modelOrderIsDefault("limitFailoverModelSelections", settings.limitFailoverModelSelections)
+      ? [gt`Continue limited threads on another account`]
+      : []),
     ...(settings.wordWrap !== DEFAULT_UNIFIED_SETTINGS.wordWrap ? [gt`Word wrap`] : []),
     ...(settings.persistComposerContextStrip !==
     DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip
@@ -766,6 +775,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
+      syncAutofixModelSelections: DEFAULT_UNIFIED_SETTINGS.syncAutofixModelSelections,
+      continueLimitedThreadsElsewhere: DEFAULT_UNIFIED_SETTINGS.continueLimitedThreadsElsewhere,
+      limitFailoverModelSelections: DEFAULT_UNIFIED_SETTINGS.limitFailoverModelSelections,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
       enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
       continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
@@ -941,6 +953,34 @@ export function GeneralSettingsPanel() {
             }
           />
         ) : null}
+        <SettingsRow
+          serverScoped
+          settingKeys={["threadAlertsEnabled"]}
+          {...setting("project-thread-alerts")}
+          description={gt`Sound, notifications, and toasts when a thread finishes, fails, or needs you. Turn off for a project of unattended automation threads.`}
+          resetAction={
+            settings.threadAlertsEnabled !== DEFAULT_UNIFIED_SETTINGS.threadAlertsEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset thread alerts to default`}
+                onClick={() =>
+                  updateSettings({
+                    threadAlertsEnabled: DEFAULT_UNIFIED_SETTINGS.threadAlertsEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["threadAlertsEnabled"]}
+              checked={settings.threadAlertsEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ threadAlertsEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Thread alerts`}
+            />
+          }
+        />
       </SettingsSection>
 
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
@@ -2266,6 +2306,7 @@ export function ThreadsSettingsPanel() {
       ) : null}
 
       <SettingsSection id="usage-limits" title={gt`Usage limits`}>
+        <LimitFailoverRow />
         <SettingsRow
           serverScoped
           {...setting("auto-resume-limited-threads")}
@@ -2298,6 +2339,7 @@ export function ThreadsSettingsPanel() {
             />
           }
         />
+        <SyncAutofixModelsRow />
       </SettingsSection>
 
       {hasServerTargets ? (
@@ -2853,8 +2895,9 @@ export function AboutSettingsPanel() {
         <SettingsRow
           {...setting("privacy-policy")}
           description={
+            // Fork: nothing is collected (FORK.md, No telemetry).
             telemetryOff === undefined
-              ? gt`How we handle your data, including the pseudonymous product usage data T3 Code collects.`
+              ? undefined
               : gt`How we handle your data. ${{ telemetryOff }}`
           }
           control={
@@ -2869,7 +2912,7 @@ export function AboutSettingsPanel() {
         />
         <SettingsRow
           {...setting("open-source-licenses")}
-          description={gt`Notices for dependencies, assets, and optional tools used by T3 Code.`}
+          description={gt`Notices for dependencies, assets, and optional tools used by Julia.`}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

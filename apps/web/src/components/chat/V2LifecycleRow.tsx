@@ -82,7 +82,7 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { T3Wordmark } from "../T3Wordmark";
+import { JuliaMark } from "../JuliaMark";
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 
@@ -191,7 +191,7 @@ export function V2LifecycleRow(props: {
     return (
       <WorkLogRow
         data-v2-item-type={item.type}
-        icon={<T3Wordmark className="size-4 text-icon-muted" aria-hidden />}
+        icon={<JuliaMark className="size-4 text-icon-muted" aria-hidden />}
         label={
           item.title ? (
             <T>
@@ -232,7 +232,7 @@ const STATUS_VISUALS: Record<
 > = {
   pending: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Queued` },
   running: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Running` },
-  waiting: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Waiting` },
+  waiting: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Working` },
   idle: {
     dotClass: "bg-muted-foreground/50",
     label: msg({ context: "subagent status" })`Idle · resumable`,

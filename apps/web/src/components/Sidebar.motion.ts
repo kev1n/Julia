@@ -1,4 +1,4 @@
-const motionTiming = { duration: 150, easing: "ease-out" };
+const motionTiming = { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" };
 const rowTravel = (height: number) => Math.min(height, 40);
 // Fades clone removed rows and animate clones and entries; intervening layout reads force reflows.
 const MAX_FADED_ROWS_PER_UPDATE = 40;
@@ -173,7 +173,12 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       trimReleasePadding();
       const next = new Map(
         Array.from(parent.children)
-          .filter((node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node))
+          .filter(
+            (node): node is HTMLElement =>
+              node instanceof HTMLElement &&
+              !exiting.has(node) &&
+              !node.hasAttribute("data-sidebar-motion-skip"),
+          )
           .map((node) => [
             node,
             {
@@ -306,7 +311,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       positions = next;
       if (scroller !== null) scrollTop = scroller.scrollTop;
     },
-    release(labelHeight: number) {
+    release(labelHeight: number, destination?: { node: HTMLElement; top: number }) {
       suspend();
       const offset = Math.min(labelHeight, scroller?.scrollTop ?? 0);
       const origin = parent.getBoundingClientRect().top + offset;
@@ -314,9 +319,16 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         tops: new Map(
           Array.from(parent.children)
             .filter(
-              (node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node),
+              (node): node is HTMLElement =>
+                node instanceof HTMLElement &&
+                !exiting.has(node) &&
+                !node.hasAttribute("data-sidebar-motion-skip"),
             )
-            .map((node) => [node, node.getBoundingClientRect().top - origin]),
+            .map((node) => [
+              node,
+              (node === destination?.node ? destination.top : node.getBoundingClientRect().top) -
+                origin,
+            ]),
         ),
         scrollTop: (scroller?.scrollTop ?? 0) - offset,
       };

@@ -24,6 +24,7 @@ const LEGACY_PERSISTED_STATE_KEYS = [
 export interface PersistedUiState {
   projectExpandedById?: Record<string, boolean>;
   projectOrder?: string[];
+  hiddenProjectKeys?: string[];
   threadLastVisitedAtById?: Record<string, string>;
   collapsedProjectCwds?: string[];
   expandedProjectCwds?: string[];
@@ -38,6 +39,8 @@ export interface PersistedUiState {
 export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
   projectOrder: string[];
+  // Logical project keys the user hid from the sidebar.
+  hiddenProjectKeys: string[];
   sidebarProjectScopeKeys: string[];
   sidebarExcludedEnvironmentIds: EnvironmentId[];
 }
@@ -60,6 +63,7 @@ export interface UiState
 const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
+  hiddenProjectKeys: [],
   sidebarProjectScopeKeys: [],
   sidebarExcludedEnvironmentIds: [],
   threadLastVisitedAtById: {},
@@ -145,6 +149,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
   return {
     projectExpandedById,
     projectOrder,
+    hiddenProjectKeys: sanitizeStringArray(parsed.hiddenProjectKeys),
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
     defaultAdvertisedEndpointKey: sanitizeOptionalKey(parsed.defaultAdvertisedEndpointKey),
     sidebarExcludedEnvironmentIds: sanitizeStringArray(parsed.sidebarExcludedEnvironmentIds).filter(
@@ -219,6 +224,7 @@ export function persistState(state: UiState): boolean {
       JSON.stringify({
         projectExpandedById: state.projectExpandedById,
         projectOrder: state.projectOrder,
+        hiddenProjectKeys: state.hiddenProjectKeys,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
@@ -395,6 +401,8 @@ interface UiStateStore extends UiState {
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
   reorderProjects: (groups: readonly ProjectOrderGroup[], from: number, to: number) => void;
+  setProjectOrder: (projectOrder: readonly string[]) => void;
+  setProjectHidden: (projectKey: string, hidden: boolean) => void;
 }
 
 // Keep only the latest local edit per key until a successful write. Other tabs
@@ -452,6 +460,13 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
   reorderProjects: (groups, from, to) => set((state) => reorderProjects(state, groups, from, to)),
+  setProjectOrder: (projectOrder) => set({ projectOrder: [...projectOrder] }),
+  setProjectHidden: (projectKey, hidden) =>
+    set((state) => ({
+      hiddenProjectKeys: hidden
+        ? [...state.hiddenProjectKeys.filter((key) => key !== projectKey), projectKey]
+        : state.hiddenProjectKeys.filter((key) => key !== projectKey),
+    })),
 }));
 
 useUiStateStore.subscribe((state, previous) => {

@@ -41,6 +41,9 @@ vi.mock(import("~/state/use-atom-command"), () => ({
   }) as never,
 }));
 
+// Fork: the usage line polls each machine, which these rows do not have.
+vi.mock(import("~/fork/machines/MachineUsageLine"), () => ({ MachineUsageLine: () => null }));
+
 import "~/index.css";
 import { render } from "../../test/render";
 import type { EnvironmentOption } from "./BranchToolbar.logic";
@@ -144,9 +147,9 @@ it("pins from an open selector without selecting or jumping rows, then reorders 
 
   // Keyboard users can toggle pin on the highlighted row using the thread.pin shortcut.
   // Base UI focuses the highlighted row a moment after opening; keys sent before that only move focus.
-  await expect.element(page.getByRole("option", { name: "This machine" })).toHaveFocus();
+  await expect.element(page.getByRole("option", { name: /This machine$/ })).toHaveFocus();
   await expect
-    .element(page.getByRole("option", { name: "This machine" }))
+    .element(page.getByRole("option", { name: /This machine$/ }))
     .toHaveAttribute("data-highlighted", "");
   await userEvent.keyboard("{ArrowUp}");
   await expect

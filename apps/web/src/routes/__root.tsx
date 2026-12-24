@@ -1,5 +1,6 @@
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
 import { reportClientError } from "~/lib/clientErrorReporting";
+import { ServerUpdateNotice } from "../components/ServerUpdateNotice";
 import type { ServerLifecycleWelcomePayload } from "@t3tools/contracts/server";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -20,6 +21,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
+import { CaptainDialogHost } from "../fork/captains/CaptainDialog";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
@@ -218,9 +220,12 @@ function RootRouteBranch() {
       <WorktreeLayoutApprovalDialogHost />
       <CustomSnoozeDialogHost />
       <ThreadGroupDialogHost />
+      {/* Fork: fork/captains. */}
+      <CaptainDialogHost />
       <GuestShareDialogHost />
       <ThreadHandoffDialogHost />
       <ThreadWorkspaceDialogHost />
+      <ServerUpdateNotice />
       <ProjectCloneToastCoordinator />
       <ConnectDeviceApprovalCoordinator />
       {isElectron ? <DesktopHostRequestNotice /> : null}
@@ -418,7 +423,11 @@ function EventRouter({
         scopedProjectKey(
           scopeProjectRef(payload.environment.environmentId, payload.bootstrapProjectId),
         );
-      useUiStateStore.getState().setProjectExpanded(bootstrapProjectKey, true);
+      const uiState = useUiStateStore.getState();
+      // A welcome/reconnect must not undo an explicitly collapsed project.
+      if (uiState.projectExpandedById[bootstrapProjectKey] === undefined) {
+        uiState.setProjectExpanded(bootstrapProjectKey, true);
+      }
 
       if (readPathname() !== "/") {
         return;

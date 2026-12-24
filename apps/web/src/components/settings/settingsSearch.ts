@@ -545,6 +545,24 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset wake recover continue")],
   },
   {
+    id: "sync-autofix-models",
+    title: msg("Fork sync auto-fix models"),
+    to: "/settings/threads",
+    searchTerms: [
+      msg("fork daily sync auto-fix autofix fallback model account usage limit claude codex"),
+    ],
+  },
+  {
+    id: "limit-failover",
+    title: msg("Continue limited threads on another account"),
+    to: "/settings/threads",
+    searchTerms: [
+      msg(
+        "usage quota rate limit fork tab fallback model account subscription switch failover opus gpt",
+      ),
+    ],
+  },
+  {
     id: "auto-resume-limited-threads",
     title: msg("Resume after usage limits"),
     to: "/settings/threads",
@@ -923,6 +941,13 @@ const SETTINGS_SEARCH_ITEMS = [
         "privacy analytics usage data tracking opt out diagnostics crash reports off minimal full",
       ),
     ],
+  },
+  {
+    id: "project-thread-alerts",
+    title: msg("Thread alerts"),
+    to: "/settings/general",
+    scope: "project-defaults",
+    searchTerms: [msg("notification sound toast mute quiet automation unattended project")],
   },
   {
     id: "language",

@@ -123,6 +123,7 @@ import { ProviderInstanceRow } from "./ProviderInstanceRow";
 import { useSecretSources } from "./SecretSourceInput";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
+import { UsageSourceLinkRow } from "./UsageSourceLinkRow";
 import { ProviderSetupSection, useProviderProgramActions } from "./ProviderSetupSection";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSection";
@@ -702,6 +703,7 @@ export function EnvironmentProviderSettings({
         }
         modelPreferences={modelSettings.providerModelPreferences?.[row.instanceId]}
         favorites={favorites}
+        usageLimitSources={settings.usageLimitSources}
         actions={actions}
       />
     );
@@ -967,6 +969,7 @@ function ProviderInstanceEntry({
   projectOverrideDisabled,
   modelPreferences,
   favorites,
+  usageLimitSources,
   actions,
 }: {
   readonly environmentId: EnvironmentId;
@@ -989,6 +992,7 @@ function ProviderInstanceEntry({
     | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
     | undefined;
   readonly favorites: UnifiedSettings["favorites"];
+  readonly usageLimitSources: UnifiedSettings["usageLimitSources"];
   readonly actions: ProviderInstanceRowActions;
 }) {
   const gt = useGT();
@@ -1150,6 +1154,18 @@ function ProviderInstanceEntry({
             provider={liveProvider}
           />
         ) : null
+      }
+      usageLink={
+        (driver === "claudeAgent" || driver === "codex") &&
+        (Object.keys(usageLimitSources).length > 0 || instance.usageLimitSourceId) ? (
+          <UsageSourceLinkRow
+            instanceId={instanceId}
+            instance={instance}
+            sources={usageLimitSources}
+            readOnly={readOnly}
+            onUpdate={(next) => void onUpdate(next)}
+          />
+        ) : undefined
       }
       acpProjects={acpProjects}
       hiddenModels={hiddenModels}

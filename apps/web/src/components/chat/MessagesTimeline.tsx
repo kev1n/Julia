@@ -155,6 +155,11 @@ import {
   WorkGroupToggleTimelineRow,
 } from "./TimelineWorkGroupRows";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
+import { CaptainTimelineRow } from "../../fork/captains/CaptainTimelineRow";
+import { captainChatToolCalls } from "@t3tools/client-runtime/state/captain-rows";
+import { CaptainChatEnd, useAnsweredHere } from "../../fork/captains/CaptainAsk";
+import { captainRows, hiddenRunId } from "../../fork/captains/captainRows";
+import { useIsCaptainChat } from "../../fork/captains/captainsState";
 import { UserMessageRow } from "./TimelineUserMessageRow";
 import {
   AssistantTimelineRow,
@@ -350,6 +355,7 @@ interface MessagesTimelineProps {
   onForkFromRun?: (input: {
     readonly sourceThreadId: ThreadId;
     readonly runId: RunId;
+    readonly destination: "tab" | "thread";
   }) => Promise<void>;
   supportsConversationRollback: boolean;
   threadStartCheckpointAvailable?: boolean;
@@ -653,8 +659,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const screenReaderAnnouncements = useClientSettings(
     (settings) => settings.screenReaderAnnouncements,
   );
-  const toolCallVisibility =
-    findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
+  // Fork: a captain's chat shows texts, not the work behind them (fork/captains).
+  const isCaptainChat = useIsCaptainChat(citationThreadRef);
+  const answered = useAnsweredHere();
+  const toolCallVisibility = captainChatToolCalls(
+    isCaptainChat,
+    findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility,
+  );
   const revealedMessageId = citationRequest?.citation.messageId ?? null;
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
@@ -672,7 +683,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
       )
     : null;
   const activeFindRunId =
-    findActive && activeFindMatch ? findFoldRunIds?.get(activeFindMatch.entryId) : undefined;
+    findActive && activeFindMatch
+      ? // Fork: what a captain's chat leaves out shows with the work (fork/captains).
+        ((isCaptainChat
+          ? hiddenRunId(timelineEntries, activeFindMatch.entryId, findFoldRunIds)
+          : undefined) ?? findFoldRunIds?.get(activeFindMatch.entryId))
+      : undefined;
   const [expandedFindRunId, setExpandedFindRunId] = useState<RunId | undefined>();
   if (expandedFindRunId !== activeFindRunId) {
     setExpandedFindRunId(activeFindRunId);
@@ -777,7 +793,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
     toolCallVisibility,
     revealedMessageId,
   });
-  const rows = useStableRows(rawRows, listIdentityKey);
+  const rows = useStableRows(
+    isCaptainChat
+      ? captainRows(rawRows, {
+          runningRunId,
+          openRunIds: visibleExpandedRunIds,
+          pendingApprovalRequestIds,
+          answered: answered ?? [],
+        })
+      : rawRows,
+    listIdentityKey,
+  );
   // A long turn can page its user message out; that thread opens at the end like any other.
   const anchorLastUserMessage =
     openAtLastUserMessage &&
@@ -873,7 +899,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     !isWorking &&
     parentThreadLink === null &&
     historyControls === undefined &&
-    footer === null;
+    footer === null &&
+    // Fork: a captain that never spoke says who it is (CaptainChatEnd).
+    (answered === null || hideEmptyPlaceholder);
   const [listOpening, setListOpening] = useState<TimelineListOpening>(() =>
     nextListOpening({ mounted: false }, !empty, listIdentityKey),
   );
@@ -1849,6 +1877,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           </div>
         </TimelineRowCtx>
       ) : null}
+      {answered === null ? null : <CaptainChatEnd rows={rows} />}
     </TimelineListFooter>
   );
 
@@ -1923,6 +1952,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
               getItemType={getItemType}
               renderItem={renderItem}
               estimatedItemSize={90}
+              // Fork: a captain's texts stand above its message box, as in any messenger.
+              alignItemsAtEnd={isCaptainChat}
               initialScrollAtEnd={!findActive && citationRequest === null && !opensAwayFromEnd}
               // Legend needs a data refresh to mount new pins without a scroll event.
               dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}`}
@@ -1961,7 +1992,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
             />
-            {timelineScrollNode ? (
+            {timelineScrollNode && !isCaptainChat ? (
               <TimelineMinimap
                 ref={minimapRef}
                 scrollNode={timelineScrollNode}
@@ -2149,7 +2180,9 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
     row.expanded === true;
 
   return (
-    <div
+    // Fork: a div, which in a captain's chat dresses the row (fork/captains).
+    <CaptainTimelineRow
+      row={row}
       className={cn(
         isWorkLogRow || isWorkLogEvent
           ? undefined
@@ -2224,7 +2257,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
       {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
       {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
-    </div>
+    </CaptainTimelineRow>
   );
 });
 

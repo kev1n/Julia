@@ -84,7 +84,25 @@ export function UsageProviderSettings({
         }
       >
         {Object.keys(sources).length === 0 ? (
-          <SettingsRow title={gt`No usage sources yet`} />
+          <SettingsRow
+            title={gt`No usage sources yet`}
+            description={
+              <span>
+                <T>
+                  To pool several Claude or Codex logins, run{" "}
+                  <a
+                    className="underline underline-offset-2"
+                    href="https://github.com/router-for-me/CLIProxyAPI"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    CLIProxyAPI
+                  </a>
+                  , add it here, and link your proxy instances to it.
+                </T>
+              </span>
+            }
+          />
         ) : null}
         {Object.entries(sources).map(([key, source]) => {
           const id = UsageLimitSourceId.make(key);

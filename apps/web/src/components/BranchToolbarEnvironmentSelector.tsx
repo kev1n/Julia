@@ -17,6 +17,7 @@ import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { ADD_TO_MACHINE_LABEL_CLASS, type EnvironmentOption } from "./BranchToolbar.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
+import { MachineUsageLine } from "../fork/machines/MachineUsageLine";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import {
   Select,
@@ -32,6 +33,8 @@ import { textDirection } from "~/textDirection";
 
 interface BranchToolbarEnvironmentSelectorProps {
   autoEnvironmentLabel?: string | undefined;
+  /** Fork: why Auto chose this machine; the tooltip. */
+  autoEnvironmentDetail?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   envLocked: boolean;
   environmentId: EnvironmentId;
@@ -47,6 +50,7 @@ const environmentValue = (id: EnvironmentId) => `env:${id}`;
 
 export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvironmentSelector({
   autoEnvironmentLabel,
+  autoEnvironmentDetail,
   onAutoEnvironment,
   envLocked,
   environmentId,
@@ -75,7 +79,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
       : []),
     ...orderedEnvironments.map((env) => ({
       value: environmentValue(env.environmentId),
-      label: env.label,
+      label: `${env.label}${env.detail === "Project setup required" ? " · Set up project" : ""}`,
     })),
     ...(onAddToMachine ? [{ value: ADD_MACHINE_VALUE, label: gt`Add to another machine` }] : []),
   ];
@@ -134,7 +138,10 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
         }
         label={
           <>
-            {autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`}
+            {autoEnvironmentDetail ??
+              autoEnvironmentLabel ??
+              activeEnvironment?.label ??
+              gt`Run on`}
             {shortcutLabel ? ` · ${shortcutLabel}` : null}
           </>
         }
@@ -196,20 +203,28 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
                   value={environmentValue(env.environmentId)}
                   data-pin-item-id={env.environmentId}
                   disabled={
-                    onEnvironmentChange === undefined && env.environmentId !== environmentId
+                    env.disabled === true ||
+                    (onEnvironmentChange === undefined && env.environmentId !== environmentId)
                   }
                 >
-                  <span className="flex w-full min-w-0 items-center gap-1.5">
-                    <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
-                      {env.label}
+                  <span className="flex w-full min-w-0 flex-col">
+                    <span className="flex w-full min-w-0 items-center gap-1.5">
+                      <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
+                        {env.label}
+                      </span>
+                      <ProjectPinButton
+                        name={env.label}
+                        pinned={env.pinned === true}
+                        shortcutLabel={pinShortcutLabel}
+                        onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
+                      />
                     </span>
-                    <ProjectPinButton
-                      name={env.label}
-                      pinned={env.pinned === true}
-                      shortcutLabel={pinShortcutLabel}
-                      onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
-                    />
+                    {env.detail ? (
+                      <span className="block text-xs text-muted-foreground">{env.detail}</span>
+                    ) : null}
+                    {/* Fork: live CPU, memory and disk while the menu is open. */}
+                    <MachineUsageLine environmentId={env.environmentId} />
                   </span>
                 </SelectItem>
               </Fragment>

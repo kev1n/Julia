@@ -786,6 +786,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
               <SidebarThreadRow
                 key={sample.thread.id}
                 preview
+                activeThreadKey={null}
                 thread={sample.thread}
                 variant="card"
                 layout={layout}
@@ -798,7 +799,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 dropVerb={null}
                 dragOverPinned={false}
                 sweepAction={null}
-                snoozedUntil={null}
+                snoozeWakeLabelText={null}
                 wokeAt={sample.wokeAt}
                 isActive={sample.thread.id === selectedId}
                 isRouteThread={false}

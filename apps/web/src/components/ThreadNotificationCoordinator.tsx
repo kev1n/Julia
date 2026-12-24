@@ -2,6 +2,7 @@ import { getMessages, msg, mSource } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
   type EnvironmentThreadShell,
+  limitContinuedElsewhere,
   type PendingSubagentRequest,
   presentThreadShell,
 } from "@t3tools/client-runtime/state/models";
@@ -13,6 +14,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Option from "effect/Option";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import {
@@ -27,6 +29,7 @@ import { resolveThreadOpenRoute } from "../lib/sideChatPane";
 import { isWindowsPlatform } from "../lib/utils";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { environmentSummaries } from "../state/presentation";
+import { serverEnvironment } from "../state/server";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import {
@@ -86,7 +89,11 @@ interface WatchedEnvironment {
   previous: Map<ThreadId, NotificationState>;
   reconnecting: boolean;
   readonly gate: ReturnType<typeof createThreadNotificationGate<ThreadId>>;
+  readonly limitAlertTimers: Set<ReturnType<typeof setTimeout>>;
 }
+
+// Longer than one usage-limit recovery sweep (5 s) plus the fork it dispatches.
+const LIMIT_ALERT_GRACE_MS = 12_000;
 
 /**
  * Turns thread status transitions in every connected environment into sounds, in-app toasts,
@@ -269,6 +276,15 @@ export function startThreadNotifications(
         .has(threadKey({ environmentId, threadId: thread.id }))
     )
       return;
+    // Fork (Owner): a project of unattended automation threads can turn its
+    // alerts off; the gate has already advanced this thread's state, so
+    // turning them back on does not replay old completions.
+    const serverSettings = registry.get(serverEnvironment.settingsValueAtom(environmentId));
+    if (
+      serverSettings !== null &&
+      !resolveProjectSettings(serverSettings, state.raw.projectId).settings.threadAlertsEnabled
+    )
+      return;
     const { notificationMode, inAppNotificationsEnabled, notificationsOnlyWhenNeeded } =
       getClientSettings();
     // Only when needed quiets sounds and system notifications for finished turns; toasts are their own setting.
@@ -413,7 +429,12 @@ export function startThreadNotifications(
       }
       const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
       let status = resolveThreadListStatus(thread);
-      if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
+      if (
+        status === "ready" &&
+        thread.latestRun?.status === "failed" &&
+        !limitContinuedElsewhere(rawThread)
+      )
+        status = "failed";
       // A side chat's requests notify through its parent.
       const needsAttention =
         status === "failed" ||
@@ -471,16 +492,30 @@ export function startThreadNotifications(
       previous: new Map(),
       reconnecting: false,
       unsubscribe: () => {},
+      limitAlertTimers: new Set(),
       gate: createThreadNotificationGate<ThreadId>((threadId, kind) => {
         const state = entry.previous.get(threadId);
         if (!state) return;
-        void getMessages().then((m) => {
-          if (watched.get(environmentId) !== entry) return;
-          const current = entry.previous.get(threadId);
-          if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {
-            present(environmentId, state, kind, m);
-          }
-        });
+        const deliver = () => {
+          void getMessages().then((m) => {
+            if (watched.get(environmentId) !== entry) return;
+            const current = entry.previous.get(threadId);
+            if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {
+              present(environmentId, state, kind, m);
+            }
+          });
+        };
+        // Fork: limit failover's sweep may still move this thread to
+        // another account, so alert only if it is still Limited after a grace.
+        if (kind === "input" && state.status === "limited") {
+          const timer = setTimeout(() => {
+            entry.limitAlertTimers.delete(timer);
+            if (entry.previous.get(threadId)?.attention === state.attention) deliver();
+          }, LIMIT_ALERT_GRACE_MS);
+          entry.limitAlertTimers.add(timer);
+          return;
+        }
+        deliver();
       }),
     };
     let threads: ReadonlyArray<OrchestrationV2ThreadShell> | null = null;
@@ -522,6 +557,8 @@ export function startThreadNotifications(
       unsubscribeRequests();
       unsubscribeDelegated();
       entry.gate.clear();
+      for (const timer of entry.limitAlertTimers) clearTimeout(timer);
+      entry.limitAlertTimers.clear();
     };
     return entry;
   };

@@ -17,16 +17,18 @@ const answers = (...values: Array<boolean | null>) => {
 };
 
 describe("web runtime relay telemetry policy", () => {
+  // Fork: no surface exports relay traces, whatever the host says (FORK.md, No telemetry).
   it.each([
     {
       surface: "desktop opt-out",
       desktopBridge: { getRelayTelemetryEnabled: () => false },
-      exports: false,
+      // Widened: with every row's literal false, tsgo reports a circular return type here.
+      exports: false as boolean,
     },
     {
       surface: "desktop enabled",
       desktopBridge: { getRelayTelemetryEnabled: () => true },
-      exports: true,
+      exports: false,
     },
     {
       surface: "desktop enabled while this device's level is still loading",
