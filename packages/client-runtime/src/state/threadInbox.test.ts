@@ -259,6 +259,37 @@ describe("resolveThreadListStatus", () => {
         ...idle,
         runtime: { ...runtime, status: "idle" as const, lastError: "persisted" },
       }),
-    ).toBe("waiting");
+    ).toBe("working");
+  });
+});
+describe("subagent waits in the Working shelf", () => {
+  it("keeps delegated work out of the attention inbox until completion", () => {
+    const running = thread("parent", true);
+    const waiting = {
+      ...running,
+      runtime: { ...running.runtime!, status: "idle" as const },
+      pendingBackgroundTasks: [
+        { taskId: "child", kind: "subagent" as const },
+        { taskId: "watch", kind: "monitor" as const },
+      ],
+    };
+    expect(isThreadWorking(waiting)).toBe(true);
+    expect(isThreadWorking({ ...waiting, hasPendingApprovals: true })).toBe(false);
+    expect(isThreadWorking({ ...waiting, hasPendingUserInput: true })).toBe(false);
+    const asking = { urgency: "low", importance: "low", stage: "waiting_on_user" } as const;
+    const needs = [{ kind: "money", text: "Approve it?" }];
+    expect(isThreadWorking({ ...waiting, triage: { ...asking, needs } })).toBe(false);
+    // Kept through a run the user did not start, the ask waits for its end.
+    expect(isThreadWorking({ ...waiting, triage: { ...asking, stage: "doing", needs } })).toBe(
+      true,
+    );
+    const watching = {
+      ...waiting,
+      pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor" as const }],
+    };
+    expect(isThreadWorking(watching)).toBe(true);
+    const runningWithoutWork = { ...running, pendingBackgroundTasks: [] };
+    expect(isThreadWorking(runningWithoutWork)).toBe(true);
+    expect(isThreadWorking(thread("parent", false))).toBe(false);
   });
 });

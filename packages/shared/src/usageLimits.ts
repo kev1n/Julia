@@ -20,6 +20,7 @@ import {
 
 import * as DateTime from "effect/DateTime";
 
+import { usedUpPoolWindow } from "./accountChoice.ts";
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
@@ -56,6 +57,9 @@ export function exhaustedUsageWindow(
   now: number,
   model?: string | null,
 ) {
+  // Fork: an instance linked to a hub is out once every account behind the hub is.
+  const pool = provider?.usageLimits?.pool;
+  if (pool) return usedUpPoolWindow(pool.accounts, now, model ?? undefined);
   const windows = planUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
   // Claude's monthly spend cap covers extra usage when the account has plan windows.
   const hasClaudePlanWindows =
@@ -232,6 +236,7 @@ function cursorUsageWindowRank(id: string): number {
   return rank < 0 ? CURSOR_USAGE_WINDOWS.length : rank;
 }
 
+// Fork: an instance linked to a usage limit source shows through that source's accounts.
 export function providersWithLimits(
   providers: readonly ServerProvider[],
 ): readonly ServerProvider[] {
@@ -240,7 +245,8 @@ export function providersWithLimits(
       provider.enabled &&
       provider.installed &&
       isProviderAvailable(provider) &&
-      provider.usageLimits !== undefined,
+      provider.usageLimits !== undefined &&
+      provider.usageLimits.pool === undefined,
   );
 }
 

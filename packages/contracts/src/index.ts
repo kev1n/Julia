@@ -51,6 +51,9 @@ export * from "./threadMetadataMcp.ts";
 export * from "./threadPullRequest.ts";
 export * from "./threadSearch.ts";
 export * from "./threadTags.ts";
+export * from "./captain.ts";
+export * from "./crewBrief.ts";
+export * from "./threadTriage.ts";
 export * from "./threadTitle.ts";
 export * from "./t3ProjectFile.ts";
 export * from "./editor.ts";
@@ -83,3 +86,6 @@ export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
 
 export * from "./readAloud.ts";
+export * from "./forkAsks.ts";
+export * from "./forkPages.ts";
+export * from "./forkThreadHistory.ts";

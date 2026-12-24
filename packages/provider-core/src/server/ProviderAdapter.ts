@@ -79,6 +79,8 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterRuntimeWorkspace),
+  /** Fork: what a captain or a thread of its crew is told (apps/server/src/fork/captains). */
+  crewInstructions: Schema.optional(Schema.String),
   /**
    * Variables the workspace adds to the agent's processes, such as `GH_TOKEN` for the GitHub
    * login Settings chose for its repository. Secret until the adapter hands them to a process.
@@ -272,6 +274,7 @@ export const ProviderAdapterEvent = Schema.Union([
     threadDisposition: Schema.Literals(["reusable", "broken"]),
     /** The provider dropped this turn's request before persisting it to native history. */
     promptDropped: Schema.optional(Schema.Literal(true)),
+    localCommand: Schema.optional(Schema.Literal(true)),
     retainedRuntimeRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   }),
   Schema.Struct({
@@ -712,6 +715,8 @@ export interface ProviderAdapterInterruptInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly providerTurnId: ProviderTurnId;
   readonly requestRuntimeRestart?: boolean;
+  /** Stop only the root turn; background subagents and work it started keep running. */
+  readonly keepSubagents?: boolean;
 }
 
 export interface ProviderAdapterRuntimeRequestResponseInput {

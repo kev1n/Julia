@@ -49,6 +49,14 @@ import {
   ChatGptHandoffState,
 } from "./providerSetup.ts";
 import * as Schema from "effect/Schema";
+import {
+  ForkAnswerOutsideAskInput,
+  ForkAnswerThreadAskInput,
+  ForkAskError,
+  ForkAskSources,
+} from "./forkAsks.ts";
+import { ForkPages } from "./forkPages.ts";
+import { ForkThreadHistoryInput, ForkThreadHistoryStatus } from "./forkThreadHistory.ts";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -692,6 +700,11 @@ export const WS_METHODS = {
   serverGetTraceDiagnostics: "server.getTraceDiagnostics",
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
   serverGetHostResources: "server.getHostResources",
+  forkThreadHistory: "fork.threadHistory",
+  forkAnswerThreadAsk: "fork.answerThreadAsk",
+  forkListOutsideAsks: "fork.listOutsideAsks",
+  forkAnswerOutsideAsk: "fork.answerOutsideAsk",
+  forkListPages: "fork.listPages",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
@@ -1301,6 +1314,40 @@ const WsServerGetProcessDiagnosticsRpc = Rpc.make(WS_METHODS.serverGetProcessDia
 const WsServerGetHostResourcesRpc = Rpc.make(WS_METHODS.serverGetHostResources, {
   payload: Schema.Struct({}),
   success: HostResourcesSnapshot,
+  error: EnvironmentAuthorizationError,
+});
+
+// Fork: restores a settled thread's history from Azure and reports where it is.
+const WsForkThreadHistoryRpc = Rpc.make(WS_METHODS.forkThreadHistory, {
+  payload: ForkThreadHistoryInput,
+  success: ForkThreadHistoryStatus,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+// Fork: one ask of a thread, and the asks from outside T3 (forkAsks.ts).
+const WsForkAnswerThreadAskRpc = Rpc.make(WS_METHODS.forkAnswerThreadAsk, {
+  payload: ForkAnswerThreadAskInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([ForkAskError, EnvironmentAuthorizationError]),
+});
+
+const WsForkListOutsideAsksRpc = Rpc.make(WS_METHODS.forkListOutsideAsks, {
+  payload: Schema.Struct({}),
+  success: ForkAskSources,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsForkAnswerOutsideAskRpc = Rpc.make(WS_METHODS.forkAnswerOutsideAsk, {
+  payload: ForkAnswerOutsideAskInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([ForkAskError, EnvironmentAuthorizationError]),
+});
+
+// Fork: the user's own web apps (forkPages.ts).
+const WsForkListPagesRpc = Rpc.make(WS_METHODS.forkListPages, {
+  payload: Schema.Struct({}),
+  success: ForkPages,
   error: EnvironmentAuthorizationError,
 });
 
@@ -2857,6 +2904,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetTraceDiagnosticsRpc,
   WsServerGetProcessDiagnosticsRpc,
   WsServerGetHostResourcesRpc,
+  WsForkThreadHistoryRpc,
+  WsForkAnswerThreadAskRpc,
+  WsForkListOutsideAsksRpc,
+  WsForkAnswerOutsideAskRpc,
+  WsForkListPagesRpc,
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,

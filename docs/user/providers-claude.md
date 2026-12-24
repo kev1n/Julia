@@ -26,6 +26,13 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 - Put API keys and endpoint overrides in **Environment variables** (not **Launch arguments**).
 - Paths in `--settings` and `--append-system-prompt-file` expand `~` to the server's home directory; other relative paths resolve from the thread's workspace.
 
+### Many accounts through a proxy
+
+For more than a couple of accounts, run [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)
+and route one Claude instance through it with `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`,
+then link the instance to the hub so its usage reflects the proxy's accounts.
+[Connect a CLIProxyAPI hub](./usage.md#connect-a-cliproxyapi-hub)
+
 ## Compact long conversations
 
 - **Auto-compact threshold**: Set **Auto-compact after** (`100000`–`1000000` tokens) in the Claude instance settings to trigger summarization earlier without changing the model's context window.

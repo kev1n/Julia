@@ -9,7 +9,9 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2CheckpointUnavailableError,
   WS_METHODS,
+  type Captain,
   type ChatAttachment,
+  type CrewJob,
   MessageId,
   type ModelSelection,
   type NodeId,
@@ -107,6 +109,7 @@ export interface CreateThreadInput extends CommandMetadata {
   readonly interactionMode: ProviderInteractionMode;
   readonly branch: string | null;
   readonly worktreePath: string | null;
+  readonly chatGroupId?: ThreadId | undefined;
 }
 
 export interface ThreadCommandInput extends CommandMetadata {
@@ -162,9 +165,15 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly modelSelection?: ModelSelection;
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
+  /** Reject the update unless the thread is still in this worktree (null: the project root). */
+  readonly expectedWorktreePath?: string | null;
   readonly regenerateTitle?: boolean;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly expectedEmpty?: boolean;
+  readonly tabClosedAt?: string | null;
+  /** Fork: make it a captain or change it, or put it in a crew; null takes either away (captains.ts). */
+  readonly captain?: Captain | null;
+  readonly crew?: CrewJob | null;
 }
 
 export interface SetThreadRuntimeModeInput extends ThreadCommandInput {
@@ -194,6 +203,7 @@ interface StartThreadBootstrap {
     readonly interactionMode: ProviderInteractionMode;
     readonly branch: string | null;
     readonly worktreePath: string | null;
+    readonly chatGroupId?: ThreadId | undefined;
     readonly createdAt: string;
     /** The group the new thread starts in. */
     readonly group?: ThreadGroup;
@@ -245,6 +255,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
 export interface InterruptThreadTurnInput extends ThreadCommandInput {
   readonly runId?: RunId;
   readonly subagentId?: NodeId;
+  /** Stop only the main agent; its subagents keep running and still report back. */
+  readonly keepSubagents?: boolean;
   readonly turnId?: string;
 }
 
@@ -279,6 +291,9 @@ export interface ForkThreadFromRunInput extends CommandMetadata {
   readonly targetThreadId: ThreadId;
   readonly runId: RunId;
   readonly title?: string;
+  readonly contextMode?: "full" | "final_messages" | "without_tool_results";
+  readonly destination?: "tab" | "thread";
+  readonly chatGroupId?: ThreadId | null;
 }
 
 export interface ForkSideChatInput extends CommandMetadata {
@@ -601,6 +616,7 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
     interactionMode: input.interactionMode,
     branch: input.branch,
     worktreePath: input.worktreePath,
+    ...(input.chatGroupId === undefined ? {} : { chatGroupId: input.chatGroupId }),
   });
 });
 
@@ -811,7 +827,10 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.worktreePath !== undefined ||
       input.regenerateTitle !== undefined ||
       input.linkedPullRequest !== undefined ||
-      input.limitRecovery !== undefined
+      input.limitRecovery !== undefined ||
+      input.tabClosedAt !== undefined ||
+      input.captain !== undefined ||
+      input.crew !== undefined
     ) {
       result = yield* dispatch({
         type: "thread.metadata.update",
@@ -822,10 +841,16 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         ...(input.branch === undefined ? {} : { branch: input.branch }),
         ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
         ...(input.expectedEmpty === true ? { expectedEmpty: true } : {}),
+        ...(input.expectedWorktreePath === undefined
+          ? {}
+          : { expectedWorktreePath: input.expectedWorktreePath }),
         ...(input.regenerateTitle === undefined ? {} : { regenerateTitle: input.regenerateTitle }),
         ...(input.linkedPullRequest === undefined
           ? {}
           : { linkedPullRequest: input.linkedPullRequest }),
+        ...(input.tabClosedAt === undefined ? {} : { tabClosedAt: input.tabClosedAt }),
+        ...(input.captain === undefined ? {} : { captain: input.captain }),
+        ...(input.crew === undefined ? {} : { crew: input.crew }),
       });
     }
     if (input.modelSelection !== undefined) {
@@ -948,6 +973,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       creationSource: input.creationSource ?? "web",
       threadId: input.threadId,
       ...(bootstrap === undefined ? { reuseExistingThread: true } : {}),
+      ...(bootstrap?.chatGroupId === undefined ? {} : { chatGroupId: bootstrap.chatGroupId }),
       projectId: thread.projectId,
       title: input.titleSeed ?? thread.title,
       generateTitle: input.titleSeed !== undefined,
@@ -1130,6 +1156,7 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
     threadId,
     runId,
     holdQueue: true,
+    ...(input.keepSubagents === true ? { keepSubagents: true } : {}),
   });
 });
 
@@ -1249,6 +1276,9 @@ export const forkThreadFromRun = Effect.fn("EnvironmentCommands.forkThreadFromRu
     targetThreadId: input.targetThreadId,
     sourcePoint: { type: "run", runId: input.runId },
     ...(input.title === undefined ? {} : { title: input.title }),
+    ...(input.contextMode === undefined ? {} : { contextMode: input.contextMode }),
+    ...(input.destination === undefined ? {} : { destination: input.destination }),
+    ...(input.chatGroupId === undefined ? {} : { chatGroupId: input.chatGroupId }),
   });
 });
 

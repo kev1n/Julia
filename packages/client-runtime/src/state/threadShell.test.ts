@@ -261,6 +261,142 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("groups only live subagent children by scoped parent without hydrating history", () => {
+    const harness = makeHarness([environmentId, remoteEnvironmentId]);
+    const parentId = ThreadId.make("parent");
+    const child = {
+      ...v2ThreadShell,
+      id: ThreadId.make("child"),
+      lineage: {
+        parentThreadId: parentId,
+        rootThreadId: parentId,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    const snapshot = {
+      ...v2ShellSnapshot,
+      threads: [
+        v2ThreadShell,
+        child,
+        { ...child, id: ThreadId.make("archived"), archivedAt: child.updatedAt },
+        { ...child, id: ThreadId.make("deleted"), deletedAt: child.updatedAt },
+        {
+          ...child,
+          id: ThreadId.make("fork"),
+          lineage: { ...child.lineage, relationshipToParent: "fork" as const },
+        },
+      ],
+    };
+    harness.registry.set(harness.snapshotAtom(environmentId), snapshot);
+    harness.registry.set(harness.snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [],
+    });
+    const atom = harness.threads.subagentThreadShellsAtom({ environmentId, threadId: parentId });
+    const dispose = harness.registry.mount(atom);
+    try {
+      const before = harness.registry.get(atom);
+      expect(before.map((thread) => thread.id)).toEqual([child.id]);
+      expect(
+        harness.registry.get(
+          harness.threads.subagentThreadShellsAtom({
+            environmentId: remoteEnvironmentId,
+            threadId: parentId,
+          }),
+        ),
+      ).toEqual([]);
+      harness.registry.set(harness.snapshotAtom(environmentId), {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) =>
+          thread.id === v2ThreadShell.id ? { ...thread, title: "Unrelated update" } : thread,
+        ),
+      });
+      expect(harness.registry.get(atom)).toBe(before);
+      harness.registry.set(harness.snapshotAtom(environmentId), {
+        ...snapshot,
+        threads: snapshot.threads.filter((thread) => thread.id !== child.id),
+      });
+      expect(harness.registry.get(atom)).toEqual([]);
+    } finally {
+      dispose();
+      harness.registry.dispose();
+    }
+  });
+
+  // Fork: delegate_task on another machine (apps/server/src/fork/fleet/remoteTasks.ts).
+  it("nests a subagent on another machine under its parent and out of navigation", () => {
+    const harness = makeHarness([environmentId, remoteEnvironmentId]);
+    const remoteChild = {
+      ...v2ThreadShell,
+      id: ThreadId.make("remote-child"),
+      lineage: {
+        parentThreadId: v2ThreadShell.id,
+        rootThreadId: ThreadId.make("remote-child"),
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    harness.registry.set(harness.snapshotAtom(environmentId), v2ShellSnapshot);
+    harness.registry.set(harness.snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [remoteChild],
+    });
+    const atom = harness.threads.subagentThreadShellsAtom({
+      environmentId,
+      threadId: v2ThreadShell.id,
+    });
+    const disposeChildren = harness.registry.mount(atom);
+    const disposeNavigation = harness.registry.mount(harness.threads.navigationThreadShellsAtom);
+    try {
+      expect(harness.registry.get(atom).map((t) => [t.environmentId, t.id])).toEqual([
+        [remoteEnvironmentId, remoteChild.id],
+      ]);
+      expect(
+        harness.registry.get(harness.threads.navigationThreadShellsAtom).map((t) => t.id),
+      ).toEqual([v2ThreadShell.id]);
+    } finally {
+      disposeChildren();
+      disposeNavigation();
+      harness.registry.dispose();
+    }
+  });
+
+  // Fork: a chat's tabs are one thread, so its sidebar row lists every tab's agents.
+  it("lists the subagents of every tab in a chat, whichever tab is selected", () => {
+    const harness = makeHarness();
+    const tabIds = [ThreadId.make("original"), ThreadId.make("limit-failover:continuation")];
+    const child = (id: string, parentThreadId: ThreadId, createdAt: string) => ({
+      ...v2ThreadShell,
+      id: ThreadId.make(id),
+      createdAt: DateTime.makeUnsafe(createdAt),
+      lineage: {
+        parentThreadId,
+        rootThreadId: tabIds[0]!,
+        relationshipToParent: "subagent" as const,
+      },
+    });
+    harness.registry.set(harness.snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        ...tabIds.map((id) => ({ ...v2ThreadShell, id })),
+        child("continuation-agent", tabIds[1]!, "2026-10-23T22:29:00.000Z"),
+        child("original-agent", tabIds[0]!, "2026-10-23T21:31:00.000Z"),
+      ],
+    });
+    const tabs = tabIds.map((threadId) => ({ environmentId, threadId }));
+    const atom = harness.threads.chatSubagentThreadShellsAtom(tabs);
+    const dispose = harness.registry.mount(atom);
+    try {
+      expect(harness.registry.get(atom).map((thread) => thread.id)).toEqual([
+        "original-agent",
+        "continuation-agent",
+      ]);
+      expect(harness.threads.chatSubagentThreadShellsAtom([...tabs].reverse())).toBe(atom);
+    } finally {
+      dispose();
+      harness.registry.dispose();
+    }
+  });
+
   it("preserves ordered reference arrays when a middle thread changes", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const snapshot = {
@@ -563,7 +699,8 @@ describe("v2 thread shell lists", () => {
       });
     const plain = waiting({});
     expect(isThreadWorking(plain)).toBe(true);
-    expect(resolveThreadListStatus(plain)).toBe("waiting");
+    // Fork: background work that holds completion lists as working (threadStatus.ts).
+    expect(resolveThreadListStatus(plain)).toBe("working");
     const login = waiting({ needsUserAction: true });
     expect(isThreadWorking(login)).toBe(false);
     // No question to answer, so the list says it needs you rather than asking for input.

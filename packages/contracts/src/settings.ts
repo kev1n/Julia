@@ -113,7 +113,8 @@ export const SidebarAutoSettleAfterDays = Schema.Number.check(
   }),
 );
 export type SidebarAutoSettleAfterDays = typeof SidebarAutoSettleAfterDays.Type;
-const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays = 7;
+// Fork: automatic settling is off until someone turns it on, here and in sidebarAutoSettleOnMerge.
+const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays | null = null;
 
 export const MAX_SNOOZE_PRESET_MINUTES = 30 * 24 * 60;
 export const MAX_SNOOZE_PRESETS = 8;
@@ -446,7 +447,8 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   usageLimitsShowUsed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("label" as const))),
-  loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  // Fork: Auto placement is the default for new threads.
+  loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   loadBalancingWeights: LoadBalancingWeights.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   appearanceContrast: AppearanceContrast.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_APPEARANCE_CONTRAST)),
@@ -1289,6 +1291,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "speechProjectCustomWords",
   "mcpServers",
   "disabledSkills",
+  "threadAlertsEnabled",
 ] as const;
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
@@ -1327,6 +1330,7 @@ export const ProjectSettingsOverrides = Schema.Struct({
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
+  threadAlertsEnabled: Schema.optionalKey(Schema.Boolean),
   providerInstances: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, ProjectProviderInstanceOverride),
   ),
@@ -1586,6 +1590,13 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
+  /**
+   * Fork: whether a thread finishing, failing, or needing input plays the
+   * notification sound, shows a system notification, or shows a toast.
+   * Server-scoped so a project of unattended automation threads can turn its
+   * alerts off for every client; the device's notification mode still applies.
+   */
+  threadAlertsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   snoozePresets: SnoozePresetSettings.pipe(
@@ -1635,7 +1646,42 @@ export const ServerSettings = Schema.Struct({
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
-  sidebarAutoSettleOnMerge: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /**
+   * Fork: this machine's Auto placement weight (0 is Manual only), read by the composer and the
+   * fleet hub. Null means the machine kind's default (`@t3tools/shared/machineChoice`).
+   */
+  autoWeight: Schema.NullOr(Schema.Number).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  /**
+   * Fork: the models the daily sync's auto-fix chat tries, in order. It runs
+   * the first one whose provider has an account with usage left, on the one
+   * with the most left; with none left, the first one.
+   */
+  syncAutofixModelSelections: Schema.Array(ModelSelection).pipe(
+    Schema.withDecodingDefault(
+      Effect.succeed([
+        { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" },
+        { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-sol" },
+      ]),
+    ),
+  ),
+  /**
+   * Fork: when a turn stops on a usage limit, fork the thread into a new tab on
+   * the first of `limitFailoverModelSelections` with an account that has usage
+   * left, and continue there.
+   */
+  continueLimitedThreadsElsewhere: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(true)),
+  ),
+  /** Fork: the models a usage-limited thread continues on, in order. */
+  limitFailoverModelSelections: Schema.Array(ModelSelection).pipe(
+    Schema.withDecodingDefault(
+      Effect.succeed([
+        { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" },
+        { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-sol" },
+      ]),
+    ),
+  ),
+  sidebarAutoSettleOnMerge: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   backgroundActivity: BackgroundActivitySettings,
 
   automaticGitFetchInterval: Schema.DurationFromMillis.pipe(
@@ -2399,6 +2445,11 @@ export const ServerSettingsPatch = Schema.Struct({
   setAgentMcpServerOff: Schema.optionalKey(
     Schema.Struct({ name: Schema.String, off: Schema.Boolean }),
   ),
+  threadAlertsEnabled: Schema.optionalKey(Schema.Boolean),
+  autoWeight: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  syncAutofixModelSelections: Schema.optionalKey(Schema.Array(ModelSelection)),
+  continueLimitedThreadsElsewhere: Schema.optionalKey(Schema.Boolean),
+  limitFailoverModelSelections: Schema.optionalKey(Schema.Array(ModelSelection)),
   backgroundActivity: Schema.optionalKey(
     Schema.Struct({
       schemaVersion: Schema.optionalKey(Schema.Literal(1)),

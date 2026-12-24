@@ -1,6 +1,10 @@
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 
+// "ready" is the unlabeled resting state: the agent stopped and is waiting on the user.
+// Fork: background work that holds completion stays working, even between
+// provider turns. Commands left running, such as a dev server, do not hold completion.
+// "waiting" is only a turn blocked on another T3 thread.
 export type ThreadListStatus =
   | "connecting"
   | "reconnecting"
@@ -100,7 +104,7 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
     return "working";
   }
   if (thread.runtime?.status === "idle") {
-    return "waiting";
+    return "working";
   }
   if (thread.remoteWorking) return "working";
   if (thread.runtime?.status === "failed") {

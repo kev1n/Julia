@@ -423,7 +423,7 @@ const SUBAGENT_STATUS_LABELS: Record<OrchestrationV2ExecutionNode["status"], str
   idle: msg("Idle"),
   pending: msg("Working"),
   running: msg("Working"),
-  waiting: msg("Waiting"),
+  waiting: msg("Working"),
   completed: msg("Completed"),
   interrupted: msg("Interrupted"),
   failed: msg("Failed"),
@@ -1010,10 +1010,8 @@ export function presentPendingBackgroundWork(
     const noun = resolve(BACKGROUND_WORK_KINDS[only.kind].singular);
     const named = only.label !== noun;
     const title = named
-      ? waiting
-        ? resolve(msg`Waiting · ${{ label: only.label }}`)
-        : resolve(msg`Running · ${{ label: only.label }}`)
-      : backgroundWorkSingleTitle(only.kind, waiting, resolve);
+      ? resolve(msg`Running · ${{ label: only.label }}`)
+      : backgroundWorkSingleTitle(only.kind, resolve);
     return { title, items, waiting };
   }
   const counts = new Map<BackgroundWorkKind, number>();
@@ -1023,7 +1021,7 @@ export function presentPendingBackgroundWork(
     resolve,
   );
   return {
-    title: waiting ? resolve(msg`Waiting on ${{ groups }}`) : resolve(msg`Running ${{ groups }}`),
+    title: resolve(msg`Running ${{ groups }}`),
     items,
     waiting,
   };
@@ -1063,18 +1061,16 @@ export function splitPendingBackgroundWork(
   };
 }
 
-function backgroundWorkSingleTitle(kind: BackgroundWorkKind, waiting: boolean, resolve: M): string {
+function backgroundWorkSingleTitle(kind: BackgroundWorkKind, resolve: M): string {
   switch (kind) {
     case "subagent":
-      return waiting ? resolve(msg("Waiting on a subagent")) : resolve(msg("Running a subagent"));
+      return resolve(msg("Running a subagent"));
     case "command":
-      return waiting ? resolve(msg("Waiting on a command")) : resolve(msg("Running a command"));
+      return resolve(msg("Running a command"));
     case "monitor":
-      return waiting ? resolve(msg("Waiting on a monitor")) : resolve(msg("Running a monitor"));
+      return resolve(msg("Running a monitor"));
     case "background_task":
-      return waiting
-        ? resolve(msg("Waiting on a background task"))
-        : resolve(msg("Running a background task"));
+      return resolve(msg("Running a background task"));
   }
 }
 

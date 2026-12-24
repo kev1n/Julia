@@ -10,6 +10,8 @@ import * as Tracer from "effect/Tracer";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { OtlpExporter, OtlpSerialization, OtlpTracer } from "effect/observability";
 
+import { sendsTelemetry } from "./forkTelemetry.ts";
+
 export interface RelayClientTracingConfig {
   readonly tracesUrl: string;
   readonly tracesDataset: string;
@@ -227,10 +229,18 @@ export function layer(
   resource: RelayClientTracingResource,
   options?: { readonly isEnabled?: () => boolean },
 ): Layer.Layer<never, never, HttpClient.HttpClient> {
-  if (config === null) {
+  if (config === null || !sendsTelemetry()) {
     return Layer.succeed(RelayClientTracer, Option.none());
   }
+  return exportingLayer(config, resource, options);
+}
 
+/** Fork: upstream's exporter behind `layer`'s telemetry gate. Only its tests build it directly. */
+export function exportingLayer(
+  config: RelayClientTracingConfig,
+  resource: RelayClientTracingResource,
+  options?: { readonly isEnabled?: () => boolean },
+): Layer.Layer<never, never, HttpClient.HttpClient> {
   const makeTracer = OtlpTracer.make({
     url: config.tracesUrl,
     headers: {
