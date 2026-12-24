@@ -4573,8 +4573,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     jumpReady &&
     !presentedFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
       ? // Fork: what a captain's chat leaves out shows with the work (fork/captains).
-        ((isCaptainChat ? hiddenRunId(props.feed, jumpToMessageId) : null) ??
-        messageFoldRunId(props.feed, jumpToMessageId, basePresentedFeed, props.latestRun))
+        (messageFoldRunId(props.feed, jumpToMessageId, basePresentedFeed, props.latestRun) ??
+        (isCaptainChat ? hiddenRunId(props.feed, jumpToMessageId) : null))
       : null;
   if (jumpRunId && !expandedTurnIds.has(jumpRunId)) {
     setInteractionState((current) => ({

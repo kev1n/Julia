@@ -33,7 +33,7 @@ import { useGlobalVoiceInput } from "../../features/voice-input/VoiceInputProvid
 import { useStableCallback } from "../../lib/useStableCallback";
 import { useComposerDraft } from "../../state/use-composer-drafts";
 import { AskBox } from "./AskBox";
-import { AskQuestion, QuietButton, useRoomOverKeyboard } from "./AskQuestion";
+import { AskQuestion, QuietButton, useQuestionRoom } from "./AskQuestion";
 import { newestAnswers } from "./captainFeedRows";
 import { useCaptainOfChat } from "./captainsState";
 import { Exchange, Said, SaidWords, useReplyColor } from "./Texts";
@@ -59,8 +59,8 @@ interface CaptainAsk {
   readonly skip: () => void;
   readonly drop: () => void;
   readonly goAgain: () => void;
-  /** How high the question may be; unset while the keyboard is closed. */
-  readonly room: number | undefined;
+  /** How high the question may be over the box that answers it. */
+  readonly room: number;
   readonly onBoxHeight: (height: number) => void;
   /** Puts pictures in the ordinary message box and shows it. */
   readonly takePictures: (uris: ReadonlyArray<string>) => void;
@@ -188,7 +188,7 @@ export function CaptainAskProvider({
   }, [composerTakesKeys]);
 
   const [boxHeight, setBoxHeight] = useState(0);
-  const room = useRoomOverKeyboard(boxHeight + (entry?.runningCount ? PILL_HEIGHT : 0));
+  const room = useQuestionRoom(boxHeight + (entry?.runningCount ? PILL_HEIGHT : 0));
 
   const value: CaptainAsk | null =
     entry === null

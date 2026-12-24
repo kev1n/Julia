@@ -213,11 +213,37 @@ it("shows what search finds in a message that is left out, once its turn is open
   ];
   const entries = rows as unknown as ReadonlyArray<TimelineEntry>;
   expect(shown(rows)).toEqual(["fix it", "Fixed."]);
-  expect(["asked", "on it"].map((id) => hiddenRunId(entries, id))).toEqual([undefined, undefined]);
+  expect(["asked", "on it"].map((id) => hiddenRunId(entries, id, null))).toEqual([
+    undefined,
+    undefined,
+  ]);
   for (const id of ["told", "quiet"]) {
-    const openRunIds = new Set([hiddenRunId(entries, id)!]);
+    const openRunIds = new Set([hiddenRunId(entries, id, null)!]);
     expect(captainRows(rows, { ...chat(), openRunIds }).map((row) => row.id)).toContain(id);
   }
+});
+
+it("opens the work right before a left-out reply of a run that was steered", () => {
+  const later = RunId.make("run-1:steer:steer");
+  const rows = (open: boolean) => [
+    message("asked", "user", "fix it"),
+    fold(false),
+    message("steer", "user", "and the other one"),
+    fold(open, later),
+    message("look", "assistant", "Looking."),
+    message("quiet", "assistant", "Nothing needed from you."),
+  ];
+  const entries = rows(false) as unknown as ReadonlyArray<TimelineEntry>;
+  expect(hiddenRunId(entries, "quiet", new Map([["look", later]]))).toBe(later);
+  const shownIds = captainRows(rows(true), { ...chat(), openRunIds: new Set([later]) });
+  expect(shownIds.map(({ id }) => id)).toEqual([
+    "asked",
+    `fold:${run}`,
+    "steer",
+    `fold:${later}`,
+    "look",
+    "quiet",
+  ]);
 });
 
 it("keeps the replies of two runs whose work is in one fold", () => {

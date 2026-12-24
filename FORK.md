@@ -731,7 +731,7 @@ closed job without an outcome (`crewRules.ts`).
 - The phone (`apps/mobile/src/fork/captains/`) shows the same chat, with its questions, and the same Needs
   you. Its box that answers (`AskBox.tsx`) is built from the parts of `ThreadComposer.tsx` at its sizes;
   after a sync, compare the two. The feed scrolls to its end as the box takes the keyboard, and a question
-  too high for the space left stays while its replies scroll under it. The list follows its end only with
+  too high for the space left scrolls on its own, from its start to its last button. The list follows its end only with
   a row in it, so a chat without one gets an empty row. A jump from search asks again for history until a
   thread that was shown from memory has reconnected, in any thread.
 

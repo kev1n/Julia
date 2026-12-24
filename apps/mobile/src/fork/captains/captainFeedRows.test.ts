@@ -2,6 +2,7 @@ import { captainChatToolCalls } from "@t3tools/client-runtime/state/captain-rows
 import {
   buildThreadFeed,
   deriveThreadFeedPresentation,
+  messageFoldRunId,
   type ThreadFeedLatestRun,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
@@ -120,6 +121,7 @@ function rowsOf(
     });
   return {
     feed,
+    rows,
     show,
     shown: show().map((row) => (row.type === "message" ? row.message.text : row.type)),
   };
@@ -208,6 +210,24 @@ it("shows what search finds in a message that is left out, once its turn is open
     const open = rowsOf(items, { latestRunId: next, openRunIds });
     expect(open.show().map((row) => row.type === "message" && row.message.id)).toContain(id);
   }
+});
+
+it("opens the work right before a left-out reply of a run that was steered", () => {
+  const steer = { ...wrote("steer", "and the other one"), inputIntent: "steer" };
+  const items = [
+    wrote("asked", "fix it"),
+    ran("first"),
+    steer as OrchestrationV2TurnItem,
+    ran("second"),
+    said("quiet", "Nothing needed from you."),
+  ];
+  const { feed, rows } = rowsOf(items);
+  const open = rowsOf(items, { openRunIds: [messageFoldRunId(feed, "quiet", rows)!] });
+  const ids = open.show().map((row) => {
+    if (row.type === "message") return row.message.id;
+    return row.type === "activity-group" ? row.activities[0]!.projectedItem.item.id : row.type;
+  });
+  expect(ids).toEqual(["asked", "run-fold", "steer", "second", "quiet"]);
 });
 
 it("types while the captain works, and shows nothing for a turn that has nothing to tell", () => {

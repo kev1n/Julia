@@ -698,8 +698,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const activeFindRunId =
     findActive && activeFindMatch
       ? // Fork: what a captain's chat leaves out shows with the work (fork/captains).
-        ((isCaptainChat ? hiddenRunId(timelineEntries, activeFindMatch.entryId) : undefined) ??
-        findFoldRunIds?.get(activeFindMatch.entryId))
+        ((isCaptainChat
+          ? hiddenRunId(timelineEntries, activeFindMatch.entryId, findFoldRunIds)
+          : undefined) ?? findFoldRunIds?.get(activeFindMatch.entryId))
       : undefined;
   const [expandedFindRunId, setExpandedFindRunId] = useState<RunId | undefined>();
   if (expandedFindRunId !== activeFindRunId) {

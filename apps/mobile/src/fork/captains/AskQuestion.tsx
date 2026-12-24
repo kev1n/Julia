@@ -5,8 +5,14 @@ import type { Ask } from "@t3tools/client-runtime/state/asks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import { T, useGT } from "gt-react-native";
-import type { ReactNode } from "react";
-import { type LayoutChangeEvent, Pressable, ScrollView, View } from "react-native";
+import { type ReactNode, useRef } from "react";
+import {
+  type LayoutChangeEvent,
+  Pressable,
+  ScrollView,
+  type ScrollViewInstance,
+  View,
+} from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaFrame, useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -114,15 +120,15 @@ function OverChoices(props: {
 
 /** The bar at the top of a screen, and the space above and below the question. */
 const AROUND_QUESTION = 64 + 32;
-/** Less than one reply would not show that there are more. */
-const LEAST_REPLIES = 72;
+/** The name and two lines, what a small phone has left with the keyboard open and a crew at work. */
+const LEAST_ROOM = 72;
 
-/** How high a question may be while the keyboard is open, over what `below` it is as high. */
-export function useRoomOverKeyboard(below: number): number | undefined {
+/** How high a question may be between the top bar and the box that answers it, `below` as high. */
+export function useQuestionRoom(below: number): number {
   const keyboard = useKeyboardState((state) => (state.isVisible ? state.height : 0));
   const { height } = useSafeAreaFrame();
   const { top } = useSafeAreaInsets();
-  return keyboard === 0 ? undefined : height - top - AROUND_QUESTION - keyboard - below;
+  return Math.max(LEAST_ROOM, height - top - AROUND_QUESTION - keyboard - below);
 }
 
 /**
@@ -143,7 +149,7 @@ export function AskQuestion(props: {
   readonly told: boolean;
   readonly onTell: () => void;
   readonly onToldLayout?: (event: LayoutChangeEvent) => void;
-  /** Where it is higher than this, the question stays and what is under it scrolls. */
+  /** Where it is higher than this, it scrolls from its start. */
   readonly room?: number | undefined;
   /** The key of the captain in whose chat it stands. */
   readonly here?: string;
@@ -151,58 +157,41 @@ export function AskQuestion(props: {
   const { ask, box, onOpen, told } = props;
   const { approvals, by, options, thread } = ask;
   const color = useReplyColor();
-  const offers = options.length > 0 && ask.onAnswer !== null;
   const ref = thread && scopeThreadRef(thread.environmentId, thread.id);
+  const list = useRef<ScrollViewInstance>(null);
   return (
-    <View className="gap-3.5" style={{ maxHeight: props.room }} testID="ask">
+    <ScrollView
+      ref={list}
+      testID="ask"
+      // As wide as the cards in it, which bring margins for their place above a message box.
+      className="-mx-3.5 grow-0"
+      contentContainerClassName="gap-3.5 px-3.5"
+      style={{ maxHeight: props.room }}
+      scrollEnabled={props.room !== undefined}
+      nestedScrollEnabled
+      // The space can end just where the question does, and nothing would tell of the replies.
+      persistentScrollbar
+      keyboardShouldPersistTaps="always"
+    >
       <View className="pr-4">
         <Said by={by} color={color} onPress={onOpen}>
           <SaidWords text={ask.question} selectable={!onOpen} />
         </Said>
       </View>
-      {told || offers ? (
-        <ScrollView
-          className="shrink grow-0"
-          style={props.room === undefined ? undefined : { minHeight: LEAST_REPLIES }}
-          contentContainerClassName="gap-3.5"
-          scrollEnabled={props.room !== undefined}
-          nestedScrollEnabled
-          keyboardShouldPersistTaps="always"
-          onLayout={told ? props.onToldLayout : undefined}
+      {told ? (
+        <View
+          className="pr-4"
+          onLayout={(event) => {
+            list.current?.scrollTo({ y: event.nativeEvent.layout.y, animated: false });
+            props.onToldLayout?.(event);
+          }}
         >
-          {told ? (
-            <View className="pr-4">
-              <Said by={by} color={color}>
-                <More text={ask.more} link={ask.moreLink} />
-              </Said>
-            </View>
-          ) : null}
-          {offers ? (
-            <View className="items-end gap-2 pl-10">
-              {options.map((option) => {
-                const selected = box.picked?.value === option.value;
-                return (
-                  <Pressable
-                    key={option.value}
-                    accessibilityRole="button"
-                    accessibilityState={{ disabled: box.sending, selected }}
-                    disabled={box.sending}
-                    onPress={() => props.onPick(option)}
-                    className={cn(
-                      "min-h-[44px] justify-center rounded-[20px] border px-3.5 py-2.5 active:opacity-70",
-                      selected ? "border-primary-text bg-subtle-strong" : "border-border",
-                    )}
-                  >
-                    <Text className="text-base text-primary-text">{option.label}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          ) : null}
-        </ScrollView>
+          <Said by={by} color={color}>
+            <More text={ask.more} link={ask.moreLink} />
+          </Said>
+        </View>
       ) : null}
       {ref && approvals.length > 0 ? (
-        // The card brings margins for its place above a message box.
         <View className="-mx-3.5">
           {approvals.map((approval) => (
             <ChildApproval
@@ -210,6 +199,28 @@ export function AskQuestion(props: {
               entry={{ thread: ref, title: thread.title, approval }}
             />
           ))}
+        </View>
+      ) : null}
+      {options.length > 0 && ask.onAnswer ? (
+        <View className="items-end gap-2 pl-10">
+          {options.map((option) => {
+            const selected = box.picked?.value === option.value;
+            return (
+              <Pressable
+                key={option.value}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: box.sending, selected }}
+                disabled={box.sending}
+                onPress={() => props.onPick(option)}
+                className={cn(
+                  "min-h-[44px] justify-center rounded-[20px] border px-3.5 py-2.5 active:opacity-70",
+                  selected ? "border-primary-text bg-subtle-strong" : "border-border",
+                )}
+              >
+                <Text className="text-base text-primary-text">{option.label}</Text>
+              </Pressable>
+            );
+          })}
         </View>
       ) : null}
       {ask.isOver ? (
@@ -223,6 +234,6 @@ export function AskQuestion(props: {
           <QuietButton label={<T>Not now</T>} disabled={box.sending} onPress={props.onSkip} />
         </View>
       )}
-    </View>
+    </ScrollView>
   );
 }

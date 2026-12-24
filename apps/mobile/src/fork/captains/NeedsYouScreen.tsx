@@ -28,7 +28,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { AskBox } from "./AskBox";
-import { AskQuestion, useRoomOverKeyboard } from "./AskQuestion";
+import { AskQuestion, useQuestionRoom } from "./AskQuestion";
 import { needText, outsideAsksAtom } from "./captainsState";
 import { Exchange } from "./Texts";
 import { useNeedQueue } from "./useNeedQueue";
@@ -110,7 +110,7 @@ function CurrentNeed(props: {
   const bottomInset = useComposerBottomInset();
   const pasteIntoChat = usePasteIntoChat(ask.chat);
   const [boxHeight, setBoxHeight] = useState(0);
-  const room = useRoomOverKeyboard(boxHeight);
+  const room = useQuestionRoom(boxHeight);
   if (box === null) return null;
   return (
     <View className="flex-1">
@@ -141,7 +141,7 @@ function CurrentNeed(props: {
             told={told}
             onTell={() => setToldKey(ask.askKey)}
             onToldLayout={onToldLayout}
-            room={room}
+            room={isAnswerable(ask) ? room : undefined}
             onPick={box.pick}
             onSkip={queue.skip}
             onDrop={queue.drop}

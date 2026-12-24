@@ -63,9 +63,23 @@ export const newestAnswers = (
 ) => placeAnswers(rows, answered, messageOf).newest;
 
 /** The turn to open for a message that only its work shows. */
-export function hiddenRunId(entries: ReadonlyArray<TimelineEntry>, entryId: string) {
-  const entry = entries.find(({ id }) => id === entryId);
-  return (entry?.kind === "message" ? leftOutRunId(entry.message) : null) ?? undefined;
+export function hiddenRunId(
+  entries: ReadonlyArray<TimelineEntry>,
+  entryId: string,
+  foldOf: ReadonlyMap<string, RunId> | null,
+): RunId | undefined {
+  let at = entries.findIndex(({ id }) => id === entryId);
+  const entry = entries[at];
+  const runId = entry?.kind === "message" ? leftOutRunId(entry.message) : null;
+  if (runId === null) return undefined;
+  // A run that was steered has a fold for each part; a reply goes with the work right before it.
+  for (; at >= 0; at -= 1) {
+    const before = entries[at]!;
+    const fold = foldOf?.get(before.id);
+    if (fold !== undefined) return fold;
+    if (before.kind === "message" && before.message.role === "user") break;
+  }
+  return runId;
 }
 
 export function captainRows(
