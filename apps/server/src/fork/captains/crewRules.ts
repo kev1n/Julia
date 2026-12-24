@@ -13,6 +13,7 @@ import type * as DateTime from "effect/DateTime";
 
 type MetadataUpdate = Extract<OrchestrationV2Command, { readonly type: "thread.metadata.update" }>;
 type Records = Pick<OrchestrationV2AppThread, "id" | "captain" | "crew">;
+type Lineage = Pick<OrchestrationV2AppThread, "lineage">;
 
 export const sameThread = (left: CrewThreadRef, right: CrewThreadRef) =>
   left.environmentId === right.environmentId && left.threadId === right.threadId;
@@ -21,10 +22,13 @@ const isClosed = (job: CrewJob) => job.state !== "open";
 
 /** Why the update may not be applied, or null. */
 export function captainRefusal(
-  thread: Records,
+  thread: Records & Lineage,
   command: Pick<MetadataUpdate, "captain" | "crew">,
 ): string | null {
-  if (command.captain === undefined && command.crew === undefined) return null;
+  if (command.captain == null && command.crew == null) return null;
+  if (thread.lineage.relationshipToParent === "subagent") {
+    return "A thread that another thread delegated to is no captain and in no crew: it reports to that thread.";
+  }
   const captain = command.captain === undefined ? thread.captain : command.captain;
   const crew = command.crew === undefined ? thread.crew : command.crew;
   if (captain != null && crew != null) {

@@ -1,6 +1,7 @@
 /**
- * Fork: the unfinished answers of Needs you, by question, for as long as its page is open (FORK.md
- * "Captains"). The page keeps them, since the message box shows one question at a time.
+ * Fork: the unfinished answers, by question, for as long as the page with them is open: Needs you or
+ * a captain's chat (FORK.md "Captains"). The page keeps them, since the message box shows one
+ * question at a time.
  */
 import type { AskOption } from "./askOptions.ts";
 
@@ -21,6 +22,8 @@ export interface AskDraftStore {
   /** Questions whose answer is on its way. Two taps can come before a draft says so. */
   readonly onWay: Set<string>;
 }
+
+export type AskBox = ReturnType<typeof askBox>;
 
 const fresh = (needKey: string): AskDraft => ({ needKey, words: "", picked: null, state: "open" });
 
@@ -78,6 +81,16 @@ export function askBox(
     change({ words: "", picked: null, state: "answered" });
     ask.onAnswered({ question, answer });
   };
+  /** Hands the words of a question that is over to `to`, once; they stay here when they did not arrive. */
+  const pass = async (to: (words: string) => Promise<boolean>) => {
+    if (answer === "" || draft.state !== "open" || onWay.has(askKey)) return false;
+    onWay.add(askKey);
+    change({ state: "sending" });
+    const arrived = await to(answer);
+    onWay.delete(askKey);
+    if (!arrived) change({ state: "open" });
+    return arrived;
+  };
   return {
     words: draft.words,
     picked: draft.picked,
@@ -86,5 +99,6 @@ export function askBox(
     pick: (picked: AskOption) => change({ picked, words: picked.label }),
     write: (words: string) => change({ words, picked: null }),
     send: () => void send(),
+    pass,
   };
 }

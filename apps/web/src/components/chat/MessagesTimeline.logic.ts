@@ -86,6 +86,7 @@ import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@t3tools/sh
 import { mcpAppReferencesEqual, type McpAppReference } from "@t3tools/shared/mcpApp";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
+import type { Answered } from "../../fork/captains/needMemory";
 import type { MessageResolver } from "../../i18n/messages";
 import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import {
@@ -720,6 +721,8 @@ type MessagesTimelineRowContent =
       captainWork?: { readonly foldId: RunId; readonly shown: boolean };
       /** Fork: the first text of its day in a captain's chat, which shows the day above it. */
       startsDay?: boolean;
+      /** Fork: what the user answered in a captain's chat before this text came. */
+      answeredAbove?: ReadonlyArray<Answered> | undefined;
     }
   | {
       kind: "assistant-meta";
@@ -3515,7 +3518,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.groupedWithPrevious === bm.groupedWithPrevious &&
         a.continuesSteer === bm.continuesSteer &&
         shallow(a.captainWork, bm.captainWork) &&
-        a.startsDay === bm.startsDay
+        a.startsDay === bm.startsDay &&
+        shallow(a.answeredAbove, bm.answeredAbove)
       );
     }
   }

@@ -653,9 +653,9 @@ closed job without an outcome (`crewRules.ts`).
   that did not answer. Only the job's captain or the user changes a job.
 - Joining: a thread that a captain, or a thread of its crew, starts with `t3_thread_launch` or
   `create_threads` has its job from the moment it is made, on another machine too (`crew` on the
-  launch, which only a linked environment's word fills). A delegated task joins no crew: it reports
-  to its parent. Without a fleet, a captain's launch on another machine is refused, since no report
-  could come back.
+  launch, which only a linked environment's word fills). A delegated task or a subagent joins no crew and
+  is no captain: it reports to its parent, and neither record is copied onto it. Without a fleet, a
+  captain's launch on another machine is refused, since no report could come back.
 - Reports: one loop (`crewWorker.ts`) compares each crew thread's runs with its `crewReportedAt`, so
   a run that ended while the server was down is reported too; events only start a round early, and
   every 30 s one runs anyway. A run is reported when no next one was there as it ended and nothing it left
@@ -707,15 +707,27 @@ closed job without an outcome (`crewRules.ts`).
 
 - The chat (`packages/client-runtime/src/state/captainRows.ts`): a captain's chat shows texts. Of a turn it
   keeps what the user wrote, a line for each crew report, and the last reply without its closing line
-  (`packages/shared/src/closingLine.ts`), which Needs you and the count above the message box say. While
+  (`packages/shared/src/closingLine.ts`), which the open question under the chat and Needs you say. While
   the captain works it shows a typing bubble. The portrait beside a reply opens the turn's fold; a fold
   without a reply keeps its own row. Approvals, errors and what asks the user something always stay. A
   turn that ends in nothing but its closing line shows nothing. Branch, scripts and terminal controls are gone
   from the header. Find in thread opens the fold of what it finds, as in any chat.
-- Needs you (`NeedsYouPage.tsx`, `AskChat.tsx`) is a chat too: one question at a time, the answered ones
+- Its open questions (`CaptainAsk.tsx`, web and desktop) stand at the end of that chat, one at a time, and
+  the message box answers the one that stands there; a line at its top names it. The cross on that line, or
+  Escape in the empty box, makes it an ordinary message box, and a click on the question turns it back. Each
+  box keeps its own words, and a question that comes while the user writes leaves the box alone. One that
+  goes away while they write an answer stays with their words until they go on or send them to the captain.
+  Half-written answers and what was answered (`needMemory.ts`) are one for all pages and last until the app
+  is closed. An approval of the captain's own run, and a form with several questions, keep
+  the ordinary message box. A captain that never spoke says its `role`.
+- The box that answers (`AskBox` in `AskChat.tsx`) is built from the parts of upstream's composer at its
+  sizes, without attachments and the model; after a sync, compare the two. An answer sends words only: a
+  pasted picture goes to the message box of the captain's chat.
+- Needs you (`NeedsYouPage.tsx`, `AskChat.tsx`, `useNeedQueue.ts`) is a chat too: one question at a time, the answered ones
   above it, and a list of all in the corner. A reply that is picked goes into the message box with what
   it leads to; only Enter or the button sends it.
-- The phone (`apps/mobile/src/fork/captains/`) shows the same chat and the same Needs you.
+- The phone (`apps/mobile/src/fork/captains/`) shows the same chat and the same Needs you, where a captain's
+  questions are answered; its chat has no question in it.
 
 **Outside pages** (`fork/pages/` in `apps/server/src`, `apps/web/src` and `apps/mobile/src`,
 `apps/desktop/src/fork/outsidePages.ts`, `packages/client-runtime/src/state/forkPages.ts`). The user's
@@ -1115,6 +1127,12 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `auth/RpcAuthorization.ts`, `observability/RpcInstrumentation.ts`: the ask RPCs;
   `provider/agentContextBudget.json`: the measured size. Tests in `ThreadHandoff.test.ts`,
   `PeerForwarding.test.ts`, `toolkits/project/handlers.test.ts` and `OrchestratorMcpService.test.ts`.
+- Captains, `apps/web/src/components/`: `ChatView.tsx` puts `CaptainAskProvider` around its content and
+  `CaptainBox` above the message box, and keeps the end of a captain's chat in view after a send;
+  `chat/ChatComposer.tsx` hands keys and pasted text to the box that answers; `chat/MessagesTimeline.tsx`
+  and `.logic.ts` end with `CaptainChatEnd` and carry `answeredAbove`;
+  `chat/usePendingThreadRequests.ts` leaves one plain question to the chat.
+  `packages/provider-core/src/server/subagentProjection.ts`: no child thread gets the records.
 - Outside pages: `packages/contracts/src/forkPages.ts` (new), `index.ts`, `rpc.ts`, `ipc.ts`
   (`setOutsidePages`); `packages/client-runtime/package.json` (the export); `ws.ts`,
   `auth/RpcAuthorization.ts` and `observability/RpcInstrumentation.ts` in `apps/server/src/`: the RPC;

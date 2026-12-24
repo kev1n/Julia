@@ -12,7 +12,8 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/toolt
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
-import { ACCENT_FILL, ACCENT_MESSAGE } from "./accent";
+import { ACCENT_MESSAGE } from "./accent";
+import { Exchange } from "./AskChat";
 import { CaptainPortrait } from "./CaptainPortrait";
 import { captainsAtom } from "./captainsState";
 import { CrewEvents } from "./CrewEvents";
@@ -34,27 +35,6 @@ const REPLY_CLASS =
   "grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2.5 pe-12 sm:pe-24 [&>div]:contents [&>div>*]:col-start-2";
 const REPLY_BUBBLE_CLASS =
   "[&>div>div:first-of-type]:row-start-2 [&>div>div:first-of-type]:w-fit [&>div>div:first-of-type]:min-w-0 [&>div>div:first-of-type]:max-w-full [&>div>div:first-of-type]:rounded-2xl [&>div>div:first-of-type]:bg-message [&>div>div:first-of-type]:px-3.5 [&>div>div:first-of-type]:py-2.5";
-
-/** What the user answered from Needs you, with the question it answers. */
-function AnsweredAsk({ question, answer }: { question: string; answer: string }) {
-  return (
-    <div className="flex justify-end">
-      <div
-        className={cn(
-          "flex max-w-[80%] min-w-0 flex-col gap-1 rounded-2xl p-3 text-sm wrap-anywhere",
-          ACCENT_FILL,
-        )}
-      >
-        <span className="line-clamp-2 text-xs opacity-80" dir={textDirection(question)}>
-          {question}
-        </span>
-        <span className="whitespace-pre-wrap" dir={textDirection(answer)}>
-          {answer}
-        </span>
-      </div>
-    </div>
-  );
-}
 
 /** A text longer than a glance is cut until it is asked for. */
 const CUT_BUBBLE_CLASS =
@@ -198,7 +178,7 @@ function dressed(row: TimelineRow, captain: Captain, children: ReactNode): React
     if (attribution === "agent" || isCrewReport(row.message))
       return <CrewEvents message={row.message}>{children}</CrewEvents>;
     const answered = answeredAsk(row.message);
-    if (answered) return <AnsweredAsk {...answered} />;
+    if (answered) return <Exchange by={captain} {...answered} />;
     if (attribution !== null) return children;
     return (
       <div className={cn(OWN_MESSAGE_CLASS, !row.groupedWithNext && HOVER_ACTIONS_CLASS)}>
@@ -236,6 +216,13 @@ export function CaptainTimelineRow({
       {captain !== null && row.kind === "message" && row.startsDay ? (
         <Day at={row.createdAt} />
       ) : null}
+      {row.kind === "message"
+        ? row.answeredAbove?.map((answered) => (
+            <div key={answered.key} className="pb-4">
+              <Exchange {...answered} />
+            </div>
+          ))
+        : null}
       {captain === null ? children : dressed(row, captain, children)}
     </div>
   );

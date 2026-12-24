@@ -150,6 +150,7 @@ import {
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { CaptainTimelineRow } from "../../fork/captains/CaptainTimelineRow";
 import { captainChatToolCalls } from "@t3tools/client-runtime/state/captain-rows";
+import { CaptainChatEnd, useAnsweredHere } from "../../fork/captains/CaptainAsk";
 import { captainRows } from "../../fork/captains/captainRows";
 import { useIsCaptainChat } from "../../fork/captains/captainsState";
 import { UserMessageRow } from "./TimelineUserMessageRow";
@@ -673,6 +674,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   // Fork: a captain's chat shows texts, not the work behind them (fork/captains).
   const isCaptainChat = useIsCaptainChat(citationThreadRef);
+  const answered = useAnsweredHere();
   const toolCallVisibility = captainChatToolCalls(
     isCaptainChat,
     findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility,
@@ -803,7 +805,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     revealedMessageId,
   });
   const rows = useStableRows(
-    isCaptainChat ? captainRows(rawRows, { runningRunId, pendingApprovalRequestIds }) : rawRows,
+    isCaptainChat
+      ? captainRows(rawRows, { runningRunId, pendingApprovalRequestIds, answered: answered ?? [] })
+      : rawRows,
     listIdentityKey,
   );
   // A long turn can page its user message out; that thread opens at the end like any other.
@@ -900,7 +904,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     !isWorking &&
     parentThreadLink === null &&
     historyControls === undefined &&
-    footer === null;
+    footer === null &&
+    // Fork: a captain that never spoke says who it is (CaptainChatEnd).
+    (answered === null || hideEmptyPlaceholder);
   const [listOpening, setListOpening] = useState<TimelineListOpening>(() =>
     nextListOpening({ mounted: false }, !empty, listIdentityKey),
   );
@@ -1873,6 +1879,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           </div>
         </TimelineRowCtx>
       ) : null}
+      {answered === null ? null : <CaptainChatEnd rows={rows} />}
     </TimelineListFooter>
   );
 
@@ -1947,6 +1954,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
               getItemType={getItemType}
               renderItem={renderItem}
               estimatedItemSize={90}
+              // Fork: a captain's texts stand above its message box, as in any messenger.
+              alignItemsAtEnd={isCaptainChat}
               initialScrollAtEnd={!findActive && citationRequest === null && !opensAwayFromEnd}
               // Legend needs a data refresh to mount new pins without a scroll event.
               dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}`}

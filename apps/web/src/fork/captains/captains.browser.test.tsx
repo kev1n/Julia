@@ -1,7 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import type { Need } from "@t3tools/client-runtime/state/needs-you";
 import {
   NodeId,
   RuntimeRequestId,
+  ThreadId,
   TurnItemId,
   WS_METHODS,
   type ForkAnswerOutsideAskInput,
@@ -18,13 +20,16 @@ import { AppRoot } from "~/AppRoot";
 // Loaded lazily by their routes; their first transform would count against a test's timeout.
 import "~/components/ChatView";
 import "./NeedsYouPage";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { forkAsks } from "./captainsState";
+import { needMemoryAtom, stillAsking } from "./needMemory";
 import { captainsScene, OPS_ASKS } from "../../../test/captainsScene";
 import {
   answerRpc,
+  dispatchedCommands,
   ENVIRONMENT_ID,
   installFakeEnvironment,
   updateFakeThread,
@@ -72,6 +77,7 @@ async function openNeedsYou({
   await expect.element(page.getByText(OPS_ASKS[0]).first()).toBeInTheDocument();
   // The tests of a file share one registry, which would keep the list of the test before.
   appAtomRegistry.refresh(forkAsks.outsideAsks({ environmentId: ENVIRONMENT_ID, input: {} }));
+  appAtomRegistry.refresh(needMemoryAtom);
   const resources = stack.move();
   return { router, [Symbol.asyncDispose]: () => resources.disposeAsync() };
 }
@@ -118,7 +124,7 @@ it("asks one thing at a time and leaves the others", async () => {
 
   await expect.element(page.getByText(OPS_ASKS[1])).toBeVisible();
   // What was asked and answered stays above, as in any chat.
-  await expect.element(page.getByTestId("ask").getByText("Merge it")).toBeVisible();
+  await expect.element(page.getByTestId("needs-you").getByText("Merge it")).toBeVisible();
   expect(answers).toMatchObject([
     { threadId: "ops", ask: { kind: "public", text: OPS_ASKS[0] }, answer: "Merge it" },
   ]);
@@ -203,12 +209,14 @@ it("never sends a question again while its answer is on the way", async () => {
   await jumpTo(OPS_ASKS[1]);
   await userEvent.type(answerBox(), "Yes{Enter}");
   await jumpTo(OPS_ASKS[0]);
-  await expect.element(page.getByRole("button", { name: "Send answer" })).toBeDisabled();
+  await expect
+    .element(page.getByRole("button", { name: /Submitting message|Submit message/ }))
+    .toBeDisabled();
   await expect.element(answerBox()).toHaveValue("Merge it");
   expect(sent).toEqual([...OPS_ASKS]);
   // Both arrive, and only then do they leave.
   arrived.resolve({});
-  await expect.element(page.getByTestId("ask").getByText("Merge it")).toBeVisible();
+  await expect.element(page.getByTestId("needs-you").getByText("Merge it")).toBeVisible();
   await expect.element(answerBox()).toHaveValue("");
 });
 
@@ -221,10 +229,11 @@ it("keeps an unfinished answer for its own question only", async () => {
   await expect.element(answerBox()).toHaveValue("Only after");
 });
 
-it("repeats a thread's question as it was shown", async () => {
+/** The scene in which the run of one thread waits for "Which colour?", and for `more` with it. */
+const askingColour = (id: string, more: ReadonlyArray<string> = []) => {
   const requestId = RuntimeRequestId.make("colour");
-  const threads = captainsScene().map((thread): FakeThread => {
-    if (thread.id !== "csv") return thread;
+  return captainsScene().map((thread): FakeThread => {
+    if (thread.id !== id) return thread;
     const item = thread.items[0]!;
     return {
       ...thread,
@@ -233,10 +242,15 @@ it("repeats a thread's question as it was shown", async () => {
         {
           ...item,
           id: TurnItemId.make("colour"),
-          ordinal: 1,
+          ordinal: thread.items.length,
           type: "user_input_request",
           requestId,
-          questions: [{ id: "colour", header: "Colour", question: "Which colour?", options: [] }],
+          questions: ["Which colour?", ...more].map((question, index) => ({
+            id: index === 0 ? "colour" : question,
+            header: "Look",
+            question,
+            options: [],
+          })),
         } as FakeThread["items"][number],
       ],
       runtimeRequests: [
@@ -258,7 +272,10 @@ it("repeats a thread's question as it was shown", async () => {
       },
     };
   });
-  await using _app = await openNeedsYou({ threads });
+};
+
+it("repeats a thread's question as it was shown", async () => {
+  await using _app = await openNeedsYou({ threads: askingColour("csv") });
   await userEvent.click(page.getByRole("button", { name: "All questions" }));
   await userEvent.click(page.getByRole("button", { name: /Has a question for you/ }).last());
   const ask = page.getByTestId("ask");
@@ -266,8 +283,9 @@ it("repeats a thread's question as it was shown", async () => {
   await userEvent.type(answerBox(), "Blue{Enter}");
   // The next question, with the answered one above it.
   await expect.element(ask.getByText(OPS_ASKS[0])).toBeVisible();
-  await expect.element(ask.getByText("Which colour?")).toBeVisible();
-  await expect.element(ask.getByText("Has a question for you")).not.toBeInTheDocument();
+  const chat = page.getByTestId("needs-you");
+  await expect.element(chat.getByText("Which colour?")).toBeVisible();
+  await expect.element(chat.getByText("Has a question for you")).not.toBeInTheDocument();
 });
 
 it("opens the work behind a reply where tool calls are hidden", async () => {
@@ -295,4 +313,266 @@ it("opens the work behind a reply where tool calls are hidden", async () => {
   await userEvent.click(page.getByRole("button", { name: "Show the work" }));
   await expect.element(page.getByRole("button", { name: "Hide the work" })).toBeVisible();
   await expect.element(page.getByText(/SignUpForm\.tsx/).first()).toBeVisible();
+});
+
+const openChat = (app: { readonly router: ReturnType<typeof getRouter> }, threadId: string) =>
+  app.router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId },
+  });
+/** What the crew's own thread asks, which its captain passes on. */
+const CREW_ASK = "Ship the form fix behind a flag?";
+async function jumpAside(question: string) {
+  await expect.element(chatEnd().getByText(question)).toBeVisible();
+  await userEvent.click(chatEnd().getByRole("button", { name: "Not now" }));
+}
+const PNG = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  ),
+  (char) => char.charCodeAt(0),
+);
+const messageBox = () => page.getByTestId("composer-editor");
+const chatEnd = () => page.getByTestId("captain-end");
+
+/** Answers what is asked as the server does: the ask leaves the thread. */
+const takeAnswers = (answers: ForkAnswerThreadAskInput[]) =>
+  answerRpc(WS_METHODS.forkAnswerThreadAsk, (input: ForkAnswerThreadAskInput) =>
+    Effect.sync(() => {
+      answers.push(input);
+      updateFakeThread(input.threadId, ({ triage }) => ({
+        triage: { ...triage!, needs: triage!.needs!.filter(({ text }) => text !== input.ask.text) },
+      }));
+      return {};
+    }),
+  );
+
+it("asks in the captain's own chat, and the next question follows the answer", async () => {
+  const answers: ForkAnswerThreadAskInput[] = [];
+  using _answer = takeAnswers(answers);
+  await using app = await openNeedsYou();
+  await openChat(app, "ops");
+  await expect.element(chatEnd().getByText(OPS_ASKS[0])).toBeVisible();
+  await expect.element(chatEnd().getByText(OPS_ASKS[1])).not.toBeInTheDocument();
+  await userEvent.type(answerBox(), "Merge it{Enter}");
+  await expect.element(chatEnd().getByText(OPS_ASKS[1])).toBeVisible();
+  await expect.element(chatEnd().getByText("Merge it")).toBeVisible();
+  await expect.element(answerBox()).toHaveValue("");
+  expect(answers).toMatchObject([{ threadId: "ops", answer: "Merge it" }]);
+});
+
+it("keeps the words for a question and those for its captain apart", async () => {
+  const answers: ForkAnswerThreadAskInput[] = [];
+  using _answer = takeAnswers(answers);
+  await using app = await openNeedsYou();
+  await openChat(app, "ops");
+  await userEvent.type(answerBox(), "Only after");
+  // Escape leaves a question only once its box is empty.
+  await userEvent.keyboard("{Escape}");
+  await expect.element(answerBox()).toHaveValue("Only after");
+  await userEvent.click(page.getByRole("button", { name: "Message Ops instead" }));
+  await expect.element(answerBox()).not.toBeInTheDocument();
+  await expect.element(messageBox()).toHaveTextContent("");
+  await userEvent.type(messageBox(), "how is the backup?");
+  // The question still stands in the chat, and is the way back to its own words.
+  await userEvent.click(chatEnd().getByRole("button", { name: OPS_ASKS[0] }));
+  await expect.element(answerBox()).toHaveValue("Only after");
+  await expect.element(messageBox()).not.toBeVisible();
+  await userEvent.type(answerBox(), " lunch{Enter}");
+  await expect.element(chatEnd().getByText(OPS_ASKS[1])).toBeVisible();
+  expect(answers.map(({ answer }) => answer)).toEqual(["Only after lunch"]);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(messageBox()).toHaveTextContent("how is the backup?");
+  await userEvent.type(messageBox(), "{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "message.dispatch", text: "how is the backup?" }),
+    ),
+  );
+  expect(answers).toHaveLength(1);
+});
+
+it("takes the empty message box for a question that comes, and no box the user writes in", async () => {
+  await using app = await openNeedsYou();
+  await openChat(app, "customers");
+  const ask = (...needs: string[]) =>
+    updateFakeThread("customers", () => ({
+      triage: {
+        urgency: "high",
+        importance: "medium",
+        stage: "waiting_on_user",
+        needs: needs.map((text) => ({ kind: "money", text })),
+      },
+    }));
+  await userEvent.click(messageBox());
+  ask("Pay the invoice?");
+  await expect.element(answerBox()).toHaveFocus();
+  ask();
+  await expect.element(answerBox()).not.toBeInTheDocument();
+  await userEvent.type(messageBox(), "and the");
+  ask("Refund $12?");
+  await expect.element(chatEnd().getByText("Refund $12?")).toBeVisible();
+  await userEvent.keyboard(" drafts?");
+  await expect.element(messageBox()).toHaveTextContent("and the drafts?");
+  await expect.element(answerBox()).not.toBeInTheDocument();
+  // The draft outlives this test, and an unsent message would keep the box.
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+});
+
+it("asks what holds the captain's own run once, in its chat", async () => {
+  await using app = await openNeedsYou({ threads: askingColour("customers") });
+  await openChat(app, "customers");
+  await expect.element(chatEnd().getByText("Which colour?")).toBeVisible();
+  await userEvent.type(answerBox(), "Blue{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "runtime-request.respond", answers: { colour: "Blue" } }),
+    ),
+  );
+  // The form of an ordinary chat would ask it a second time.
+  await expect.element(page.getByRole("button", { name: "Submit answer" })).not.toBeInTheDocument();
+});
+
+it("leaves a form of the captain's own run to the message box, and says it nowhere else", async () => {
+  await using app = await openNeedsYou({ threads: askingColour("customers", ["Which size?"]) });
+  await openChat(app, "customers");
+  await expect.element(page.getByRole("button", { name: "Next", exact: true })).toBeVisible();
+  await vi.waitFor(() => expect(document.body.innerText.split("Which colour?")).toHaveLength(2));
+  await expect.element(chatEnd().getByText("Has a question for you")).not.toBeInTheDocument();
+  await expect.element(answerBox()).not.toBeInTheDocument();
+});
+
+it("goes on with a half-written answer on every page, and keeps what the crew was told", async () => {
+  const answers: ForkAnswerThreadAskInput[] = [];
+  using _answer = takeAnswers(answers);
+  await using app = await openNeedsYou();
+  await openChat(app, "ops");
+  await jumpAside(OPS_ASKS[0]);
+  await jumpAside(OPS_ASKS[1]);
+  // The crew's question comes last; its answer goes to the crew's thread, not to this chat.
+  await userEvent.type(answerBox(), "Behind");
+  await app.router.navigate({ to: "/needs-you" });
+  await expect.element(page.getByTestId("ask").getByText(CREW_ASK)).toBeVisible();
+  await expect.element(answerBox()).toHaveValue("Behind");
+  await userEvent.type(answerBox(), " a flag");
+  await app.router.navigate({ to: "/settings/general" });
+  await openChat(app, "ops");
+  await expect.element(answerBox()).toHaveValue("Behind a flag");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(answers).toMatchObject([{ threadId: "form-fix" }]));
+  await expect.element(chatEnd().getByText("Behind a flag")).toBeVisible();
+  await app.router.navigate({ to: "/needs-you" });
+  await expect.element(page.getByTestId("needs-you")).toBeVisible();
+  await openChat(app, "ops");
+  await expect.element(chatEnd().getByText("Behind a flag")).toBeVisible();
+});
+
+const withdraw = (id: string, ask: string) =>
+  updateFakeThread(id, ({ triage }) => ({
+    triage: { ...triage!, needs: triage!.needs!.filter(({ text }) => text !== ask) },
+  }));
+
+it("puts nothing in the place of a question that goes away while the user writes", async () => {
+  const answers: ForkAnswerThreadAskInput[] = [];
+  using _answer = takeAnswers(answers);
+  await using app = await openNeedsYou();
+  await openChat(app, "ops");
+  await userEvent.type(answerBox(), "Only af");
+  withdraw("ops", OPS_ASKS[0]);
+  await expect
+    .element(page.getByRole("status").getByText("This no longer waits for an answer."))
+    .toBeVisible();
+  await userEvent.keyboard("ter lunch{Enter}");
+  await expect.element(answerBox()).toHaveValue("Only after lunch");
+  await expect
+    .element(page.getByRole("button", { name: "This no longer waits for an answer." }))
+    .toBeDisabled();
+  await expect.element(chatEnd().getByText(OPS_ASKS[0])).toBeVisible();
+  await expect.element(chatEnd().getByText(OPS_ASKS[1])).not.toBeInTheDocument();
+  await userEvent.click(page.getByRole("button", { name: "Send to Ops" }));
+  await expect.element(chatEnd().getByText(OPS_ASKS[1])).toBeVisible();
+  await expect.element(answerBox()).toHaveValue("");
+  expect(dispatchedCommands()).toContainEqual(
+    expect.objectContaining({
+      type: "message.dispatch",
+      threadId: "ops",
+      text: "Only after lunch",
+    }),
+  );
+  // The same on the page of all questions.
+  await app.router.navigate({ to: "/needs-you" });
+  await userEvent.type(answerBox(), "No");
+  withdraw("ops", OPS_ASKS[1]);
+  await expect
+    .element(page.getByRole("status").getByText("This no longer waits for an answer."))
+    .toBeVisible();
+  await userEvent.keyboard("t yet");
+  await expect.element(answerBox()).toHaveValue("Not yet");
+  await userEvent.click(page.getByRole("button", { name: "Next question" }));
+  await expect.element(page.getByTestId("ask").getByText(CREW_ASK)).toBeVisible();
+  await expect.element(answerBox()).toHaveValue("");
+  expect(answers).toEqual([]);
+});
+
+it("does not send with the Enter that confirms a composed word", async () => {
+  const answers: ForkAnswerThreadAskInput[] = [];
+  using _answer = takeAnswers(answers);
+  await using _app = await openNeedsYou();
+  await userEvent.type(answerBox(), "はい");
+  // As Safari sends it, after the composition has ended.
+  answerBox()
+    .element()
+    .dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true }),
+    );
+  await userEvent.type(answerBox(), "!{Enter}");
+  await vi.waitFor(() => expect(answers.map(({ answer }) => answer)).toEqual(["はい!"]));
+});
+
+function pastePicture() {
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([PNG], "screen.png", { type: "image/png" }));
+  answerBox()
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+}
+
+it.each(["the captain's chat", "Needs you"])(
+  "takes a picture pasted over an answer to the captain's message box, from %s",
+  async (place) => {
+    await using app = await openNeedsYou();
+    if (place !== "Needs you") await openChat(app, "ops");
+    await userEvent.type(answerBox(), "Only after");
+    pastePicture();
+    await expect.element(messageBox()).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Remove screen.png" })).toBeVisible();
+    await expect.element(answerBox()).not.toBeInTheDocument();
+    await userEvent.click(chatEnd().getByRole("button", { name: OPS_ASKS[0] }));
+    await expect.element(answerBox()).toHaveValue("Only after");
+    // The ordinary draft outlives the test.
+    useComposerDraftStore.getState().clearComposerContent({
+      environmentId: ENVIRONMENT_ID,
+      threadId: ThreadId.make("ops"),
+    });
+  },
+);
+
+it("keeps a half-answered question from outside while its machine is away", () => {
+  const need = (key: string) =>
+    ({ type: "outside", key, environmentId: ENVIRONMENT_ID }) as unknown as Need;
+  const before = [need("written"), need("untouched")];
+  const begun = [{ needKey: "written" }];
+  expect(stillAsking(before, [], [], begun).map(({ key }) => key)).toEqual(["written"]);
+  // Back, and the question is gone.
+  expect(stillAsking(before, [], [{ environmentId: ENVIRONMENT_ID }], begun)).toEqual([]);
+});
+
+it("says what a captain looks after when nobody spoke yet", async () => {
+  const threads = captainsScene().map((thread): FakeThread =>
+    thread.id === "secretary" ? { ...thread, runs: [], items: [] } : thread,
+  );
+  await using app = await openNeedsYou({ threads });
+  await openChat(app, "secretary");
+  await expect.element(chatEnd().getByText(/Calendar and mail/)).toBeVisible();
+  await expect.element(page.getByText("No messages yet")).not.toBeInTheDocument();
 });
