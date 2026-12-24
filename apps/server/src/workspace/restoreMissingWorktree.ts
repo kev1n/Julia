@@ -38,7 +38,7 @@ export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateEr
   }
 }
 
-class WorktreeRecreateNoBaseError extends Schema.TaggedError<WorktreeRecreateNoBaseError>()(
+export class WorktreeRecreateNoBaseError extends Schema.TaggedError<WorktreeRecreateNoBaseError>()(
   "WorktreeRecreateNoBaseError",
   { worktreePath: Schema.String, branch: Schema.String },
 ) {
@@ -333,6 +333,16 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     if (mark !== null) yield* fileSystem.remove(mark, { force: true });
   });
 
+  const recreatedFor = (thread: WorktreeThread, worktreePath: string) =>
+    projects.getById(thread.projectId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+      Effect.map((project): RecreatedWorktree | undefined =>
+        project === undefined ? undefined : { project, worktreePath },
+      ),
+    );
+
+  /** Succeeds with the git checkout it recreated, if any. */
   return Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
     const { worktreePath, branch } = thread;
     if (worktreePath === null) return;
@@ -408,11 +418,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
           ),
         );
       if (!removed || (yield* folderRemoved)) return;
-      const project = yield* projects.getById(thread.projectId).pipe(
-        Effect.map(Option.getOrUndefined),
-        Effect.orElseSucceed(() => undefined),
-      );
-      return project === undefined ? undefined : { project, worktreePath };
+      return yield* recreatedFor(thread, worktreePath);
     }
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
     const leftover = exists && (yield* isLeftoverFolder(worktreePath));

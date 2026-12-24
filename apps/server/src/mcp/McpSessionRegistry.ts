@@ -18,6 +18,8 @@ import { routineSpan } from "@t3tools/shared/observability";
 export interface McpCredentialRequest {
   readonly threadId: ThreadId;
   readonly providerInstanceId: ProviderInstanceId;
+  /** What the instance runs on (fork). */
+  readonly driver?: string | undefined;
   /** False omits the preview capability wherever the token is honored. Defaults to full access. */
   readonly browserToolsAvailable?: boolean;
   readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
@@ -139,6 +141,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           threadId: ThreadId.make(request.threadId),
           providerSessionId,
           providerInstanceId: ProviderInstanceId.make(request.providerInstanceId),
+          ...(request.driver === undefined ? {} : { driver: request.driver }),
           subagent: request.subagent === true,
         },
         client: undefined,

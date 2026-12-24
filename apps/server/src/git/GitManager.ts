@@ -84,6 +84,7 @@ import {
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { isClaudeOnly } from "../fork/claudeOnly.ts";
 import {
   conventionalCommitsTextGenerationPolicy,
   customTextGenerationPolicy,
@@ -1011,7 +1012,10 @@ export const make = Effect.gen(function* () {
       const { thread, runs, visibleItems, history, unreadItems } =
         yield* threads.getPullRequestThreadContext(threadId);
       const selected = selectHistory({
-        messages: history.flatMap((item) => historicalMessage(limitCommandOutput(item)) ?? []),
+        // Fork: a claude-only thread's messages stay out of the writing model's prompt.
+        messages: isClaudeOnly(thread)
+          ? []
+          : history.flatMap((item) => historicalMessage(limitCommandOutput(item)) ?? []),
         coverage: "Digest of the thread that made this change, oldest first.",
         omittedItems: unreadItems,
         budget: PR_THREAD_CONTEXT_BYTES,

@@ -12,6 +12,7 @@ import {
   TERMINAL_BRACKETED_PASTE_END,
   TerminalCwdNotFoundError,
   TerminalAttachStreamEvent,
+  type TerminalError,
   retainedTerminalHistory,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
@@ -1218,6 +1219,47 @@ it.layer(
     }),
   );
 
+  it.effect("opens a run's setup terminal while a user open or attach waits", () =>
+    Effect.gen(function* () {
+      const userCalls: ReadonlyArray<
+        (
+          manager: TerminalManager.TerminalManager["Service"],
+        ) => Effect.Effect<unknown, TerminalError>
+      > = [
+        (manager) => manager.open(openInput({ terminalId: "user" })),
+        (manager) => manager.attachStream(openInput({ terminalId: "user" }), () => Effect.void),
+      ];
+      for (const userCall of userCalls) {
+        const { manager } = yield* createManager();
+        // A run start holds the lease while restore opens the setup terminal.
+        const userFiber = yield* withWorkspaceLease(
+          process.cwd(),
+          Effect.gen(function* () {
+            // Runs until it blocks, before the setup open asks for the thread lock.
+            const fiber = yield* userCall(manager).pipe(
+              Effect.forkScoped({ startImmediately: true }),
+            );
+            yield* manager.open(openInput({ terminalId: "setup" }), { workspaceLeaseHeld: true });
+            return fiber;
+          }),
+        );
+        yield* Fiber.join(userFiber);
+      }
+    }),
+  );
+
+  it.effect("attaches to a running terminal while a run start holds the workspace lease", () =>
+    Effect.gen(function* () {
+      const { manager } = yield* createManager();
+      yield* manager.open(openInput());
+      const unsubscribe = yield* withWorkspaceLease(
+        process.cwd(),
+        manager.attachStream(openInput(), () => Effect.void),
+      );
+      unsubscribe();
+    }),
+  );
+
   it.effect(
     "closes idle shells and opted-in actions on settlement without stopping other commands",
     () =>
@@ -2054,6 +2096,21 @@ it.layer(
       const restarted = yield* manager.open(openInput());
       expect(restarted.status).toBe("running");
       expect(restarted).not.toHaveProperty("error");
+    }),
+  );
+
+  it.effect("keeps history for a thread id longer than a filename allows", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter, logsDir } = yield* createManager();
+      const threadId = `limit-failover:${"run:thread:a1b2c3d4:ordinal:73:".repeat(20)}`;
+      yield* manager.open(openInput({ threadId }));
+      ptyAdapter.processes[0]?.emitData("kept\n");
+      yield* manager.close({ threadId });
+
+      const snapshot = yield* manager.open(openInput({ threadId }));
+      assert.equal(snapshot.history, "kept\n");
+      const names = yield* (yield* FileSystem.FileSystem).readDirectory(logsDir);
+      expect(names.every((name) => name.length <= 255)).toBe(true);
     }),
   );
 

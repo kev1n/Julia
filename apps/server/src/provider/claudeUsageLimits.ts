@@ -57,6 +57,10 @@ function scopedWindow(
     id: claudeScopedWindowId(displayName),
     kind: "weekly",
     label: displayName,
+    modelScope: `claude-${displayName
+      .toLowerCase()
+      .replace(/^claude\s+/, "")
+      .replace(/[^a-z0-9]+/g, "-")}`,
     windowDurationMins: WEEK_MINS,
     usedPercent: clampPercent(usedPercent),
     ...(resetsAt ? { resetsAt } : {}),

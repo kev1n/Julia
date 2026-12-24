@@ -16,6 +16,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as DeviceService from "../../../device/DeviceService.ts";
+import { publicTitle } from "../../../fork/claudeOnly.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -262,7 +263,9 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
       Effect.option,
       Effect.map((shell) => {
         const thread = Option.getOrUndefined(shell);
-        holder = thread ? `'${slicePrefix(thread.title, 64)}' (${thread.id})` : claim.threadId;
+        holder = thread
+          ? `'${slicePrefix(publicTitle(thread), 64)}' (${thread.id})`
+          : claim.threadId;
         return (
           Option.isSome(shell) &&
           (!thread ||

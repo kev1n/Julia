@@ -694,7 +694,11 @@ export class ThreadSearch extends Context.Service<
      * palette ranks them, then message matches for the remaining threads.
      */
     readonly searchThreads: (
-      input: OrchestrationSearchThreadsInput & { readonly projectId?: ProjectId | undefined },
+      input: OrchestrationSearchThreadsInput & {
+        readonly projectId?: ProjectId | undefined;
+        /** Leaves threads with this tag out (fork). */
+        readonly hiddenTag?: string;
+      },
     ) => Effect.Effect<{ readonly matches: ReadonlyArray<ThreadSearchHit> }, ThreadSearchError>;
     /**
      * The settled threads before `before` that clients omitting older settled threads should
@@ -749,6 +753,7 @@ const TitleCandidateRow = Schema.Struct({
   id: ThreadId,
   fields: Schema.String,
   projectTitle: Schema.String,
+  hidden: Schema.Number,
 });
 const appThreadFields = OrchestrationV2AppThreadJson.fields;
 const decodeTitleCandidateFields = Schema.decodeUnknownEffect(
@@ -911,9 +916,12 @@ export const make = Effect.gen(function* () {
   // One multi-path extract returns the scored fields in decodeTitleCandidateFields order. A
   // payload that is not JSON yields NULL, which fails to decode as the whole payload did.
   const titleCandidates = SqlSchema.findAll({
-    Request: Schema.Struct({ projectId: Schema.NullOr(ProjectId) }),
+    Request: Schema.Struct({
+      projectId: Schema.NullOr(ProjectId),
+      hiddenTag: Schema.NullOr(Schema.String),
+    }),
     Result: TitleCandidateRow,
-    execute: ({ projectId }) => sql`
+    execute: ({ projectId, hiddenTag }) => sql`
       SELECT
         threads.thread_id AS id,
         CASE WHEN json_valid(threads.payload_json) THEN json_extract(
@@ -922,7 +930,14 @@ export const make = Effect.gen(function* () {
           '$.branchPullRequest', '$.issues', '$.opens', '$.createdAt', '$.createdBy', '$.pinnedAt',
           '$.settledOverride'
         ) END AS fields,
-        projects.title AS "projectTitle"
+        projects.title AS "projectTitle",
+        ${
+          hiddenTag === null
+            ? sql`0`
+            : sql`CASE WHEN json_valid(threads.payload_json) THEN EXISTS (
+                SELECT 1 FROM json_each(threads.payload_json, '$.tags') WHERE value = ${hiddenTag}
+              ) ELSE 0 END`
+        } AS hidden
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
@@ -1203,9 +1218,11 @@ export const make = Effect.gen(function* () {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     // Agents call this rarely, and a project has hundreds of threads, not
     // millions, so ranking every active thread in memory stays cheap.
-    const rows = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
+    const rows = yield* read(
+      titleCandidates({ projectId: input.projectId ?? null, hiddenTag: input.hiddenTag ?? null }),
+    );
     const { subjects: candidates, kept } = yield* reuseSubjects(
-      rows,
+      rows.filter((row) => row.hidden === 0),
       titleCandidateSubjects,
       () => true,
       titleCandidateSubject,
@@ -1229,7 +1246,11 @@ export const make = Effect.gen(function* () {
     }));
     // The message slots are for threads the titles miss: a weaker title match
     // found again by its messages would push out a better one.
-    const shown = new Set(titleRanked.map(({ item }) => item.base.id));
+    // Hidden threads must not use the slots up either.
+    const shown = new Set([
+      ...titleRanked.map(({ item }) => item.base.id),
+      ...rows.filter((row) => row.hidden !== 0).map((row) => row.id),
+    ]);
     const { matches } = yield* searchMessages({
       query: input.query,
       limit: 50,

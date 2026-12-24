@@ -5,6 +5,7 @@ import {
   RunAttemptId,
   MessageId,
   EventId,
+  EnvironmentId,
   TurnItemId,
   ProjectId,
   ProviderThreadId,
@@ -100,9 +101,18 @@ function taskFixture() {
   return { projection: { ...projection, runs: [run] }, run };
 }
 
-it("starts a subagent child with none of the parent's issue links", () => {
+it("starts a subagent child with none of the parent's issue links or captain marks", () => {
   const parent: OrchestrationV2AppThread = {
     ...makeParentThread(),
+    // Fork: never both in one thread, but neither may reach a child.
+    captain: { name: "Ops", face: "captain", role: "Uptime", position: 0 },
+    crew: {
+      captain: {
+        environmentId: EnvironmentId.make("environment:subagent"),
+        threadId: ThreadId.make("thread:captain"),
+      },
+      state: "open",
+    },
     issues: [
       {
         tracker: IssueTrackerKind.make("github"),
@@ -131,6 +141,7 @@ it("starts a subagent child with none of the parent's issue links", () => {
     creationSource: "mcp",
   });
   assert.deepStrictEqual(child.issues ?? [], []);
+  assert.deepStrictEqual([child.captain, child.crew], [undefined, undefined]);
 });
 
 it("truncates long subagent titles at a grapheme boundary", () => {

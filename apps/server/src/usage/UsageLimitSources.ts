@@ -14,6 +14,7 @@ import {
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+import { accountStanding } from "@t3tools/shared/accountChoice";
 import { hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -37,7 +38,7 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
-import { makeCliproxyApi } from "./cliproxyApi.ts";
+import { HUB_COOLDOWN_WINDOW_PREFIX, makeCliproxyApi } from "./cliproxyApi.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
@@ -105,7 +106,7 @@ function keepLastGoodReadings(
     return {
       ...source,
       accounts: source.accounts.map((account) => {
-        if (account.usageLimits.unavailable?.reason !== "probeFailed") return account;
+        const failed = account.usageLimits.unavailable?.reason === "probeFailed";
         // Without a listed login, a reused auth file name cannot be told apart from the old one.
         if (account.email === undefined && account.workspaceId === undefined) return account;
         const last = before.accounts.find(
@@ -118,8 +119,27 @@ function keepLastGoodReadings(
             candidate.workspaceId === account.workspaceId,
         );
         if (!last || last.usageLimits.unavailable) return account;
-        // Only the reading is lent; an unread model list stays unknown.
-        return { ...last, models: account.models };
+        if (
+          !failed &&
+          Date.parse(account.usageLimits.checkedAt) >= Date.parse(last.usageLimits.checkedAt)
+        )
+          return account;
+        // Quota can be cached, but routing cooldowns always follow the current hub snapshot.
+        return {
+          ...last,
+          models: account.models,
+          usageLimits: {
+            ...last.usageLimits,
+            windows: [
+              ...last.usageLimits.windows.filter(
+                (window) => !window.id.startsWith(HUB_COOLDOWN_WINDOW_PREFIX),
+              ),
+              ...account.usageLimits.windows.filter((window) =>
+                window.id.startsWith(HUB_COOLDOWN_WINDOW_PREFIX),
+              ),
+            ],
+          },
+        };
       }),
     };
   });
@@ -448,6 +468,29 @@ export function hubPoolResetAt(
     earliest = earliest === null ? recoversAt : Math.min(earliest, recoversAt);
   }
   return earliest === null ? null : DateTime.formatIso(DateTime.makeUnsafe(earliest));
+}
+
+/** Whether a read newer than `since` shows an account the hub routes the model to with room. */
+export function hubRouteOpen(
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  driver: ProviderDriverKind,
+  model: string | null,
+  since: number,
+  now: number,
+): boolean {
+  const routes = hubRoutes(sources, driver, model);
+  return sources
+    .flatMap((source) => source.accounts)
+    .filter(routes)
+    .some(
+      ({ usageLimits }) =>
+        !usageLimits.unavailable &&
+        usageLimits.windows.length > 0 &&
+        Date.parse(usageLimits.checkedAt) > since &&
+        // Fork: the rule for every account behind a hub. Another model's cooldown or a used-up
+        // extra-spend budget leaves room.
+        !accountStanding(usageLimits, now, model ?? undefined).limited,
+    );
 }
 
 export class UsageLimitResetFallback extends Context.Reference<{

@@ -64,6 +64,7 @@ import {
   readClaudeSettingsEnv,
   SkillOverrides,
 } from "./Drivers/ClaudeSkills.ts";
+import { readClaudeTierMultiplier, withClaudeTier } from "../fork/claudePlanTier.ts";
 import type { ProviderWorkspaceSnapshot } from "@t3tools/provider-core/server/driver";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import {
@@ -1056,7 +1057,12 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       ? { type: "customEndpoint", label: "Custom API endpoint", ...(endpoint ? { endpoint } : {}) }
       : undefined) ??
     claudeAuthMetadata({
-      subscriptionType: capabilities.subscriptionType,
+      subscriptionType: withClaudeTier(
+        capabilities.subscriptionType,
+        yield* readClaudeTierMultiplier(
+          yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment),
+        ),
+      ),
       authMethod: capabilities.tokenSource,
       apiKeySource: capabilities.apiKeySource,
     });

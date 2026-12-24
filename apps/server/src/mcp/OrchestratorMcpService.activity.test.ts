@@ -456,6 +456,14 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         const currentProjection = () => makeProjection(baseParentShell, { runs: currentRuns });
 
         const layer = layerService({
+          getChatTabs: () =>
+            Effect.succeed([
+              {
+                ...makeShell({ threadId: childThreadId, title: "Second tab" }),
+                latestUserMessageAt: now,
+              },
+              { ...baseParentShell, tabClosedAt: now },
+            ]),
           getTimelinePage: () =>
             Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
           getThreadRecords: (threadId) =>
@@ -517,6 +525,18 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             threadId: parentThreadId,
             afterPosition: 0,
           });
+          const lastUsedAt = DateTime.formatIso(now);
+          expect(result.thread.tabs).toEqual([
+            { threadId: childThreadId, title: "Second tab", status: "running", lastUsedAt },
+            {
+              threadId: parentThreadId,
+              title: "Parent",
+              status: "running",
+              lastUsedAt,
+              closed: true,
+            },
+          ]);
+          expect(laterPage.thread.tabs).toBeUndefined();
           expect(laterPage.thread.pullRequests).toBeUndefined();
           expect(laterPage.thread.pullRequestCount).toBe(8);
           // A read from past the tail is the newest page, which a linked environment asks for.

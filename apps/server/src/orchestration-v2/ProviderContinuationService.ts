@@ -1,3 +1,11 @@
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { accountWithLimitLeft } from "../fork/accountWithLimitLeft.ts";
+import {
+  latestExecutedRun,
+  latestRootProviderFailure,
+} from "@t3tools/shared/orchestrationV2ThreadError";
+import * as DateTime from "effect/DateTime";
 import { CommandId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Run,
@@ -59,6 +67,8 @@ export const layer = Layer.effectDiscard(
     const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const providers = yield* Effect.serviceOption(ProviderRegistry);
+    const adapters = yield* Effect.serviceOption(ProviderAdapterRegistry.ProviderAdapterRegistryV2);
     // The attempts of a delivery are shared by every request for it.
     const retryAttempts = new Map<string, number>();
     const delayedRetryKeys = new Set<string>();
@@ -162,7 +172,23 @@ export const layer = Layer.effectDiscard(
           yield* outbox.awaitRestartContinuations(request.threadId);
         }
         const projection = yield* readContinuation(request);
-        if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
+        // Fork: limit failover needs the latest executed run and its errors, which the
+        // narrowed continuation read leaves out.
+        const limitRecords =
+          request.delegatedCompletion === undefined &&
+          projection.thread.limitRecovery?.continuedIn === undefined
+            ? null
+            : yield* threads.getThreadRecords(request.threadId, ["runs", "turnItems"], {
+                turnItemTypes: ["error"],
+              });
+        const latest = limitRecords === null ? null : latestExecutedRun(limitRecords.runs);
+        if (
+          projection.thread.archivedAt !== null ||
+          projection.thread.deletedAt !== null ||
+          (projection.thread.limitRecovery?.continuedIn !== undefined &&
+            (request.delegatedCompletion?.parentRunId === projection.thread.limitRecovery.runId ||
+              latest?.id === projection.thread.limitRecovery.runId))
+        ) {
           yield* Effect.logInfo("orchestration-v2.provider-continuation.thread-archived", {
             threadId: request.threadId,
             providerThreadId: request.providerThreadId,
@@ -197,9 +223,29 @@ export const layer = Layer.effectDiscard(
             fixtureName: "delegated-completion",
             commandName: "dispatch",
           });
+          const limited =
+            limitRecords !== null &&
+            latestRootProviderFailure(latest, limitRecords.turnItems)?.class === "usage_limit";
+          const modelSelection =
+            limited &&
+            latest?.status === "failed" &&
+            Option.isSome(providers) &&
+            Option.isSome(adapters)
+              ? accountWithLimitLeft(
+                  projection.thread.modelSelection,
+                  yield* providers.value.getProviders,
+                  DateTime.toEpochMillis(yield* DateTime.now),
+                  {
+                    force: true,
+                    eligibleInstanceIds: new Set(yield* adapters.value.list()),
+                    excludedInstanceIds: new Set([latest.providerInstanceId]),
+                  },
+                )
+              : undefined;
           yield* threads
             .dispatch({
               type: "message.dispatch",
+              ...(modelSelection === undefined ? {} : { modelSelection }),
               commandId,
               threadId: request.threadId,
               messageId: delivery.messageId,

@@ -378,6 +378,34 @@ it.layer(NodeServices.layer)("server self update", (it) => {
     }),
   );
 
+  it.effect.each([
+    { version: "0.1.18-nightly.20261220.6517", looks: true },
+    { version: "0.1.18-nightly.20261220.6517.fork.1797907421+fork.ca2eb9d", looks: false },
+  ])("$version looks for upstream's newest release in the background: $looks", (build) =>
+    Effect.gen(function* () {
+      const { version } = packageJson;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => void Object.assign(packageJson, { version: build.version })),
+        () => Effect.sync(() => void Object.assign(packageJson, { version })),
+      );
+      // The check reads the uptime file first, so wait for its request; a fork build never checks.
+      const asked = yield* Deferred.make<void>();
+      const urls: string[] = [];
+      yield* makeHarness({
+        httpClient: releaseHttpClient([], []).pipe(
+          HttpClient.tapRequest((request) =>
+            Effect.sync(() => urls.push(request.url)).pipe(
+              Effect.andThen(Deferred.succeed(asked, undefined)),
+            ),
+          ),
+        ),
+      });
+      yield* TestClock.adjust("2 minutes");
+      if (build.looks) yield* Deferred.await(asked);
+      expect(urls.some((url) => url.startsWith("https://api.github.com/"))).toBe(build.looks);
+    }),
+  );
+
   it.effect(
     "an update during a background mirror download shares the archive and restarts once",
     () =>

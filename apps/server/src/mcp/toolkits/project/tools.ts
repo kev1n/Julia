@@ -1,5 +1,6 @@
 import { McpAttachmentInput } from "../attachment/input.ts";
 import {
+  EnvironmentId,
   GitRefName,
   NonBlankString,
   NonNegativeInt,
@@ -14,6 +15,8 @@ import {
   OrchestrationV2WorkflowOrigin,
   OrchestrationV2RunStatus,
 } from "@t3tools/contracts/orchestrationV2";
+import { CrewLaunch } from "@t3tools/contracts/crewBrief";
+import { ThreadTag } from "@t3tools/contracts/threadTags";
 import {
   clampedPositiveInt,
   OrchestratorMcpClientRequestId,
@@ -196,7 +199,7 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Top-level thread. Task in `message`. Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `t3_thread_list`. Follow: `t3_thread_read`/`t3_thread_wait`. Cite `link`.",
+    "Top-level thread. Only when the user asks for one, or for independent work whose outcome nobody needs (no notice when it ends); else `delegate_task`. Many threads: this, not `create_threads`. Task in `message`. A worktree of a remote branch may start on another machine: `message` must stand alone, no local paths; this machine's `environmentId` keeps it here. Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `t3_thread_list`. Follow: `t3_thread_read`/`t3_thread_wait`. Cite `link`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -234,16 +237,24 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       }),
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+    tags: Schema.optional(
+      Schema.Array(ThreadTag).annotate({
+        description:
+          "`claude-only`: its text never reaches another model; needs a Claude `modelSelection`.",
+      }),
+    ),
     notifyOnCompletion: Schema.optional(
       Schema.Boolean.annotate({
         description:
-          "Wake you once when its first run ends, only to act on its result. Best effort.",
+          "Wake you once when its first run ends, only to act on its result. Best effort. Not in a captain's crew: the captain gets its reports.",
       }),
     ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    /** Fork: set by a linked environment for a thread of a captain's crew; ignored otherwise. */
+    crew: Schema.optional(CrewLaunch),
   }),
   success: Schema.Struct({
     threadId: ThreadId,
@@ -252,6 +263,9 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     modelSelection: ModelSelection,
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),
+    /** Fork: the machine the fleet placed it on, and its id when that is another one. */
+    machine: Schema.optional(Schema.String),
+    environmentId: Schema.optional(EnvironmentId),
   }),
   dependencies: [
     ...shared.dependencies,

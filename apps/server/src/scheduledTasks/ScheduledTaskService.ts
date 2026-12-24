@@ -1105,8 +1105,9 @@ export const layer = Layer.effect(
         .toSorted((left, right) => left.ordinal - right.ordinal);
       const [firstQueued] = occurrences;
       const message = firstQueued && taskMessages.get(firstQueued.userMessageId);
-      return occurrences.some((run) => run.queueHeld === true)
-        ? { state: "held" as const }
+      const held = occurrences.find((run) => run.queueHeld === true);
+      return held !== undefined
+        ? { state: "held" as const, runId: held.id }
         : firstQueued !== undefined && message !== undefined
           ? { state: "queued" as const, runId: firstQueued.id, message }
           : awaiting.some((run) => taskMessages.has(run.userMessageId))
@@ -1585,7 +1586,10 @@ export const layer = Layer.effect(
               active.sendMode === "auto" &&
               !isSlashCommand(occurrence.message);
             // A pause or edit during the lookup wins over promoting the waiting copy.
-            if (promotes && (yield* findTask(active.id))?.updatedAt !== active.updatedAt) {
+            if (
+              (promotes || occurrence.state === "held") &&
+              (yield* findTask(active.id))?.updatedAt !== active.updatedAt
+            ) {
               return { task: active, threadId: null, dispatchFailed: false };
             }
             // A steering task sends the waiting copy now instead of adding a second one.
@@ -1608,15 +1612,42 @@ export const layer = Layer.effect(
                     }).pipe(Effect.as(false)),
                   ),
                 ));
+            // Fork: a run that fails holds the queue until a person resumes it, so one failure
+            // would stop a repeating task for good. Its held copy starts once it is due again;
+            // the orchestrator refuses while a turn runs or a usage limit holds the queue.
+            const started =
+              occurrence.state === "held" &&
+              (yield* threadManagement
+                .dispatch({
+                  type: "queued-run.start",
+                  commandId: CommandId.make(
+                    `scheduled-task-start-held:${occurrence.runId}:${startedAtIso}`,
+                  ),
+                  threadId,
+                  runId: occurrence.runId,
+                  unattended: true,
+                })
+                .pipe(
+                  Effect.as(true),
+                  Effect.catch((error) =>
+                    Effect.logInfo("Held scheduled task run stays held", {
+                      taskId: active.id,
+                      queuedRunId: occurrence.runId,
+                      reason: error._tag,
+                    }).pipe(Effect.as(false)),
+                  ),
+                ));
             yield* rescheduleMissedRun(
               active,
               startedAt,
               steered
                 ? "previous occurrence steered into the running turn"
-                : occurrence.state === "awaiting"
-                  ? "previous occurrence still awaiting background work"
-                  : "previous occurrence still queued",
-              occurrence.state === "held" ? HELD_OCCURRENCE_ERROR : undefined,
+                : started
+                  ? "held previous occurrence started"
+                  : occurrence.state === "awaiting"
+                    ? "previous occurrence still awaiting background work"
+                    : "previous occurrence still queued",
+              occurrence.state === "held" && !started ? HELD_OCCURRENCE_ERROR : undefined,
             );
             return { task: active, threadId: null, dispatchFailed: false };
           }

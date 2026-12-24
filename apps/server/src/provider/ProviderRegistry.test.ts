@@ -1,3 +1,4 @@
+import { afterEach, beforeEach, vi } from "vite-plus/test";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
@@ -3658,6 +3659,12 @@ it.layer(
   });
 
   describe("checkClaudeProviderStatus", () => {
+    beforeEach(() => {
+      // The fork reads plan metadata from disk; never use the developer's login in tests.
+      vi.stubEnv("CLAUDE_CONFIG_DIR", "/synthetic/provider-registry-test-claude-home");
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
     it.effect("explains a missing Claude binary without exposing wrapper output", () =>
       Effect.gen(function* () {
         for (const [stderr, missing] of [
@@ -3709,7 +3716,10 @@ it.layer(
               Effect.andThen(Deferred.await(versionStarted)),
               Effect.andThen(claudeCapabilities({ subscriptionType: "max" })()),
             ),
-          { ANTHROPIC_BASE_URL: "" },
+          {
+            ANTHROPIC_BASE_URL: "",
+            CLAUDE_CONFIG_DIR: "/synthetic/provider-registry-test-claude-home",
+          },
         ).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.forkChild,

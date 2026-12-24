@@ -12,6 +12,7 @@ import {
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CLAUDE_ONLY_TAG } from "@t3tools/contracts/threadTags";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -411,6 +412,7 @@ describe("ThreadTitleRegenerationService", () => {
         const cases = [
           { name: "removed", worktreePath: "/repo-worktrees/removed-by-cleanup", cwd: "/repo" },
           { name: "existing", worktreePath: existingWorktree, cwd: existingWorktree },
+          { name: "claude-only", worktreePath: existingWorktree, cwd: existingWorktree },
         ];
         for (const [index, testCase] of cases.entries()) {
           const threadId = yield* createThread({
@@ -423,6 +425,16 @@ describe("ThreadTitleRegenerationService", () => {
             threadId,
             text: "Investigate the flaky login test",
           });
+          const claudeOnly = testCase.name === "claude-only";
+          if (claudeOnly) {
+            yield* threads.dispatch({
+              type: "thread.tag.set",
+              commandId: CommandId.make("command:title:landing:tag"),
+              threadId,
+              tag: CLAUDE_ONLY_TAG,
+              tagged: true,
+            });
+          }
           const requestId = yield* armRegeneration({
             command: `command:title:landing:${testCase.name}:1`,
             threadId,
@@ -430,6 +442,14 @@ describe("ThreadTitleRegenerationService", () => {
 
           yield* titleRegeneration.execute({ threadId, requestId, kind: { type: "regenerate" } });
 
+          if (claudeOnly) {
+            // No writing model sees its messages; it keeps the title it has.
+            assert.lengthOf(harness.generateThreadTitle.mock.calls, index);
+            const kept = yield* threads.getThreadProjection(threadId);
+            assert.equal(kept.thread.title, "Seed title");
+            assert.equal(kept.thread.lastTitleRegeneration?.status, "failed");
+            continue;
+          }
           const call = harness.generateThreadTitle.mock.calls[index]?.[0];
           assert.equal(call?.previousTitle, "Seed title");
           assert.equal(call?.cwd, testCase.cwd);
