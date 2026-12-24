@@ -1,7 +1,14 @@
 import type { HostResourcesSnapshot } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { formatSize, machineCard, machineSummary, offlineText } from "./machineCards";
+import {
+  behindBy,
+  formatSize,
+  machineCard,
+  machineNote,
+  machineSummary,
+  offlineText,
+} from "./machineCards";
 
 const GIB = 1024 ** 3;
 const snapshot: HostResourcesSnapshot = {
@@ -59,6 +66,40 @@ describe("machineCard", () => {
       kind: "offline",
       lastSeenAt: null,
     });
+  });
+});
+
+describe("behindBy", () => {
+  const build = (day: number) =>
+    `0.1.18-nightly.20261220.6517.fork.${Date.UTC(2026, 11, day) / 1000}+fork.abc1234`;
+
+  it("tells of a machine once its build is three days older than the newest one", () => {
+    const versions = [build(20), build(22), build(23), undefined];
+    expect(behindBy(build(20), versions)).toBe(3 * 86_400_000);
+    expect(behindBy(build(22), versions)).toBeNull();
+    expect(behindBy(build(23), versions)).toBeNull();
+  });
+
+  it("says nothing without a build time to compare", () => {
+    expect(behindBy("0.1.17", [build(23)])).toBeNull();
+    expect(behindBy(undefined, [build(23)])).toBeNull();
+    expect(behindBy(build(20), ["0.1.17", undefined])).toBeNull();
+  });
+});
+
+describe("machineNote", () => {
+  const behindMs = 76 * 3_600_000;
+
+  it("says how far a machine is behind, and nothing for one that is up to date", () => {
+    const card = machineCard({ connected: true, resources: snapshot, failed: false }, null);
+    expect(machineNote(card, behindMs, 0)).toBe("3d 4h behind the newest version");
+    expect(machineNote({ kind: "loading" }, behindMs, 0)).toBe("3d 4h behind the newest version");
+    expect(machineNote(card, null, 0)).toBeNull();
+  });
+
+  it("says only that an offline machine is offline", () => {
+    const card = machineCard({ connected: false, resources: null, failed: false }, null);
+    expect(machineNote(card, behindMs, 0)).toBe("Offline · not seen since the app opened");
   });
 });
 

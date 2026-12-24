@@ -12,7 +12,7 @@ import { useContext, useEffect, useState } from "react";
 
 import { serverEnvironment } from "../../state/server";
 import { environmentPresentations } from "../../state/presentation";
-import { MACHINES_POLL_MS, machineCard, type MachineSource } from "./machineCards";
+import { behindBy, MACHINES_POLL_MS, machineCard, type MachineSource } from "./machineCards";
 
 // The newest snapshot time seen per environment, so a machine that drops while
 // the view is closed still shows when it was last seen.
@@ -32,8 +32,12 @@ function usePageVisible(): boolean {
 export function useMachineCards(selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null) {
   const registry = useContext(RegistryContext);
   const visible = usePageVisible();
-  const machinesAtom = Atom.make((get) =>
-    [...get(environmentPresentations.presentationsAtom)]
+  const machinesAtom = Atom.make((get) => {
+    const presentations = get(environmentPresentations.presentationsAtom);
+    const versions = [...presentations.values()].map(
+      ({ serverConfig }) => serverConfig?.environment.serverVersion,
+    );
+    return [...presentations]
       .filter(([id]) => selectedEnvironmentIds === null || selectedEnvironmentIds.has(id))
       .map(([environmentId, presentation]) => {
         const result = get(serverEnvironment.hostResources({ environmentId, input: {} }));
@@ -44,9 +48,10 @@ export function useMachineCards(selectedEnvironmentIds: ReadonlySet<EnvironmentI
           connected: presentation.connection.phase === "connected",
           resources: Option.getOrNull(AsyncResult.value(result)),
           failed: result._tag === "Failure",
+          behindMs: behindBy(presentation.serverConfig?.environment.serverVersion, versions),
         };
-      }),
-  );
+      });
+  });
   const machines = useAtomValue(machinesAtom);
   const [now, setNow] = useState(() => Date.now());
   const connectedIds = machines

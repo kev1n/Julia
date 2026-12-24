@@ -5,7 +5,7 @@
  */
 import type { HostResourcesSnapshot } from "@t3tools/contracts";
 
-export { machineSummary, offlineText } from "@t3tools/shared/machineCardsCopy";
+export { machineNote, machineSummary, offlineText } from "@t3tools/shared/machineCardsCopy";
 
 /**
  * How often an open Machines view asks each connected server again: the
@@ -13,6 +13,29 @@ export { machineSummary, offlineText } from "@t3tools/shared/machineCardsCopy";
  * faster poll would only repeat the same numbers.
  */
 export const MACHINES_POLL_MS = 5_000;
+
+/** A machine installs a release once nothing runs on it, so a day or two behind is normal. */
+const BEHIND_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
+
+/** When a fork build was made: its version ends `.<unix seconds>+<name>.<commit>`. */
+function builtAt(version: string | undefined): number | null {
+  const seconds = /\.(\d{10})\+/.exec(version ?? "")?.[1];
+  return seconds === undefined ? null : Number(seconds) * 1000;
+}
+
+/**
+ * How much older this machine's build is than the newest one on any of the machines, once that is
+ * long enough to look into.
+ */
+export function behindBy(
+  version: string | undefined,
+  versions: ReadonlyArray<string | undefined>,
+): number | null {
+  const own = builtAt(version);
+  if (own === null) return null;
+  const behind = Math.max(...versions.map((other) => builtAt(other) ?? own)) - own;
+  return behind >= BEHIND_AFTER_MS ? behind : null;
+}
 
 export interface MachineSource {
   /** The environment's connection is up. */
