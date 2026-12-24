@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { type CaptainWork, isByPerson } from "@t3tools/client-runtime/state/captain-rows";
 import { answeredAsk, isCrewReport } from "@t3tools/client-runtime/state/crew-reports";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import type { Captain } from "@t3tools/contracts";
@@ -41,13 +42,13 @@ const CUT_BUBBLE_CLASS =
   "[&>div>div:first-of-type]:max-h-60 [&>div>div:first-of-type]:overflow-hidden";
 const FADED_BUBBLE_CLASS = "[&>div>div:first-of-type]:mask-b-from-70%";
 
-/** The captain's face. Behind a reply that took work it opens that work, and closes it again. */
-function ReplyPortrait({ captain, work }: { captain: Captain; work?: TurnWork | undefined }) {
+/** The captain's face. Beside a reply that took work it opens that work, and closes it again. */
+function ReplyPortrait({ captain, work }: { captain: Captain; work?: CaptainWork | undefined }) {
   const gt = useGT();
   const { onToggleTurnFold } = use(TimelineRowCtx);
   const portrait = <CaptainPortrait face={captain.face} className="size-8 rounded-md" />;
   if (!work) return portrait;
-  const label = work.shown ? gt`Hide the work` : gt`Show the work`;
+  const label = work.open ? gt`Hide the work` : gt`Show the work`;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -55,8 +56,8 @@ function ReplyPortrait({ captain, work }: { captain: Captain; work?: TurnWork | 
           <button
             type="button"
             aria-label={label}
-            aria-expanded={work.shown}
-            onClick={() => onToggleTurnFold(work.foldId)}
+            aria-expanded={work.open}
+            onClick={() => work.runIds.forEach(onToggleTurnFold)}
             className="cursor-pointer rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           >
             {portrait}
@@ -68,12 +69,13 @@ function ReplyPortrait({ captain, work }: { captain: Captain; work?: TurnWork | 
   );
 }
 
-type TurnWork = NonNullable<Extract<TimelineRow, { kind: "message" }>["captainWork"]>;
-
 function CaptainReply(props: {
   captain: Captain;
   hasActions: boolean;
-  work?: TurnWork | undefined;
+  work?: CaptainWork | undefined;
+  /** False where the reply above or below shows it for both. */
+  named: boolean;
+  faced: boolean;
   children: ReactNode;
 }) {
   const { captain, children } = props;
@@ -98,16 +100,22 @@ function CaptainReply(props: {
         props.hasActions && HOVER_ACTIONS_CLASS,
       )}
     >
+      {/* Without a name its cell stays taken, or the actions would move up into it. */}
       <span
         aria-hidden
-        className="col-start-2 row-start-1 mb-1 truncate ps-3.5 text-xs text-muted-foreground"
+        className={cn(
+          "col-start-2 row-start-1 truncate ps-3.5 text-xs text-muted-foreground",
+          props.named && "mb-1",
+        )}
         dir={textDirection(captain.name)}
       >
-        {captain.name}
+        {props.named ? captain.name : null}
       </span>
-      <span className="col-start-1 row-start-2 flex self-end">
-        <ReplyPortrait captain={captain} work={props.work} />
-      </span>
+      {props.faced ? (
+        <span className="col-start-1 row-start-2 flex self-end">
+          <ReplyPortrait captain={captain} work={props.work} />
+        </span>
+      ) : null}
       {children}
       {cut || open ? (
         <span className="col-start-2 mt-1 ps-3.5">
@@ -179,7 +187,7 @@ function dressed(row: TimelineRow, captain: Captain, children: ReactNode): React
       return <CrewEvents message={row.message}>{children}</CrewEvents>;
     const answered = answeredAsk(row.message);
     if (answered) return <Exchange by={captain} {...answered} />;
-    if (attribution !== null) return children;
+    if (!isByPerson(row.message) || attribution !== null) return children;
     return (
       <div className={cn(OWN_MESSAGE_CLASS, !row.groupedWithNext && HOVER_ACTIONS_CLASS)}>
         {children}
@@ -192,6 +200,8 @@ function dressed(row: TimelineRow, captain: Captain, children: ReactNode): React
         captain={captain}
         hasActions={row.kind === "message" && row.showAssistantMeta === true}
         work={row.kind === "message" ? row.captainWork : undefined}
+        named={row.kind !== "message" || row.unnamed !== true}
+        faced={row.kind !== "message" || row.faceless !== true}
       >
         {children}
       </CaptainReply>

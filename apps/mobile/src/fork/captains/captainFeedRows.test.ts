@@ -85,7 +85,8 @@ const latest = (status: ThreadFeedLatestRun["status"]): ThreadFeedLatestRun => (
 function rowsOf(
   items: ReadonlyArray<OrchestrationV2TurnItem>,
   {
-    open = false,
+    openRunIds = [] as ReadonlyArray<RunId>,
+    latestRunId = run,
     status = "completed" as ThreadFeedLatestRun["status"],
     toolCalls = "showAll" as ToolCallVisibility,
   } = {},
@@ -102,8 +103,8 @@ function rowsOf(
   const workingSince = status === "running" ? at : null;
   const rows = deriveThreadFeedPresentation(
     feed,
-    latest(status),
-    new Set(open ? [run] : []),
+    { ...latest(status), runId: latestRunId },
+    new Set(openRunIds),
     new Set(),
     workingSince,
     false,
@@ -111,7 +112,12 @@ function rowsOf(
     { toolCallVisibility: captainChatToolCalls(true, toolCalls), revealedMessageId: null },
   );
   const show = () =>
-    captainFeedRows(rows, { latestRun: latest(status), workingSince, answered: [] });
+    captainFeedRows(rows, {
+      latestRun: { ...latest(status), runId: latestRunId },
+      workingSince,
+      openRunIds: new Set(openRunIds),
+      answered: [],
+    });
   return {
     show,
     shown: show().map((row) => (row.type === "message" ? row.message.text : row.type)),
@@ -124,10 +130,10 @@ it("shows a turn's last reply without its closing line, and its work only when o
   // The list draws a row again when it is another object.
   expect(closed.show()).toEqual(closed.show());
   expect(closed.show().at(-1)).toBe(closed.show().at(-1));
-  expect(closed.show().at(-1)).toMatchObject({ captainWork: { runId: run, expanded: false } });
+  expect(closed.show().at(-1)).toMatchObject({ captainWork: { runIds: [run], open: false } });
   // The day stands above its first text only.
   expect(closed.show().map((row) => row.startsDay === true)).toEqual([true, false]);
-  expect(rowsOf(turn, { open: true }).shown).toEqual([
+  expect(rowsOf(turn, { openRunIds: [run] }).shown).toEqual([
     "is it stuck?",
     "Let me look.",
     "activity-group",
@@ -137,8 +143,46 @@ it("shows a turn's last reply without its closing line, and its work only when o
 
 it("opens the work where tool calls are hidden", () => {
   const toolCalls = "zen";
-  expect(rowsOf(turn, { toolCalls }).show().at(-1)).toMatchObject({ captainWork: { runId: run } });
-  expect(rowsOf(turn, { toolCalls, open: true }).shown).toContain("activity-group");
+  expect(rowsOf(turn, { toolCalls }).show().at(-1)).toMatchObject({
+    captainWork: { runIds: [run] },
+  });
+  expect(rowsOf(turn, { toolCalls, openRunIds: [run] }).shown).toContain("activity-group");
+});
+
+it("shows what no person wrote with the work it led to, and replies in a row as one speaker's", () => {
+  const next = RunId.make("run-2");
+  const told = {
+    ...wrote("told", "From a script: the build is red."),
+    runId: next,
+    createdBy: "agent",
+    creationSource: "mcp",
+  } as OrchestrationV2TurnItem;
+  const items = [
+    ...turn,
+    told,
+    { ...ran("look"), runId: next },
+    { ...said("red", "It is red."), runId: next },
+  ];
+  const marks = (open: ReadonlyArray<RunId>) =>
+    rowsOf(items, { openRunIds: open, latestRunId: next })
+      .show()
+      .map((row) =>
+        row.type === "message"
+          ? [row.message.text, row.unnamed !== true, row.faceless !== true]
+          : row.type,
+      );
+  expect(marks([])).toEqual([
+    ["is it stuck?", true, true],
+    ["It was. Fixed.", true, false],
+    ["It is red.", false, true],
+  ]);
+  expect(marks([next])).toEqual([
+    ["is it stuck?", true, true],
+    ["It was. Fixed.", true, true],
+    ["From a script: the build is red.", true, true],
+    "activity-group",
+    ["It is red.", false, true],
+  ]);
 });
 
 it("types while the captain works, and shows nothing for a turn that has nothing to tell", () => {

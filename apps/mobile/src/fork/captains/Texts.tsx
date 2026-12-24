@@ -35,6 +35,8 @@ export const Portrait = ({ face }: { readonly face: string }) => (
 /** One text of a captain: its name above, its portrait at the lower left of the words. */
 export function Said(props: {
   readonly by: Speaker;
+  /** False under another text of the same speaker. */
+  readonly named?: boolean;
   readonly color: string;
   readonly maxWidth?: number;
   /** A table or code needs a definite width, as in the user's own bubble. */
@@ -57,13 +59,15 @@ export function Said(props: {
   };
   return (
     <View className="gap-1">
-      <Text
-        numberOfLines={1}
-        className="text-xs text-foreground-muted"
-        style={{ marginLeft: REPLY_INDENT + BUBBLE_PADDING }}
-      >
-        {by.name}
-      </Text>
+      {props.named === false ? null : (
+        <Text
+          numberOfLines={1}
+          className="text-xs text-foreground-muted"
+          style={{ marginLeft: REPLY_INDENT + BUBBLE_PADDING }}
+        >
+          {by.name}
+        </Text>
+      )}
       <View className="flex-row items-end" style={{ gap: PORTRAIT_GAP }}>
         <View style={{ width: PORTRAIT_SIZE }}>
           {props.portrait ?? (by.face === null ? null : <Portrait face={by.face} />)}

@@ -1,3 +1,4 @@
+import type { CaptainWork } from "@t3tools/client-runtime/state/captain-rows";
 import type { Answered } from "@t3tools/client-runtime/state/need-queue";
 import {
   isCompactionCommandMessage,
@@ -35,8 +36,11 @@ export interface GuestPendingFeedEntry {
 export type PendingThreadFeedEntry = ThreadFeedEntry & {
   readonly pendingMessage?: QueuedThreadMessage;
   readonly acknowledged?: boolean;
-  /** Fork: the fold with the work behind a captain's reply; unset when it has none. */
-  readonly captainWork?: Extract<ThreadFeedEntry, { readonly type: "run-fold" }>;
+  /** Fork: what led to a captain's reply; unset when nothing did. */
+  readonly captainWork?: CaptainWork;
+  /** Fork: a captain's reply under another one, whose name and portrait stand for both. */
+  readonly unnamed?: boolean;
+  readonly faceless?: boolean;
   /** Fork: the first text of its day in a captain's chat, which shows the day above it. */
   readonly startsDay?: boolean;
   /** Fork: what the user answered in a captain's chat before this text came. */

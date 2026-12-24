@@ -86,6 +86,7 @@ import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@t3tools/sh
 import { mcpAppReferencesEqual, type McpAppReference } from "@t3tools/shared/mcpApp";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
+import type { CaptainWork } from "@t3tools/client-runtime/state/captain-rows";
 import type { Answered } from "@t3tools/client-runtime/state/need-queue";
 import type { MessageResolver } from "../../i18n/messages";
 import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
@@ -717,8 +718,11 @@ type MessagesTimelineRowContent =
       groupedWithPrevious?: boolean;
       /** Set when the message above is a steer too, so the label shows once. */
       continuesSteer?: boolean;
-      /** Fork: the fold with the work behind a captain's reply; unset when it has none. */
-      captainWork?: { readonly foldId: RunId; readonly shown: boolean };
+      /** Fork: what led to a captain's reply; unset when nothing did. */
+      captainWork?: CaptainWork;
+      /** Fork: a captain's reply under another one, whose name and portrait stand for both. */
+      unnamed?: boolean;
+      faceless?: boolean;
       /** Fork: the first text of its day in a captain's chat, which shows the day above it. */
       startsDay?: boolean;
       /** Fork: what the user answered in a captain's chat before this text came. */
@@ -3517,7 +3521,9 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.groupedWithNext === bm.groupedWithNext &&
         a.groupedWithPrevious === bm.groupedWithPrevious &&
         a.continuesSteer === bm.continuesSteer &&
-        shallow(a.captainWork, bm.captainWork) &&
+        a.captainWork === bm.captainWork &&
+        a.unnamed === bm.unnamed &&
+        a.faceless === bm.faceless &&
         a.startsDay === bm.startsDay &&
         shallow(a.answeredAbove, bm.answeredAbove)
       );

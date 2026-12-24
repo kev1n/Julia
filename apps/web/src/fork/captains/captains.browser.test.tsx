@@ -1,5 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
+  MessageId,
   NodeId,
   RuntimeRequestId,
   ThreadId,
@@ -287,7 +288,7 @@ it("repeats a thread's question as it was shown", async () => {
   await expect.element(chat.getByText("Has a question for you")).not.toBeInTheDocument();
 });
 
-it("opens the work behind a reply where tool calls are hidden", async () => {
+it("opens each reply's work, with what no person wrote, where tool calls are hidden", async () => {
   const threads = captainsScene().map((thread): FakeThread => {
     if (thread.id !== "ops") return thread;
     const [asked, ...rest] = thread.items;
@@ -299,9 +300,18 @@ it("opens the work behind a reply where tool calls are hidden", async () => {
       output: "",
       exitCode: 0,
     } as FakeThread["items"][number];
+    const told = {
+      ...asked!,
+      id: TurnItemId.make("told"),
+      messageId: MessageId.make("told"),
+      text: "From a script: the build is red.",
+      createdBy: "agent",
+      creationSource: "mcp",
+      inputIntent: "steer",
+    } as FakeThread["items"][number];
     return {
       ...thread,
-      items: [asked!, ran, ...rest].map((item, ordinal) => ({ ...item, ordinal })),
+      items: [asked!, told, ran, ...rest].map((item, ordinal) => ({ ...item, ordinal })),
     };
   });
   await using app = await openNeedsYou({ threads, settings: { toolCallVisibility: "zen" } });
@@ -309,8 +319,17 @@ it("opens the work behind a reply where tool calls are hidden", async () => {
     to: "/$environmentId/$threadId",
     params: { environmentId: ENVIRONMENT_ID, threadId: "ops" },
   });
-  await userEvent.click(page.getByRole("button", { name: "Show the work" }));
-  await expect.element(page.getByRole("button", { name: "Hide the work" })).toBeVisible();
+  const show = page.getByRole("button", { name: "Show the work" });
+  const told = page.getByText("From a script: the build is red.");
+  const report = page.getByTestId("crew-events");
+  await expect.element(show).toBeVisible();
+  expect([told.elements(), report.elements()]).toEqual([[], []]);
+  // Two replies in a row have one portrait. It opens the last one's work, and the other gets its own.
+  await userEvent.click(show);
+  await expect.element(report).toBeVisible();
+  expect(told.elements()).toEqual([]);
+  await userEvent.click(show);
+  await expect.element(told).toBeVisible();
   await expect.element(page.getByText(/SignUpForm\.tsx/).first()).toBeVisible();
 });
 

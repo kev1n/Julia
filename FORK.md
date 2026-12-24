@@ -705,13 +705,17 @@ closed job without an outcome (`crewRules.ts`).
   and no title, reply or ask, unless its captain is claude-only too. The crew list and the messages to
   waiting jobs leave the same out.
 
-- The chat (`packages/client-runtime/src/state/captainRows.ts`): a captain's chat shows texts. Of a turn it
-  keeps what the user wrote, a line for each crew report, and the last reply without its closing line
-  (`packages/shared/src/closingLine.ts`), which the open question under the chat and Needs you say. While
-  the captain works it shows a typing bubble. The portrait beside a reply opens the turn's fold; a fold
-  without a reply keeps its own row. Approvals, errors and what asks the user something always stay. A
-  turn that ends in nothing but its closing line shows nothing. Branch, scripts and terminal controls are gone
-  from the header. Find in thread opens the fold of what it finds, as in any chat.
+- The chat (`packages/client-runtime/src/state/captainRows.ts`): a captain's chat shows texts. Of a turn
+  it keeps what a person wrote and the last reply without its closing line
+  (`packages/shared/src/closingLine.ts`), which the open question under the chat and Needs you say. What
+  no person wrote (another agent, a script, a schedule, a crew report, T3 Code itself; `isByPerson`) is
+  part of the work that led to the reply. While the captain works it shows a typing bubble. The portrait
+  beside a reply opens all of that turn's work; a fold without a reply keeps its own row. Replies that
+  follow each other have the name above the first and the portrait at the last, and while the work of
+  one is open each has its own portrait. Approvals, errors and what asks the user something always stay.
+  A turn that ends in nothing but its closing line shows nothing, and so nothing of what started it.
+  Branch, scripts and terminal controls are gone from the header. Find in thread opens the work of what
+  it finds, as in any chat.
 - Its open questions (`CaptainAsk.tsx` in each app) stand at the end of that chat, one at a time, and
   the message box answers the one that stands there; a line at its top names it. The cross on that line, or
   Escape in the empty box, makes it an ordinary message box, and a click on the question turns it back. Each
@@ -1142,6 +1146,7 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   focus; `ThreadFeed.tsx` ends with `CaptainChatEnd` and follows it, and `pending-thread-feed.ts` carries
   `answeredAbove`; `ThreadRouteScreen.tsx` and `state/use-selected-thread-requests.ts` leave one plain
   question to the chat; the translations; `lib/filePreview.test.ts` stands in for `CaptainAsk`.
+- Captains: `packages/shared/src/automaticPrompts.ts` (new) and `package.json` (its export).
 - Outside pages: `packages/contracts/src/forkPages.ts` (new), `index.ts`, `rpc.ts`, `ipc.ts`
   (`setOutsidePages`); `packages/client-runtime/package.json` (the export); `ws.ts`,
   `auth/RpcAuthorization.ts` and `observability/RpcInstrumentation.ts` in `apps/server/src/`: the RPC;

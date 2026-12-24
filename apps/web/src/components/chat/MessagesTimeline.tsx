@@ -151,7 +151,7 @@ import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { CaptainTimelineRow } from "../../fork/captains/CaptainTimelineRow";
 import { captainChatToolCalls } from "@t3tools/client-runtime/state/captain-rows";
 import { CaptainChatEnd, useAnsweredHere } from "../../fork/captains/CaptainAsk";
-import { captainRows } from "../../fork/captains/captainRows";
+import { captainRows, hiddenPromptRunId } from "../../fork/captains/captainRows";
 import { useIsCaptainChat } from "../../fork/captains/captainsState";
 import { UserMessageRow } from "./TimelineUserMessageRow";
 import {
@@ -696,7 +696,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
       )
     : null;
   const activeFindRunId =
-    findActive && activeFindMatch ? findFoldRunIds?.get(activeFindMatch.entryId) : undefined;
+    findActive && activeFindMatch
+      ? (findFoldRunIds?.get(activeFindMatch.entryId) ??
+        // Fork: what no person wrote shows with the work (fork/captains).
+        (isCaptainChat ? hiddenPromptRunId(timelineEntries, activeFindMatch.entryId) : undefined))
+      : undefined;
   const [expandedFindRunId, setExpandedFindRunId] = useState<RunId | undefined>();
   if (expandedFindRunId !== activeFindRunId) {
     setExpandedFindRunId(activeFindRunId);
@@ -806,7 +810,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
   });
   const rows = useStableRows(
     isCaptainChat
-      ? captainRows(rawRows, { runningRunId, pendingApprovalRequestIds, answered: answered ?? [] })
+      ? captainRows(rawRows, {
+          runningRunId,
+          openRunIds: visibleExpandedRunIds,
+          pendingApprovalRequestIds,
+          answered: answered ?? [],
+        })
       : rawRows,
     listIdentityKey,
   );

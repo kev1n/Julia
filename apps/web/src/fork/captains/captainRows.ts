@@ -2,15 +2,19 @@
 import {
   captainRows as textRows,
   type CaptainRowRole,
+  isByPerson,
 } from "@t3tools/client-runtime/state/captain-rows";
 import { type Answered, placeAnswers } from "@t3tools/client-runtime/state/need-queue";
 import type { RunId } from "@t3tools/contracts";
 
+import type { TimelineEntry } from "../../session-logic";
 import type { MessagesTimelineRow } from "../../components/chat/MessagesTimeline.logic";
 import type { ChatMessage } from "../../types";
 
 interface CaptainChatState {
   readonly runningRunId: RunId | null;
+  /** The turns whose work the user opened. */
+  readonly openRunIds: ReadonlySet<RunId>;
   readonly pendingApprovalRequestIds: ReadonlySet<string>;
   /** What the user answered in this chat; the answers go to whoever asked, so no row has them. */
   readonly answered: ReadonlyArray<Answered>;
@@ -58,6 +62,17 @@ export const newestAnswers = (
   answered: ReadonlyArray<Answered>,
 ) => placeAnswers(rows, answered, messageOf).newest;
 
+/** The turn to open for a message that no person wrote, which only its work shows. */
+export function hiddenPromptRunId(
+  entries: ReadonlyArray<TimelineEntry>,
+  entryId: string,
+): RunId | undefined {
+  const entry = entries.find(({ id }) => id === entryId);
+  return entry?.kind === "message" && entry.message.role === "user" && !isByPerson(entry.message)
+    ? (entry.message.runId ?? undefined)
+    : undefined;
+}
+
 export function captainRows(
   rows: ReadonlyArray<MessagesTimelineRow>,
   chat: CaptainChatState,
@@ -66,13 +81,13 @@ export function captainRows(
     row.kind === "message"
       ? { is: "message", message: row.message }
       : row.kind === "turn-fold"
-        ? { is: "fold", open: row.expanded }
+        ? { is: "fold", runId: row.runId, open: row.expanded }
         : { is: "other", kept: isKept(row, chat) };
-  const texts = textRows(rows, {
-    runningRunId: chat.runningRunId,
+  return textRows(rows, {
+    ...chat,
     openFoldLoads: true,
     roleOf,
-    say: (row, { message, startsDay, work }) =>
+    say: (row, { message, startsDay, work, answeredAbove, named, faced }) =>
       row.kind !== "message"
         ? row
         : {
@@ -86,16 +101,10 @@ export function captainRows(
                   assistantMetaBelow: false,
                 }
               : {}),
-            ...(work?.kind === "turn-fold"
-              ? { captainWork: { foldId: work.runId, shown: work.expanded } }
-              : {}),
+            ...(work ? { captainWork: work } : {}),
+            ...(answeredAbove.length > 0 ? { answeredAbove } : {}),
+            ...(named ? {} : { unnamed: true }),
+            ...(faced ? {} : { faceless: true }),
           },
   });
-  const { above } = placeAnswers(texts, chat.answered, messageOf);
-  if (above.size === 0) return texts;
-  return texts.map((row) =>
-    row.kind === "message" && above.has(row.id)
-      ? { ...row, answeredAbove: above.get(row.id) }
-      : row,
-  );
 }

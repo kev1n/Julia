@@ -347,7 +347,7 @@ import {
   useShowsActions,
 } from "../../fork/captains/CaptainFeed";
 import { CaptainChatEnd, useAnsweredHere, useCaptainScreen } from "../../fork/captains/CaptainAsk";
-import { captainChatToolCalls } from "@t3tools/client-runtime/state/captain-rows";
+import { captainChatToolCalls, isByPerson } from "@t3tools/client-runtime/state/captain-rows";
 import { captainFeedRows } from "../../fork/captains/captainFeedRows";
 import { useCaptainRecordOfChat } from "../../fork/captains/captainsState";
 import { useDeferredWork } from "./useDeferredWork";
@@ -4488,10 +4488,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // the committed list holds the target row with end maintenance off.
   // Opening at the last user message rides the same path once, from the first rows the feed shows.
   const [openAnchorMessageId, setOpenAnchorMessageId] = useState<MessageId | null | undefined>();
+  // Fork: a captain's chat shows texts, not the work behind them (fork/captains).
+  const isCaptainChat = useCaptainRecordOfChat(props.detailRef) !== null;
   if (openAnchorMessageId === undefined && props.feed.length > 0) {
     const lastUserMessage =
       props.openAtLastUserMessage && !props.jumpToMessageId
-        ? props.feed.findLast((entry) => entry.type === "message" && entry.message.role === "user")
+        ? props.feed.findLast(
+            (entry) =>
+              entry.type === "message" &&
+              entry.message.role === "user" &&
+              (!isCaptainChat || isByPerson(entry.message)),
+          )
         : undefined;
     setOpenAnchorMessageId(lastUserMessage?.type === "message" ? lastUserMessage.message.id : null);
   }
@@ -4504,8 +4511,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
   }
   const [appendPendingTurn] = useState(createPendingTurnAppender);
-  // Fork: a captain's chat shows texts, not the work behind them (fork/captains).
-  const isCaptainChat = useCaptainRecordOfChat(props.detailRef) !== null;
   const answered = useAnsweredHere();
   const captainScreen = useCaptainScreen();
   const { presentation: basePresentedFeed, failedRunIds } = useThreadFeedPresentation(
@@ -4525,6 +4530,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             ? captainFeedRows(basePresentedFeed, {
                 latestRun: props.latestRun,
                 workingSince: props.activeWorkStartedAt,
+                openRunIds: expandedTurnIds,
                 answered: answered ?? [],
               })
             : basePresentedFeed,
@@ -4538,6 +4544,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       appendPendingTurn,
       basePresentedFeed,
       isCaptainChat,
+      expandedTurnIds,
       answered,
       props.latestRun,
       props.activeWorkStartedAt,

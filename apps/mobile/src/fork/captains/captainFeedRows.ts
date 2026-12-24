@@ -10,6 +10,7 @@ import {
   type ThreadFeedLatestRun,
   type ThreadFeedMessage,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import type { RunId } from "@t3tools/contracts";
 
 import type {
   PendingThreadFeedEntry,
@@ -53,26 +54,33 @@ const roleOf = (row: Row): CaptainRowRole<ThreadFeedMessage> =>
   row.type === "message"
     ? { is: "message", message: row.message }
     : row.type === "run-fold" && row.workingSince === undefined && row.agentsOnly !== true
-      ? { is: "fold", open: row.expanded }
+      ? { is: "fold", runId: row.runId, open: row.expanded, unloaded: row.deferredWorkItemIds }
       : { is: "other", kept: row.type !== "run-fold" && isKept(row) };
 
 /** The list draws a row again when it is another object, so an unchanged one stays the same. */
-const texts = new WeakMap<Row, { readonly text: CaptainText<Row, ThreadFeedMessage>; row: Row }>();
+const texts = new WeakMap<Row, { readonly text: CaptainText<ThreadFeedMessage>; row: Row }>();
 
-function say(row: Row, text: CaptainText<Row, ThreadFeedMessage>): Row {
+function say(row: Row, text: CaptainText<ThreadFeedMessage>): Row {
   if (row.type !== "message") return row;
   const known = texts.get(row);
   if (
     known?.text.message === text.message &&
     known.text.startsDay === text.startsDay &&
-    known.text.work === text.work
+    known.text.work === text.work &&
+    known.text.named === text.named &&
+    known.text.faced === text.faced &&
+    known.text.answeredAbove.length === text.answeredAbove.length &&
+    known.text.answeredAbove.every((each, index) => each === text.answeredAbove[index])
   )
     return known.row;
   const said: Row = {
     ...row,
     message: text.message,
     ...(text.startsDay ? { startsDay: true } : {}),
-    ...(text.work?.type === "run-fold" ? { captainWork: text.work } : {}),
+    ...(text.work ? { captainWork: text.work } : {}),
+    ...(text.answeredAbove.length > 0 ? { answeredAbove: text.answeredAbove } : {}),
+    ...(text.named ? {} : { unnamed: true }),
+    ...(text.faced ? {} : { faceless: true }),
   };
   texts.set(row, { text, row: said });
   return said;
@@ -93,13 +101,17 @@ export function captainFeedRows(
   chat: {
     readonly latestRun: ThreadFeedLatestRun | null;
     readonly workingSince: string | null;
+    /** The turns whose work the user opened. */
+    readonly openRunIds: ReadonlySet<RunId>;
     /** What the user answered in this chat; the answers go to whoever asked, so no row has them. */
     readonly answered: ReadonlyArray<Answered>;
   },
 ): ReadonlyArray<Row> {
-  const { latestRun, workingSince } = chat;
+  const { latestRun, workingSince, openRunIds, answered } = chat;
   const kept = captainRows(rows, {
     runningRunId: latestRun && ANSWERING.has(latestRun.status) ? latestRun.runId : null,
+    openRunIds,
+    answered,
     roleOf,
     say,
   });
@@ -111,11 +123,5 @@ export function captainFeedRows(
       createdAt: workingSince,
       runId: latestRun?.runId ?? null,
     });
-  const { above } = placeAnswers(kept, chat.answered, messageOf);
-  if (above.size === 0) return kept;
-  return kept.map((row) =>
-    row.type === "message" && above.has(row.id)
-      ? { ...row, answeredAbove: above.get(row.id) }
-      : row,
-  );
+  return kept;
 }
