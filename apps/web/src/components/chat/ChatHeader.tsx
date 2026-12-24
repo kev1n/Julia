@@ -48,6 +48,9 @@ import {
   WorkspaceBreadcrumbSeparator,
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
+import { openCaptainDialog } from "~/fork/captains/captainActions";
+import { CaptainTitle } from "~/fork/captains/CaptainChat";
+import { useCaptainOfChat } from "~/fork/captains/captainsState";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -109,6 +112,8 @@ export const ChatHeader = memo(function ChatHeader({
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
+  // Fork: a captain's header is its portrait and name (fork/captains).
+  const captain = useCaptainOfChat(isServerThread ? activeThreadRef : null)?.captain ?? null;
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
@@ -186,6 +191,7 @@ export const ChatHeader = memo(function ChatHeader({
       !readEnvironmentScope(activeThreadEnvironmentId, AuthOrchestrationOperateScope)
     )
       return;
+    if (captain) return openCaptainDialog(activeThreadRef);
     renameCommittedRef.current = false;
     setRenaming({
       environmentId: activeThreadEnvironmentId,
@@ -304,7 +310,7 @@ export const ChatHeader = memo(function ChatHeader({
         ariaLabel={gt`Thread breadcrumb`}
         className="flex-1 overflow-clip [overflow-clip-margin:2px]"
       >
-        {activeProject ? (
+        {activeProject && !captain ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
               {onNewThreadInProject === undefined ? (
@@ -412,9 +418,13 @@ export const ChatHeader = memo(function ChatHeader({
               }
               label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
             >
-              <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
-                <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
-              </h2>
+              {captain ? (
+                <CaptainTitle captain={captain} />
+              ) : (
+                <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
+                  <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
+                </h2>
+              )}
               <ChevronDownIcon
                 aria-hidden
                 data-thread-title-chevron

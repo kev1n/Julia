@@ -13,13 +13,14 @@ import {
   agentWorkingDirectories,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
-import { use, useState } from "react";
+import { use } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
+import { LayoutGridIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
+import { ForkChatMenu } from "./ForkChatMenu";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
@@ -51,7 +52,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   return (
     <>
       <div className="relative min-w-0 px-1 py-0.5">
-        <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+        <MessageAuthorHeading>Julia</MessageAuthorHeading>
         <div
           data-thread-find-text="true"
           ref={readAloudHighlightRoot(readAloudId)}
@@ -194,13 +195,13 @@ function AssistantForkButton({
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
-  const [busy, setBusy] = useState(false);
   const support = useV2ItemSupport({
     environmentId: ctx.activeThreadEnvironmentId,
     sourceThreadId: projectedItem.sourceThreadId,
     sourceItemId: projectedItem.sourceItemId,
   });
   const canFork = canForkProjectedAssistantItem({
+    contextMode: "without_tool_results",
     projectedItem,
     capabilities: support.providerSession?.capabilities,
   });
@@ -210,30 +211,16 @@ function AssistantForkButton({
   const runId = projectedItem.item.runId;
 
   return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            void onForkFromRun({ sourceThreadId: projectedItem.sourceThreadId, runId }).finally(
-              () => setBusy(false),
-            );
-          }}
-          aria-label={gt`Fork from this response`}
-        />
+    <ForkChatMenu
+      label={gt`Fork from this response`}
+      onFork={(destination) =>
+        onForkFromRun({
+          sourceThreadId: projectedItem.sourceThreadId,
+          runId,
+          destination,
+        })
       }
-      label={
-        <>
-          <T>Fork from this response</T>
-        </>
-      }
-    >
-      <GitForkIcon className={cn("size-3", busy && "motion-safe:animate-pulse")} />
-    </SharedTooltipTrigger>
+    />
   );
 }
 

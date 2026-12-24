@@ -11,6 +11,7 @@ import {
   resolveSidebarDropTarget,
   sidebarListItemId,
   sidebarMarkerId,
+  sidebarProjectHeaderId,
   type SidebarListItem,
   type SidebarListMarker,
   type SidebarSection,
@@ -22,6 +23,21 @@ const thread = (key: string, section: SidebarSection): SidebarListItem => ({
   section,
 });
 const marker = (marker: SidebarListMarker): SidebarListItem => ({ kind: "marker", marker });
+const project = (
+  projectKey: string,
+  section: SidebarSection,
+  threadCount: number,
+  expanded = true,
+): SidebarListItem => ({
+  kind: "project",
+  key: sidebarProjectHeaderId(section, projectKey),
+  projectKey,
+  section,
+  expanded,
+  threadCount,
+  visible: section === "active" || threadCount > 0,
+});
+
 const pinnedHeader = marker("pinned-header");
 const divider = marker("pinned-divider");
 const settledHeader = marker("settled-header");
@@ -36,19 +52,26 @@ function layout(
 ) {
   let top = 100;
   const rects = items.map((item) => {
-    const boundary =
+    const boundaryMarker =
       item.kind === "marker" &&
       (item.marker === "pinned-header" || item.marker === "pinned-divider");
+    // A project's own boundaries (fork) render no label, so they take no height.
+    const projectBoundary = boundaryMarker && item.projectKey !== undefined;
+    const boundary = boundaryMarker && !projectBoundary;
     const height =
       item.kind === "group" || (item.kind === "thread" && item.group !== undefined)
         ? 36 * scale
         : item.kind === "thread"
           ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
-          : boundary
-            ? 24 * scale
-            : (item.marker.endsWith("placeholder") ? 0 : 32) * scale;
+          : item.kind === "project"
+            ? (item.visible ? 48 : 0) * scale
+            : boundary
+              ? 24 * scale
+              : projectBoundary || item.marker.endsWith("placeholder")
+                ? 0
+                : 32 * scale;
     const rect = { top, height, bottom: top + height, left: 0, right: 260, width: 260 };
-    top += height + (boundary || height === 0 ? 0 : 1);
+    top += height + (boundary || (height === 0 && !projectBoundary) ? 0 : 1);
     return rect;
   });
   const activeIndex = items.findIndex((item) => sidebarListItemId(item) === active);
@@ -296,6 +319,103 @@ describe("sidebar drag projection", () => {
     settledHeader,
     thread("s1", "settled"),
   ];
+
+  it("closes the source gap and moves each project header with its rows during a transfer", () => {
+    const items = [
+      pinnedHeader,
+      divider,
+      project("A", "active", 2),
+      thread("a1", "active"),
+      thread("a2", "active"),
+      project("B", "active", 1),
+      thread("b1", "active"),
+      settledHeader,
+      project("A", "settled", 1),
+      thread("s1", "settled"),
+      project("B", "settled", 1),
+      thread("s2", "settled"),
+    ];
+    const strategy = createSidebarSortingStrategy({
+      items,
+      // Time ordering interleaves projects, but the preview must keep their rows grouped.
+      settledOrder: ["s2", "a1", "s1"],
+      settledExpanded: true,
+    });
+    const args = layout(items, "a1", sidebarMarkerId("settled-header"), 1, 36);
+    const at = (key: string) =>
+      strategy({ ...args, index: items.findIndex((item) => sidebarListItemId(item) === key) });
+    expect(at("a2")).toEqual({ ...stationary, y: -37 });
+    expect(at(sidebarProjectHeaderId("active", "B"))).toEqual({ ...stationary, y: -37 });
+    expect(at("b1")).toEqual({ ...stationary, y: -37 });
+    expect(at(sidebarProjectHeaderId("settled", "A"))).toEqual({ ...stationary, y: -37 });
+    expect(at("s1")).toEqual(stationary);
+    expect(at(sidebarProjectHeaderId("settled", "B"))).toEqual(stationary);
+    expect(at("s2")).toEqual(stationary);
+  });
+
+  it.each(["active", "pinned"] as const)(
+    "previews %s reorder without shifting another project's header",
+    (section) => {
+      const items = [
+        pinnedHeader,
+        ...(section === "active" ? [divider] : []),
+        project("A", section, 2),
+        thread("a1", section),
+        thread("a2", section),
+        project("B", section, 1),
+        thread("b1", section),
+        ...(section === "pinned" ? [divider] : []),
+        settledHeader,
+      ];
+      const strategy = createSidebarSortingStrategy({
+        items,
+        settledOrder: [],
+        settledExpanded: false,
+      });
+      const args = layout(items, "a1", "a2", 1, 36);
+      const at = (key: string) =>
+        strategy({ ...args, index: items.findIndex((item) => sidebarListItemId(item) === key) });
+      expect(at("a2")).toEqual({ ...stationary, y: -37 });
+      expect(at(sidebarProjectHeaderId(section, "B"))).toEqual(stationary);
+      expect(at("b1")).toEqual(stationary);
+    },
+  );
+
+  it("reveals a new destination project and removes an emptied pinned project", () => {
+    const items = [
+      pinnedHeader,
+      project("A", "pinned", 1),
+      thread("a", "pinned"),
+      divider,
+      project("A", "active", 0),
+      settledHeader,
+      project("A", "settled", 0),
+    ];
+    const result = preview(
+      { items, settledOrder: ["a"], settledExpanded: true },
+      "a",
+      sidebarMarkerId("settled-header"),
+    );
+    expect(result.get(sidebarProjectHeaderId("pinned", "A"))?.scaleY).toBe(0);
+    expect(result.get(sidebarProjectHeaderId("settled", "A"))?.scaleY).toBe(1);
+  });
+
+  it("does not expand a collapsed settled shelf just to preview a drop", () => {
+    const items = [
+      pinnedHeader,
+      divider,
+      project("A", "active", 1),
+      thread("a", "active"),
+      settledHeader,
+      project("A", "settled", 0),
+    ];
+    const result = preview(
+      { items, settledOrder: ["a"], settledExpanded: false },
+      "a",
+      sidebarMarkerId("settled-header"),
+    );
+    expect(result.get(sidebarProjectHeaderId("settled", "A"))?.scaleY).toBe(0);
+  });
 
   it("keeps the pinned header above the gap when a lower pin moves to the top", () => {
     const result = preview(
@@ -552,5 +672,307 @@ describe("carried group rows", () => {
   it("lets a group whose members already run past the fold follow the pointer", () => {
     expect(apply(40, 0).y).toBe(40);
     expect(apply(-40, 0).y).toBe(-40);
+  });
+});
+
+describe("unified project ordering", () => {
+  const row = (key: string, section: SidebarSection, projectKey = "p"): SidebarListItem => ({
+    kind: "thread",
+    key,
+    section,
+    projectKey,
+  });
+  const header = (projectKey: string): SidebarListItem =>
+    ({ ...project(projectKey, "active", 3), unified: true }) as SidebarListItem;
+  const items = [
+    pinnedHeader,
+    divider,
+    header("p"),
+    row("pin", "pinned"),
+    row("a", "active"),
+    row("b", "active"),
+    header("q"),
+    row("other", "active", "q"),
+    settledHeader,
+  ];
+
+  it("reorders active rows without changing pins or crossing projects", () => {
+    expect(resolveSidebarDropTarget(items, "b", "a")).toEqual({
+      section: "active",
+      rows: [],
+      group: null,
+      pinnedOrder: ["pin"],
+      activeOrder: ["b", "a", "other"],
+    });
+    expect(resolveSidebarDropTarget(items, "b", "other")).toBeNull();
+    expect(resolveSidebarDropTarget(items, "pin", "other")).toBeNull();
+  });
+
+  it("allows pinning and unpinning under one project header", () => {
+    expect(resolveSidebarDropTarget(items, "b", "pin")).toEqual({
+      section: "pinned",
+      rows: [],
+      group: null,
+      pinnedOrder: ["b", "pin"],
+      activeOrder: ["a", "other"],
+    });
+    expect(resolveSidebarDropTarget(items, "pin", "b")).toEqual({
+      section: "active",
+      rows: [],
+      group: null,
+      pinnedOrder: [],
+      activeOrder: ["a", "b", "pin", "other"],
+    });
+  });
+
+  it("slides neighbours to the committed slot without moving other project headers", () => {
+    const transforms = preview({ items, settledOrder: [], settledExpanded: false }, "b", "a");
+    expect(transforms.get("a")?.y).toBe(83);
+    expect(transforms.get("pin")?.y).toBe(0);
+    expect(transforms.get(sidebarProjectHeaderId("active", "p"))?.y).toBe(0);
+    expect(transforms.get(sidebarProjectHeaderId("active", "q"))?.y).toBe(0);
+  });
+
+  it("keeps empty shelf project headers hidden throughout a reorder", () => {
+    const shelfItems = [...items, project("p", "settled", 0), project("q", "settled", 0)];
+    const transforms = preview(
+      { items: shelfItems, settledOrder: [], settledExpanded: false },
+      "b",
+      "a",
+    );
+    expect(transforms.get(sidebarProjectHeaderId("settled", "p"))?.scaleY).toBe(0);
+    expect(transforms.get(sidebarProjectHeaderId("settled", "q"))?.scaleY).toBe(0);
+  });
+
+  it("uses row sections rather than a global pin boundary", () => {
+    const multiProject = [
+      ...items.slice(0, -1),
+      row("q-pin", "pinned", "q"),
+      row("q-active", "active", "q"),
+      settledHeader,
+    ];
+    expect(resolveSidebarDropTarget(multiProject, "other", "q-pin")?.section).toBe("pinned");
+    expect(
+      resolveSidebarDropTarget(multiProject, "b", sidebarProjectHeaderId("active", "p"))
+        ?.pinnedOrder,
+    ).toEqual(["b", "pin", "q-pin"]);
+  });
+  const localMarker = (marker: SidebarListMarker, projectKey = "p"): SidebarListItem => ({
+    kind: "marker",
+    marker,
+    projectKey,
+  });
+  const localItems = [
+    header("p"),
+    localMarker("pinned-header"),
+    row("pin", "pinned"),
+    localMarker("pinned-divider"),
+    localMarker("draft-block"),
+    row("a", "active"),
+    row("b", "active"),
+    header("q"),
+    localMarker("pinned-header", "q"),
+    row("other", "active", "q"),
+    settledHeader,
+  ];
+
+  it("does not carry the next project's spacing upward with the last thread", () => {
+    const args = layout(localItems, "b", "a", 1, 36);
+    const nextProject = localItems.findIndex(
+      (item) => item.kind === "project" && item.projectKey === "q",
+    );
+    for (let index = nextProject; index < args.rects.length; index++) {
+      const rect = args.rects[index]!;
+      args.rects[index] = { ...rect, top: rect.top + 48, bottom: rect.bottom + 48 };
+    }
+    const strategy = createSidebarSortingStrategy({
+      items: localItems,
+      includeActiveSlot: true,
+      settledOrder: [],
+      settledExpanded: false,
+    });
+    const aIndex = localItems.findIndex((item) => sidebarListItemId(item) === "a");
+    const bIndex = args.activeIndex;
+    const aTop = args.rects[aIndex]!.top + strategy({ ...args, index: aIndex })!.y;
+    const bTop = args.rects[bIndex]!.top + strategy({ ...args, index: bIndex })!.y;
+    expect(bTop).toBe(args.rects[aIndex]!.top);
+    expect(aTop).toBe(args.rects[bIndex]!.top);
+    for (let index = nextProject; index < localItems.length; index++) {
+      expect(strategy({ ...args, index })).toEqual(stationary);
+    }
+  });
+
+  it.each(["other", sidebarProjectHeaderId("active", "q"), sidebarMarkerId("pinned-header", "q")])(
+    "rejects foreign project destination %s without changing any row's section",
+    (over) => {
+      expect(resolveSidebarDropTarget(localItems, "b", over)).toBeNull();
+      const args = layout(localItems, "b", over, 1, 36);
+      const strategy = createSidebarSortingStrategy({
+        items: localItems,
+        includeActiveSlot: true,
+        settledOrder: [],
+        settledExpanded: false,
+      });
+      for (let index = 0; index < localItems.length; index++)
+        expect(strategy({ ...args, index })).toEqual(stationary);
+    },
+  );
+
+  it("accepts a project's empty pin target without a global Pins section", () => {
+    const emptyPins = localItems.filter((item) => item.kind !== "thread" || item.key !== "pin");
+    expect(
+      resolveSidebarDropTarget(emptyPins, "b", sidebarMarkerId("pinned-header", "p")),
+    ).toMatchObject({ section: "pinned", pinnedOrder: ["b"] });
+    expect(
+      resolveSidebarDropTarget(emptyPins, "b", sidebarProjectHeaderId("active", "p")),
+    ).toMatchObject({ section: "pinned", pinnedOrder: ["b"] });
+    expect(
+      resolveSidebarDropTarget(emptyPins, "b", sidebarMarkerId("pinned-header", "q")),
+    ).toBeNull();
+  });
+
+  it("can leave pins through the source project's active boundary", () => {
+    expect(
+      resolveSidebarDropTarget(localItems, "pin", sidebarMarkerId("pinned-divider", "p")),
+    ).toMatchObject({
+      section: "active",
+      pinnedOrder: [],
+      activeOrder: ["pin", "a", "b", "other"],
+    });
+  });
+
+  it.each(["a", sidebarMarkerId("pinned-header", "p"), sidebarMarkerId("draft-block", "p")])(
+    "reserves a nonoverlapping outlined slot over %s, including measured drafts",
+    (over) => {
+      const args = layout(localItems, "b", over, 1, 36);
+      const draftIndex = localItems.findIndex(
+        (item) => sidebarListItemId(item) === sidebarMarkerId("draft-block", "p"),
+      );
+      const draft = args.rects[draftIndex]!;
+      const extra = 72 - draft.height;
+      args.rects[draftIndex] = { ...draft, height: 72, bottom: draft.top + 72 };
+      for (let index = draftIndex + 1; index < args.rects.length; index++) {
+        const rect = args.rects[index]!;
+        args.rects[index] = { ...rect, top: rect.top + extra, bottom: rect.bottom + extra };
+      }
+      const strategy = createSidebarSortingStrategy({
+        items: localItems,
+        includeActiveSlot: true,
+        settledOrder: [],
+        settledExpanded: false,
+      });
+      const activeTransform = strategy({ ...args, index: args.activeIndex })!;
+      const slot = args.rects[args.activeIndex]!;
+      const top = slot.top + activeTransform.y;
+      for (let index = 0; index < localItems.length; index++) {
+        if (index === args.activeIndex) continue;
+        const transform = strategy({ ...args, index })!;
+        if (transform.scaleY === 0) continue;
+        const rect = args.rects[index]!;
+        // Zero-height pin targets don't occupy visual space.
+        const item = localItems[index]!;
+        if (
+          item.kind === "marker" &&
+          (item.marker === "pinned-header" || item.marker === "pinned-divider")
+        )
+          continue;
+        expect(
+          rect.bottom + transform.y <= top || rect.top + transform.y >= top + slot.height,
+        ).toBe(true);
+      }
+    },
+  );
+
+  it.each(["pin", sidebarProjectHeaderId("active", "p")])(
+    "does not let invisible boundaries steal the bottom edge of %s",
+    (target) => {
+      const edgeItems = [pinnedHeader, marker("active-placeholder"), ...localItems];
+      const args = layout(edgeItems, "b", target, 1, 36);
+      const targetRect = args.rects[args.overIndex]!;
+      const detector = createSidebarCollisionDetection(
+        (id) => resolveSidebarDropTarget(edgeItems, "b", id) !== null,
+        { items: edgeItems },
+      );
+      const collisionRect = args.rects[args.activeIndex]!;
+      const collisions = detector({
+        active: {
+          id: "b",
+          data: { current: {} },
+          rect: { current: { initial: collisionRect, translated: collisionRect } },
+        },
+        collisionRect,
+        droppableRects: new Map(
+          edgeItems.map((item, index) => [sidebarListItemId(item), args.rects[index]!]),
+        ),
+        droppableContainers: edgeItems.map((item, index) => ({
+          id: sidebarListItemId(item),
+          key: sidebarListItemId(item),
+          disabled: false,
+          data: { current: {} },
+          node: { current: null },
+          rect: { current: args.rects[index]! },
+        })),
+        pointerCoordinates: { x: 100, y: targetRect.bottom - 2 },
+      });
+      expect(collisions[0]?.id).toBe(target);
+      expect(resolveSidebarDropTarget(edgeItems, "b", String(collisions[0]?.id))?.section).toBe(
+        "pinned",
+      );
+    },
+  );
+
+  it("keeps a scrolled shelf transition anchored to the list, never the fixed pin target", () => {
+    const shelfItems = [
+      pinnedHeader,
+      marker("active-placeholder"),
+      ...localItems,
+      project("p", "settled", 0),
+    ];
+    const args = layout(shelfItems, "b", sidebarMarkerId("settled-header"), 1, 36);
+    const strategy = createSidebarSortingStrategy({
+      items: shelfItems,
+      settledOrder: [],
+      settledExpanded: true,
+      includeActiveSlot: true,
+    });
+    const before = shelfItems.map((_, index) => strategy({ ...args, index }));
+    const scrolled = args.rects.map((rect, index) =>
+      index === 0
+        ? { ...rect, top: 60, bottom: 92, height: 32 }
+        : { ...rect, top: rect.top - 400, bottom: rect.bottom - 400 },
+    );
+    const after = shelfItems.map((_, index) => strategy({ ...args, rects: scrolled, index }));
+    expect(after.slice(1)).toEqual(before.slice(1));
+  });
+
+  it("targets the pointer's pin slot regardless of where the original row was picked up", () => {
+    const args = layout(localItems, "b", "a", 1, 36);
+    const pinRect = args.rects[0]!;
+    const collisionRect = args.rects[args.activeIndex]!;
+    const detector = createSidebarCollisionDetection(
+      (id) => resolveSidebarDropTarget(localItems, "b", id) !== null,
+      { items: localItems },
+    );
+    const collisions = detector({
+      active: {
+        id: "b",
+        data: { current: {} },
+        rect: { current: { initial: collisionRect, translated: collisionRect } },
+      },
+      collisionRect,
+      droppableRects: new Map(
+        localItems.map((item, index) => [sidebarListItemId(item), args.rects[index]!]),
+      ),
+      droppableContainers: localItems.map((item, index) => ({
+        id: sidebarListItemId(item),
+        key: sidebarListItemId(item),
+        disabled: false,
+        data: { current: {} },
+        node: { current: null },
+        rect: { current: args.rects[index]! },
+      })),
+      pointerCoordinates: { x: 100, y: pinRect.top },
+    });
+    expect(collisions[0]?.id).toBe(sidebarProjectHeaderId("active", "p"));
   });
 });

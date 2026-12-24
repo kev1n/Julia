@@ -17,6 +17,7 @@ const answers = (...values: Array<boolean | null>) => {
 };
 
 describe("web runtime relay telemetry policy", () => {
+  // Fork: no surface exports relay traces, whatever the host says (FORK.md, No telemetry).
   it.each([
     {
       surface: "desktop opt-out",
@@ -26,7 +27,7 @@ describe("web runtime relay telemetry policy", () => {
     {
       surface: "desktop enabled",
       desktopBridge: { getRelayTelemetryEnabled: () => true },
-      exports: true,
+      exports: false,
     },
     {
       surface: "desktop opt-out found in the login shell",

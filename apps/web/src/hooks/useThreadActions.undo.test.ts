@@ -18,6 +18,7 @@ const commands = vi.hoisted(() => ({
   snooze: vi.fn(),
   unsnooze: vi.fn(),
   reorderActive: vi.fn(),
+  reorderPin: vi.fn(),
 }));
 const router = vi.hoisted(() => {
   const listeners = new Set<(event: { action: { type: string } }) => void>();
@@ -81,10 +82,14 @@ const threadShell = vi.hoisted(() => ({
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
 const shellLoaded = vi.hoisted(() => ({ current: true }));
 const waitForThreadShell = vi.hoisted(() => vi.fn(async (_ref: unknown) => true));
+// Chats sharing one checkout, i.e. the tabs of one thread.
+const tabs = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readEnvironmentServerConfigLoaded: () => true,
-  readThreadShell: () => (shellLoaded.current ? threadShell : null),
+  readThreadShell: (ref: { threadId: string }) =>
+    shellLoaded.current ? (tabs.find((tab) => tab.id === ref.threadId) ?? threadShell) : null,
+  readThreadShells: () => tabs,
   waitForThreadShell,
 }));
 vi.mock("../state/use-atom-command", () => ({
@@ -110,6 +115,8 @@ vi.mock("../state/use-atom-command", () => ({
         return commands.unsnooze;
       case threadEnvironment.reorderActive:
         return commands.reorderActive;
+      case threadEnvironment.reorderPin:
+        return commands.reorderPin;
       default:
         return vi.fn();
     }
@@ -140,6 +147,7 @@ beforeEach(() => {
   threadShell.unsettledAt = null;
   threadShell.snoozedUntil = null;
   shellLoaded.current = true;
+  tabs.length = 0;
 });
 afterEach(() => {
   vi.runAllTimers();
@@ -289,5 +297,82 @@ describe("settle and snooze Undo", () => {
       environmentId: target.environmentId,
       input: { threadId: target.threadId, reason: "user" },
     });
+  });
+});
+describe("tabbed threads", () => {
+  const tab = (id: string, settledOverride: "settled" | null = null) => ({
+    ...threadShell,
+    id,
+    chatGroupId: "thread",
+    environmentId: target.environmentId,
+    worktreePath: "/repo/worktrees/feature",
+    createdAt: `2026-10-08T10:00:0${tabs.length}Z`,
+    archivedAt: null,
+    lineage: { relationshipToParent: null },
+    settledOverride,
+  });
+  const settleCalls = () =>
+    commands.settle.mock.calls.map(([call]) => (call as { input: { threadId: string } }).input);
+  const inputs = (command: (typeof commands)["pin"]) =>
+    command.mock.calls.map(([call]) => (call as { input: unknown }).input);
+  const pinned = (id: string, pinOrderKey: string) => ({
+    ...tab(id),
+    pinnedAt: "2026-10-08T11:00:00.000Z",
+    pinOrderKey,
+  });
+
+  it("settles a strip in one server command and restores it with one Undo", async () => {
+    tabs.push(tab("thread"), tab("second"), tab("already settled", "settled"));
+    tabs.push({ ...tab("other checkout"), chatGroupId: "other checkout" });
+    await useThreadActions().settleThread(target);
+    expect(settleCalls()).toEqual([{ threadId: "thread" }]);
+    expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Settled", count: 1 });
+    await currentUndo()();
+    expect(
+      commands.unsettle.mock.calls.map(([call]) => (call as { input: unknown }).input),
+    ).toEqual([{ threadId: "thread", reason: "user", restoreUnsettledAt: null }]);
+  });
+
+  it("un-settles the whole strip with one command from any tab", async () => {
+    tabs.push(tab("thread", "settled"), tab("second", "settled"));
+    await useThreadActions().unsettleThread(target);
+    expect(commands.unsettle).toHaveBeenCalledTimes(1);
+  });
+
+  it("pins a strip into the dropped slot with one command", async () => {
+    tabs.push(tab("thread"), pinned("second", "a5"));
+    await useThreadActions().pinThread(target, { orderKey: "m" });
+    expect(inputs(commands.pin)).toEqual([{ threadId: "thread", orderKey: "m" }]);
+    expect(commands.reorderPin).not.toHaveBeenCalled();
+  });
+
+  it("pins a new tab into the slot its strip already holds", async () => {
+    tabs.push(tab("thread"), pinned("second", "a5"));
+    await useThreadActions().pinThread(target);
+    expect(inputs(commands.pin)).toEqual([{ threadId: "thread", orderKey: "a5" }]);
+    expect(commands.reorderPin).not.toHaveBeenCalled();
+  });
+
+  it("unpins a strip and re-pins it to its previous slot with one Undo", async () => {
+    tabs.push(tab("thread"), pinned("second", "a2"));
+    await useThreadActions().unpinThread(target);
+    expect(inputs(commands.unpin)).toEqual([{ threadId: "thread" }]);
+    await currentUndo()();
+    expect(inputs(commands.pin)).toEqual([{ threadId: "thread", orderKey: "a2" }]);
+  });
+
+  it("reorders a pinned strip with one command", async () => {
+    tabs.push(tab("thread"), pinned("second", "a5"));
+    const result = await useThreadActions().reorderPinnedThread(target, "b");
+    expect(result._tag).toBe("Success");
+    expect(inputs(commands.reorderPin)).toEqual([{ threadId: "thread", orderKey: "b" }]);
+  });
+
+  it("archives every tab in a strip when scope is strip and restores them with one Undo", async () => {
+    tabs.push(tab("thread"), tab("second"));
+    await useThreadActions().archiveThread(target, { scope: "strip" });
+    expect(inputs(commands.archive)).toEqual([{ threadId: "thread" }, { threadId: "second" }]);
+    await currentUndo()();
+    expect(inputs(commands.unarchive)).toEqual([{ threadId: "thread" }, { threadId: "second" }]);
   });
 });

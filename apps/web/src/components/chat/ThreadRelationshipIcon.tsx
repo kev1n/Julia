@@ -26,7 +26,7 @@ export function threadRelationshipStatusLabel(
       return resolve(msg({ context: "agent status" })`Queued`);
     case "waiting":
     case "blocked":
-      return resolve(msg({ context: "agent status" })`Waiting`);
+      return resolve(msg({ context: "agent status" })`Working`);
     case "completed":
       return resolve(msg({ context: "agent status" })`Done`);
     case "failed":

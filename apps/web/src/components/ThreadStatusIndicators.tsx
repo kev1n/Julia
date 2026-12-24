@@ -28,7 +28,7 @@ import {
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import { mSource, msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
-import { FolderGit2Icon, TerminalIcon } from "lucide-react";
+import { GitBranchIcon, TerminalIcon } from "lucide-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
   useEnvironmentLabel,
@@ -86,6 +86,7 @@ import {
 import type { SidebarThreadSummary } from "../types";
 import { formatWorktreePathForDisplay } from "../worktreeCleanup";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import {
   PULL_REQUEST_STATE_PRESENTATION,
   PullRequestGlyph,
@@ -1170,10 +1171,38 @@ export function ThreadTerminalStatusButton({
   );
 }
 
+/** Branch state exists for checkout-root threads too, independently of worktree metadata. */
+export function ThreadBranchIndicator({
+  thread,
+  toneClassName,
+}: {
+  thread: Pick<SidebarThreadSummary, "branch">;
+  toneClassName?: string | undefined;
+}) {
+  const label = thread.branch ? `Branch: ${thread.branch}` : "Current checkout";
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span role="img" aria-label={label} className="inline-flex shrink-0 items-center" />
+        }
+      >
+        <GitBranchIcon
+          aria-hidden
+          className={cn("size-3", toneClassName ?? "text-sidebar-muted-foreground")}
+        />
+      </TooltipTrigger>
+      <TooltipPopup side="top">{label}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 export function ThreadWorktreeIndicator({
   thread,
+  active = false,
 }: {
   thread: Pick<SidebarThreadSummary, "id" | "branch" | "worktreePath">;
+  active?: boolean;
 }) {
   const gt = useGT();
   const worktreePath = thread.worktreePath?.trim();
@@ -1199,7 +1228,13 @@ export function ThreadWorktreeIndicator({
       side="top"
       label={tooltip}
     >
-      <FolderGit2Icon className="size-3.5 shrink-0 text-icon-muted" />
+      <GitBranchIcon
+        aria-hidden
+        className={cn(
+          "size-4 shrink-0",
+          active ? "text-sidebar-branch-active" : "text-sidebar-muted-foreground",
+        )}
+      />
     </SharedTooltipTrigger>
   );
 }

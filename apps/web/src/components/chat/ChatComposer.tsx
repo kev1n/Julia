@@ -126,6 +126,8 @@ import {
   replaceTextRange,
 } from "../../composer-logic";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
+import { useAskBoxHere } from "../../fork/captains/CaptainAsk";
+import { useCaptainPlaceholder } from "../../fork/captains/captainsState";
 import { deriveComposerSendState, getAntigravitySendBlockReason } from "../ChatView.logic";
 import { threadHasStarted } from "../../lib/chatThreadActions";
 import {
@@ -289,6 +291,9 @@ import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDeta
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
 import { readPromptUltrathink } from "./TraitsPicker";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
+import { providerSupportsManualCompaction } from "./compaction.logic";
+import { ContextWindowMeter } from "./ContextWindowMeter";
+import type { ContextWindowSnapshot } from "../../lib/contextWindow";
 import {
   buildAttachmentVideoPreview,
   buildExpandedImagePreview,
@@ -452,6 +457,8 @@ export interface ChatComposerHandle {
   stepReasoningEffort: (direction: 1 | -1) => void;
   toggleModelPicker: () => void;
   openControl: (command: KeybindingCommand) => void;
+  /** Opens the Stop menu when subagents can outlive the main agent; false when there is none. */
+  openStopMenu: () => boolean;
   isModelPickerOpen: () => boolean;
   isVoiceInputActive: () => boolean;
   /** Stops the running turn through the visible Stop button; false when none is mounted. */
@@ -519,6 +526,8 @@ export interface ChatComposerProps {
 
   phase: SessionPhase;
   canInterrupt: boolean;
+  /** Running subagents that can outlive the main agent; above zero, Stop asks which to stop. */
+  keptSubagentCount: number;
   isSendBusy: boolean;
   canResume: boolean;
   isRevertingCheckpoint?: boolean;
@@ -563,6 +572,10 @@ export interface ChatComposerProps {
 
   compactThreadUnavailable: boolean;
   compactDisabled: boolean;
+  /** Fork (Owner): the thread's context usage, shown beside the attachments. */
+  contextWindow: ContextWindowSnapshot | null;
+  contextWindowLoading: boolean;
+  compactDisabledReason: string | null;
 
   resolvedTheme: "light" | "dark";
   settings: UnifiedSettings;
@@ -620,7 +633,7 @@ export interface ChatComposerProps {
     },
   ) => void;
   onResume: () => void;
-  onInterrupt: () => void;
+  onInterrupt: (options?: { readonly keepSubagents?: boolean }) => void;
   onSelectActivePendingUserInputOption: (questionId: string, optionValue: string) => boolean;
   onAdvanceActivePendingUserInput: () => void;
   onDismissActivePendingUserInput: (requestId: RuntimeRequestId) => void;
@@ -747,6 +760,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectSelectionRequired,
     phase,
     canInterrupt,
+    keptSubagentCount,
     isSendBusy,
     canResume,
     isRevertingCheckpoint = false,
@@ -771,6 +785,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectName,
     compactThreadUnavailable,
     compactDisabled,
+    contextWindow: activeContextWindow,
+    compactDisabledReason,
     resolvedTheme,
     settings,
     keybindings,
@@ -1333,6 +1349,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (multipleModelSelections === null ? providerSendBlockReason : null)));
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
+  const compactCommandAvailable = providerSupportsManualCompaction(selectedProviderEntry);
+  const resolvedCompactDisabledReason =
+    compactDisabledReason ?? (noProviderAvailable ? "Compacting is unavailable right now" : null);
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SKILLS;
@@ -3195,6 +3214,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   // After /clear the next message starts a fresh session that cannot see what the suggestion refers to.
   const freshSessionArmed = useFreshSessionArmed(scopedThreadKey(routeThreadRef));
+  const captainPlaceholder = useCaptainPlaceholder(routeThreadRef);
   // Offered only where the default placeholder would show, so it never hides a pending question.
   const offeredPromptSuggestion =
     phase !== "running" &&
@@ -4349,8 +4369,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     window.addEventListener("dragend", onWindowDragEnd);
     return () => window.removeEventListener("dragend", onWindowDragEnd);
   }, [isDragOverComposer]);
-  const handleInterruptPrimaryAction = () => {
-    void onInterrupt();
+  const [stopMenuOpen, setStopMenuOpen] = useState(false);
+  const canChooseStopScope = canInterrupt && keptSubagentCount > 0;
+  if (stopMenuOpen && !canChooseStopScope) setStopMenuOpen(false);
+  const handleInterruptPrimaryAction = (options?: { readonly keepSubagents?: boolean }) => {
+    setStopMenuOpen(false);
+    void onInterrupt(options);
   };
   const handleInterruptPrimaryActionStable = useStableCallback(handleInterruptPrimaryAction);
   const scheduleComposerCollapseCheck = () => {
@@ -4421,10 +4445,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerBelongsToThread = (threadRef: ScopedThreadRef) =>
     threadRef.environmentId === environmentId && threadRef.threadId === activeThreadId;
 
+  // Fork: the box that answers a captain's question takes the keys while it stands here.
+  const askBoxRef = useAskBoxHere();
   useImperativeHandle(
     composerRef,
     () => ({
       focusAtEnd: () => {
+        if (askBoxRef?.current) return askBoxRef.current.focus();
         composerEditorRef.current?.focusAtEnd();
       },
       focusAt: (cursor: number) => {
@@ -4472,8 +4499,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       hasPendingAttachments: () =>
         countPreparingComposerImages(attachmentTargetKey) > 0 ||
         pendingDraftWork.has(attachmentTargetKey),
-      insertTextAtEnd: insertComposerTextAtEndStable,
+      insertTextAtEnd: (text, options) => {
+        if (!askBoxRef?.current || options) return insertComposerTextAtEndStable(text, options);
+        askBoxRef.current.type(text);
+        return true;
+      },
       pasteTextAtEnd: (clipboardData, options) => {
+        const pastedText = readPastedPlainText(clipboardData);
+        if (askBoxRef?.current && clipboardData.files.length === 0 && pastedText !== "") {
+          askBoxRef.current.type(pastedText);
+          return true;
+        }
         if (!canInsertComposerText) return false;
         const shortcutArmed = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
         const bypassAutoAttachment = options.bypassAutoAttachment || shortcutArmed;
@@ -4581,6 +4617,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         trigger.click();
       },
       compactContext: compactThreadContextStable,
+      openStopMenu: () => {
+        if (!canChooseStopScope) return false;
+        setStopMenuOpen(true);
+        return true;
+      },
       isModelPickerOpen: () => isComposerModelPickerOpen,
       isVoiceInputActive: () => voiceInputActive,
       requestStop: () => {
@@ -4724,6 +4765,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       activeThread,
       activeThreadId,
       addComposerAttachments,
+      askBoxRef,
       stageComposerAttachments,
       fileStagingLimit,
       gt,
@@ -4760,6 +4802,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       voiceInputActive,
       applyPromptReplacementStable,
       isComposerModelPickerOpen,
+      canChooseStopScope,
       openModelPickerStable,
       readComposerSnapshotStable,
       resetComposerTrigger,
@@ -4827,6 +4870,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
+  const contextWindowMeter = (
+    <ContextWindowMeter
+      usage={activeContextWindow}
+      loading={props.contextWindowLoading}
+      {...(compactCommandAvailable ? { onCompact: compactThreadContextStable } : {})}
+      compactDisabled={compactDisabled || noProviderAvailable || isSendBusy}
+      compactDisabledReason={resolvedCompactDisabledReason}
+    />
+  );
   const composerAttachButton =
     showComposerAttachAction && !speechInput.freezesEditor ? (
       <ComposerAttachButton
@@ -5015,6 +5067,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   )}
                 </button>
                 {collapsedComposerImagePreviews}
+                {contextWindowMeter}
                 <CollapsedComposerStopAction
                   key={`${environmentId}:${activeThreadId ?? "new"}`}
                   canOperateThread={canOperateThread}
@@ -5214,7 +5267,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt`Choose a project above to start a thread`
                             : showProviderUnavailable
                               ? gt`Enable a provider in Settings to send a message`
-                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+                              : (offeredPromptSuggestion ??
+                                // Fork: fork/captains.
+                                captainPlaceholder ??
+                                m(DEFAULT_COMPOSER_PLACEHOLDER))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
@@ -5327,6 +5383,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       : gt`Secure all (${{ count: keys.length }})`}
                   </Button>
                 ) : null}
+                {contextWindowMeter}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
@@ -5371,6 +5428,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                     onInterrupt={handleInterruptPrimaryActionStable}
                     stopRef={footerStopRef}
+                    keptSubagentCount={keptSubagentCount}
+                    stopMenuOpen={stopMenuOpen}
+                    onStopMenuOpenChange={setStopMenuOpen}
                     compactBeforeSendTokens={props.resumeCompactionTokens}
                     hideCompactToggle={false}
                     keepFullHistory={props.keepFullHistory}

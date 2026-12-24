@@ -1,16 +1,16 @@
-import { useMessages, msg, useGT } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
+import { autoPlacementLabel } from "../../fork/autoPlacement/autoPlacementLabel";
+import { isAutoCandidate, useAutoPlacement } from "../../fork/autoPlacement/useAutoPlacement";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   type EnvironmentId,
   type ProviderDriverKind,
-  ProviderInstanceId,
-  resolveReportedProviderEnabled,
+  type ProviderInstanceId,
   type ScopedProjectRef,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
@@ -19,6 +19,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -28,6 +29,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { shallow } from "zustand/shallow";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { openCommandPalette } from "../../commandPaletteBus";
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
@@ -58,15 +60,13 @@ interface DraftEnvironmentRoutingInput {
   readonly logicalProjectEnvironments: ReturnType<typeof useLogicalProjectEnvironments>;
   readonly environmentById: ReadonlyMap<EnvironmentId, EnvironmentPresentation>;
   readonly providersByEnvironment: ReturnType<typeof useEnvironmentProviders>;
-  readonly loadBalancingSettings: {
-    readonly loadBalancingWeights: Readonly<Record<string, number>>;
-  };
   readonly referencedThreadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly activeProviderInstanceId: ProviderInstanceId | null;
   readonly selectedProvider: ProviderDriverKind;
   readonly composerHasAttachments: boolean;
   readonly activeProjectKey: string | null;
   readonly activeProjectIsScratch: boolean;
+  readonly activeProject: EnvironmentProject | null;
   readonly projectGroupingSettings: ReturnType<typeof selectProjectGroupingSettings>;
   readonly sendInFlightRef: { readonly current: boolean };
 }
@@ -109,7 +109,6 @@ function changesProject(draft: DraftSessionState, projectRef: ScopedProjectRef) 
  */
 export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) {
   const m = useMessages();
-  const gt = useGT();
   const {
     draftId,
     draftThread,
@@ -118,13 +117,13 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     logicalProjectEnvironments,
     environmentById,
     providersByEnvironment,
-    loadBalancingSettings,
     referencedThreadContexts,
     activeProviderInstanceId,
     selectedProvider,
     composerHasAttachments,
     activeProjectKey,
     activeProjectIsScratch,
+    activeProject,
     projectGroupingSettings,
     sendInFlightRef,
   } = input;
@@ -146,52 +145,43 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       (!composerHasAttachments &&
         !draftThread?.promotedTo &&
         environmentById.get(balancedId)?.connection.phase !== "connected"));
-  const eligibleEnvironmentIds = automaticEnvironment
+  // Fork: kept while Auto is on, so a resolved draft can still say why.
+  const eligibleEnvironments = automaticEnvironment
     ? logicalProjectEnvironments
         .filter((candidate) => {
           const environment = environmentById.get(candidate.environmentId);
           return (
-            environment?.connection.phase === "connected" &&
-            (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
-            providersByEnvironment
-              .get(candidate.environmentId)
-              ?.some(
-                (provider) =>
-                  (activeProviderInstanceId === null ||
-                    provider.instanceId === activeProviderInstanceId) &&
-                  provider.driver === selectedProvider &&
-                  (environment.serverConfig?.settings
-                    ? resolveReportedProviderEnabled(
-                        environment.serverConfig.settings,
-                        candidate.projectId,
-                        provider,
-                      )
-                    : provider.enabled) &&
-                  provider.installed &&
-                  provider.status !== "error" &&
-                  provider.auth.status !== "unauthenticated" &&
-                  provider.availability !== "unavailable",
-              )
+            candidate.projectId !== null &&
+            isAutoCandidate({
+              environmentId: candidate.environmentId,
+              connected: environment?.connection.phase === "connected",
+              serverConfig: environment?.serverConfig,
+              providers: providersByEnvironment.get(candidate.environmentId),
+              projectId: candidate.projectId,
+              kind: candidate.machine,
+              driver: selectedProvider,
+              instanceId: activeProviderInstanceId,
+            })
           );
         })
         .toSorted((a, b) => {
           if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
           return a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId);
         })
-        .map((candidate) => candidate.environmentId)
+        .map(({ environmentId, label }) => ({ environmentId, label }))
     : [];
   const draftEnvironmentId = automaticEnvironment ? (draftThread?.environmentId ?? null) : null;
   const linkedEnvironments = useLinkedEnvironments(draftEnvironmentId);
-  const loadBalancingCandidates = environmentsReadingEveryThread({
+  const loadBalancingCandidateIds = environmentsReadingEveryThread({
     threadContexts: referencedThreadContexts,
-    candidateEnvironmentIds: eligibleEnvironmentIds,
+    candidateEnvironmentIds: eligibleEnvironments.map((candidate) => candidate.environmentId),
     draftEnvironmentId,
     linkedEnvironments,
   });
-  const loadBalancing = useLoadBalancedEnvironment(
-    needsLoadBalancing ? loadBalancingCandidates : [],
-    loadBalancingSettings.loadBalancingWeights,
+  const loadBalancingCandidates = eligibleEnvironments.filter((candidate) =>
+    loadBalancingCandidateIds.includes(candidate.environmentId),
   );
+  const loadBalancing = useAutoPlacement(loadBalancingCandidates, draftId);
   const mountedRoutingScope = useRef<object | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates send preparation when the draft or project scope closes
   useLayoutEffect(() => {
@@ -200,7 +190,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       mountedRoutingScope.current = null;
     };
   }, [draftId, activeProjectKey]);
-  const readRouting = useStableCallback(() => ({ input, loadBalancingCandidates }));
+  const readRouting = useStableCallback(() => ({ input, loadBalancingCandidateIds }));
   const readWorktreeBase = async (projectRef: ScopedProjectRef, branch: string | null) => {
     const cwd = readProject(projectRef)?.workspaceRoot;
     if (!cwd) return null;
@@ -278,9 +268,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         (!shouldBalance ||
           (current.input.automaticEnvironment &&
             !current.input.composerHasAttachments &&
-            current.input.loadBalancingSettings.loadBalancingWeights ===
-              loadBalancingSettings.loadBalancingWeights &&
-            current.loadBalancingCandidates.join("\n") === loadBalancingCandidates.join("\n") &&
+            current.loadBalancingCandidateIds.join("\n") === loadBalancingCandidateIds.join("\n") &&
             useComposerDraftStore.getState().getComposerDraft(draftId) === composerDraft))
         ? current
         : null;
@@ -308,7 +296,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         return true;
       });
     }
-    return loadBalancing.refreshSelection(loadBalancingCandidates).then(async (environmentId) => {
+    return loadBalancing.refreshSelection(loadBalancingCandidateIds).then(async (environmentId) => {
       const current = readCurrentRouting();
       if (!current) return false;
       const target = current.input.logicalProjectEnvironments.find(
@@ -321,7 +309,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
             {
               pending: false,
               threadContexts: referencedThreadContexts,
-              candidateEnvironmentIds: loadBalancingCandidates,
+              candidateEnvironmentIds: loadBalancingCandidateIds,
               draftEnvironmentId,
               linkedEnvironments,
             },
@@ -501,14 +489,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     });
   };
   const onAutoEnvironmentStable = useStableCallback(onAutoEnvironment);
-  const autoEnvironmentLabel = automaticEnvironment
-    ? !needsLoadBalancing
-      ? gt`Auto balance`
-      : loadBalancing.pending
-        ? gt`Checking machines…`
-        : loadBalancing.failed
-          ? gt`Auto balance unavailable`
-          : gt`Auto balance`
+  const autoLabel = automaticEnvironment
+    ? autoPlacementLabel(m, {
+        placement: loadBalancing,
+        environmentId: balancedId ?? null,
+        environments: logicalProjectEnvironments,
+      })
     : undefined;
 
   const onEnvironmentChange = (nextEnvironmentId: EnvironmentId) => {
@@ -518,7 +504,18 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const target = logicalProjectEnvironments.find(
       (env) => env.environmentId === nextEnvironmentId,
     );
-    if (!target) return;
+    if (!target || target.disabled) return;
+    if (target.projectId === null && !activeProjectIsScratch && activeProject) {
+      openCommandPalette({
+        open: "add-project",
+        projectSetup: {
+          environmentId: target.environmentId,
+          draftId,
+          sourceProject: activeProject,
+        },
+      });
+      return;
+    }
     environmentChangeRef.current?.controller.abort();
     const request = {
       controller: new AbortController(),
@@ -683,7 +680,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     loadBalancing,
     refreshBeforeSend,
     onAutoEnvironmentStable,
-    autoEnvironmentLabel,
+    autoEnvironmentLabel: autoLabel?.chip,
+    autoEnvironmentDetail: autoLabel?.detail,
     isEnvironmentChanging,
     readPendingEnvironmentChange,
     onEnvironmentChangeStable,

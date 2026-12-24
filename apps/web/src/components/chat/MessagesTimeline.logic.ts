@@ -86,6 +86,8 @@ import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@t3tools/sh
 import { mcpAppReferencesEqual, type McpAppReference } from "@t3tools/shared/mcpApp";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
+import type { CaptainWork } from "@t3tools/client-runtime/state/captain-rows";
+import type { Answered } from "@t3tools/client-runtime/state/need-queue";
 import type { MessageResolver } from "../../i18n/messages";
 import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import {
@@ -716,6 +718,15 @@ type MessagesTimelineRowContent =
       groupedWithPrevious?: boolean;
       /** Set when the message above is a steer too, so the label shows once. */
       continuesSteer?: boolean;
+      /** Fork: what led to a captain's reply; unset when nothing did. */
+      captainWork?: CaptainWork;
+      /** Fork: a captain's reply under another one, whose name and portrait stand for both. */
+      unnamed?: boolean;
+      faceless?: boolean;
+      /** Fork: the first text of its day in a captain's chat, which shows the day above it. */
+      startsDay?: boolean;
+      /** Fork: what the user answered in a captain's chat before this text came. */
+      answeredAbove?: ReadonlyArray<Answered> | undefined;
     }
   | {
       kind: "assistant-meta";
@@ -1417,6 +1428,8 @@ function deriveTurnFolds(input: {
   runlessWorkActive: boolean;
   liveSubagentEntryIds: ReadonlySet<string>;
   retainedAssistantReplyEntryIds: ReadonlySet<string>;
+  /** Entries before tool-call visibility filtering, so hidden tools still count as work. */
+  unfilteredTimelineEntries: ReadonlyArray<TimelineEntry>;
   resolve: MessageResolver;
 }): ReadonlyMap<string, TurnFold> {
   const interruptedRunIds = new Set<RunId>();
@@ -1471,8 +1484,21 @@ function deriveTurnFolds(input: {
       : group.entries.length;
     // Folded dividers lose their place in the turn, so only the latest stays visible.
     const visibleCompactionId = group.entries.findLast(timelineEntryIsCompaction)?.id;
+    let lastWorkBeforeReply = -1;
+    for (let index = 0; index < terminalEntryIndex; index++) {
+      if (group.entries[index]?.kind !== "message") lastWorkBeforeReply = index;
+    }
     for (const [index, entry] of group.entries.entries()) {
       if (entry === terminalEntry) {
+        continue;
+      }
+      // A portable fork may contain several final-answer chunks after its work.
+      if (
+        entry.kind === "message" &&
+        entry.projectedItem?.visibility === "inherited" &&
+        index > lastWorkBeforeReply &&
+        index < terminalEntryIndex
+      ) {
         continue;
       }
       const isCompaction = timelineEntryIsCompaction(entry);
@@ -1503,9 +1529,21 @@ function deriveTurnFolds(input: {
     if (hiddenEntryIds.size === 0) {
       continue;
     }
-    const hidesNonCompactionWork = (entries: ReadonlyArray<TimelineEntry>) =>
-      entries.some((entry) => hiddenEntryIds.has(entry.id) && !timelineEntryIsCompaction(entry));
-    if (!hidesNonCompactionWork(group.entries)) {
+    // Message-only history (including a fork's final response chunks) is not
+    // work. A lone compaction row also needs other work before it folds.
+    const hasNonCompactionWork = (entries: ReadonlyArray<TimelineEntry>) =>
+      entries.some((entry) => entry.kind !== "message" && !timelineEntryIsCompaction(entry));
+    // Result cards and visibility-hidden tools sit outside the group but inside the turn.
+    const allEntries = input.unfilteredTimelineEntries;
+    const firstGroupIndex = allEntries.findIndex((entry) => entry.id === group.entries[0]?.id);
+    const lastGroupIndex = allEntries.findLastIndex(
+      (entry) => entry.id === group.entries.at(-1)?.id,
+    );
+    if (
+      !hasNonCompactionWork(group.entries) &&
+      (firstGroupIndex === -1 ||
+        !hasNonCompactionWork(allEntries.slice(firstGroupIndex, lastGroupIndex + 1)))
+    ) {
       continue;
     }
 
@@ -1590,7 +1628,12 @@ function deriveTurnFolds(input: {
     for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
       const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
       const anchorEntry = entries[0];
-      if (anchorEntry === undefined || !hidesNonCompactionWork(entries)) continue;
+      if (
+        anchorEntry === undefined ||
+        !hasNonCompactionWork(entries) ||
+        !entries.some((entry) => hiddenEntryIds.has(entry.id))
+      )
+        continue;
       const segmentMs = computeElapsedMs(
         steer.createdAt,
         entries
@@ -1938,6 +1981,7 @@ function deriveTimelineTurnFolds(
         separateSubagentWakeRunIds(input.latestRun ?? null, activeVisualResponseRunIds),
       ),
     ]),
+    unfilteredTimelineEntries: input.timelineEntries,
     resolve: m,
   });
 }
@@ -2052,6 +2096,7 @@ export function deriveMessagesTimelineRows(
             ...retainedAssistantReplyIds,
             ...deriveFoldRetainedAssistantEntryIds(input.timelineEntries, separateWakeRunIds),
           ]),
+          unfilteredTimelineEntries: input.timelineEntries,
           resolve,
         });
   const standaloneTrailingWorkEntryIds =
@@ -3475,7 +3520,12 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.revertTurnCount === bm.revertTurnCount &&
         a.groupedWithNext === bm.groupedWithNext &&
         a.groupedWithPrevious === bm.groupedWithPrevious &&
-        a.continuesSteer === bm.continuesSteer
+        a.continuesSteer === bm.continuesSteer &&
+        a.captainWork === bm.captainWork &&
+        a.unnamed === bm.unnamed &&
+        a.faceless === bm.faceless &&
+        a.startsDay === bm.startsDay &&
+        shallow(a.answeredAbove, bm.answeredAbove)
       );
     }
   }

@@ -224,8 +224,11 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   onSubmitMessage: React.MouseEventHandler<HTMLButtonElement>;
   onResume: () => void;
   onPreviousPendingQuestion: () => void;
-  onInterrupt: () => void;
+  onInterrupt: (options?: { readonly keepSubagents?: boolean }) => void;
   stopRef: React.Ref<ComposerStopHandle | null>;
+  keptSubagentCount: number;
+  stopMenuOpen: boolean;
+  onStopMenuOpenChange: (open: boolean) => void;
   compactBeforeSendTokens: number | null;
   hideCompactToggle: boolean;
   keepFullHistory: boolean;
@@ -259,6 +262,9 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
         onPreviousPendingQuestion={props.onPreviousPendingQuestion}
         onInterrupt={props.onInterrupt}
         stopRef={props.stopRef}
+        keptSubagentCount={props.keptSubagentCount}
+        stopMenuOpen={props.stopMenuOpen}
+        onStopMenuOpenChange={props.onStopMenuOpenChange}
         compactBeforeSendTokens={props.compactBeforeSendTokens}
         hideCompactToggle={props.hideCompactToggle}
         keepFullHistory={props.keepFullHistory}

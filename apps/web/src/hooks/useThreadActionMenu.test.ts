@@ -48,6 +48,12 @@ vi.mock("../components/ThreadGroupDialog", () => ({
   ungrouped: vi.fn(),
   useSetThreadGroups: () => vi.fn(),
 }));
+// Fork: what captains add has its own tests (fork/captains).
+vi.mock("../fork/captains/captainMenu", () => ({
+  isCaptainMenuId: () => false,
+  runCaptainMenu: vi.fn(),
+  withCaptainMenu: (items: unknown) => items,
+}));
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),
@@ -61,22 +67,26 @@ vi.mock("../state/session", () => ({
     scope === AuthOrchestrationOperateScope && state.granted.has(environmentId),
   readEnvironmentScopeDenied: (environmentId: string) => !state.granted.has(environmentId),
 }));
-vi.mock("../state/entities", () => ({
-  readEnvironmentServerConfigLoaded: () => true,
-  readEnvironmentSupportsAutoSettleOptOut: () => true,
-  readThreadShell: () => ({
+vi.mock("../state/entities", () => {
+  const readThreadShell = () => ({
     id: "thread",
     environmentId: "secondary",
     projectId: "project",
     title: "Thread",
     branch: "main",
     worktreePath: null,
-    lineage: { relationshipToParent: null },
     runtime: null,
+    lineage: { rootThreadId: "thread", parentThreadId: null, relationshipToParent: null },
     latestRun: state.latestRun,
-  }),
-  readProjects: () => [{ id: "project", environmentId: "secondary" }],
-}));
+  });
+  return {
+    readEnvironmentServerConfigLoaded: () => true,
+    readEnvironmentSupportsAutoSettleOptOut: () => true,
+    readThreadShell,
+    readThreadShells: () => [readThreadShell()],
+    readProjects: () => [{ id: "project", environmentId: "secondary" }],
+  };
+});
 vi.mock("../state/threadWorkspace", () => ({
   openThreadWorkspaceDialog: () => recordEffect("move-workspace"),
   canMoveThreadWorkspace: ({ environmentId }: { environmentId: string }) =>

@@ -428,7 +428,6 @@ export function SavedBackendListRow({
           desktopAppUpdate={supportsDesktopAppUpdate(environment.serverConfig)}
           targetVersion={versionMismatch.clientVersion}
           label={serverUpdateState.status === "failed" ? gt`Retry update` : gt`Update`}
-          appearance="icon"
         />
       ) : null}
       <span className="group/pin inline-flex">

@@ -27,7 +27,8 @@ import { newThreadId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { threadEnvironment } from "../../state/threads";
-import { waitForThreadShell } from "../../state/entities";
+import { workspaceChatStripId } from "@t3tools/client-runtime/state/workspace-chat-sessions";
+import { readThreadShells, waitForThreadShell } from "../../state/entities";
 import { openRevertConfirm } from "./ChatOverlayHosts";
 import { assetEnvironment } from "../../state/assets";
 import { readEnvironmentScope } from "../../state/session";
@@ -53,6 +54,8 @@ interface TimelineRewindInput {
   readonly promptRef: { current: string };
   readonly composerRef: ComposerHandleRef;
   readonly composerDraftTarget: ComposerThreadTarget;
+  /** The thread's own draft, not a queued message being edited in its place. */
+  readonly baseComposerDraftTarget: ComposerThreadTarget;
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
 }
 
@@ -79,6 +82,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     promptRef,
     composerRef,
     composerDraftTarget,
+    baseComposerDraftTarget,
     setThreadError,
   } = input;
   const navigate = useNavigate();
@@ -188,6 +192,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   const onForkFromRun = async (input: {
     readonly sourceThreadId: ThreadId;
     readonly runId: RunId;
+    readonly destination: "tab" | "thread";
   }) => {
     if (!activeThread || activeEnvironmentUnavailable) return;
     const sourcePathname = (router.state.resolvedLocation ?? router.state.location).pathname;
@@ -200,6 +205,9 @@ export function useTimelineRewind(input: TimelineRewindInput) {
         targetThreadId,
         runId: input.runId,
         title: m(msg`${{ title: activeThread.title }} fork`),
+        contextMode: "without_tool_results",
+        destination: input.destination,
+        chatGroupId: workspaceChatStripId(activeThread, readThreadShells()),
       },
     });
     if (result._tag === "Failure") {
@@ -226,6 +234,8 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     }
     // The source is the chat on screen; latestLocation also holds a pending navigation away from it.
     if (router.latestLocation.pathname !== sourcePathname) return;
+    // The unsent message travels with the fork; it is what the user forked to send.
+    useComposerDraftStore.getState().moveComposerContent(baseComposerDraftTarget, targetThreadRef);
     await navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(targetThreadRef),

@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
 import * as Option from "effect/Option";
 import type { VcsListRefsInput, VcsRef } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -44,6 +43,7 @@ const resources = vi.hoisted(() => ({
         root: string,
       ) => Atom.Atom<AsyncResult.AsyncResult<ProjectReadFileResult, never>>
     >(),
+  pickedEnvironmentId: null as EnvironmentId | null,
   refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
   links: new Map<EnvironmentId, ReadonlyMap<EnvironmentId, string>>(),
 }));
@@ -53,27 +53,14 @@ vi.mock(import("../../state/peerLinks"), async (original) => ({
   useLinkedEnvironments: (environmentId: EnvironmentId | null) =>
     (environmentId && resources.links.get(environmentId)) || new Map(),
 }));
-vi.mock("../../hooks/useLoadBalancedEnvironment", () => ({
-  useLoadBalancedEnvironment: (
-    ids: readonly EnvironmentId[],
-    weights: Readonly<Record<string, number>>,
-  ) => ({
+// Fork: Auto placement replaces upstream's load-balanced environment hook.
+vi.mock("../../fork/autoPlacement/useAutoPlacement", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../fork/autoPlacement/useAutoPlacement")>()),
+  useAutoPlacement: (candidates: ReadonlyArray<{ readonly environmentId: EnvironmentId }>) => ({
     pending: false,
     failed: false,
-    environmentId: chooseLoadBalancedEnvironment(
-      ids.map((environmentId) => ({
-        environmentId,
-        weight: weights[environmentId] ?? 50,
-        resources: {
-          sampledAt: 100_000,
-          cpuUtilization: 0.2,
-          cpuCount: 8,
-          availableMemoryBytes: 8000,
-          totalMemoryBytes: 16000,
-        },
-      })),
-      100_000,
-    ),
+    environmentId: resources.pickedEnvironmentId ?? candidates[0]?.environmentId ?? null,
+    lastChosen: null,
     refresh: () => {},
     refreshSelection: resources.refreshSelection,
   }),
@@ -176,6 +163,7 @@ function setup() {
   resources.projects = [];
   resources.projectListeners.clear();
   resources.links.clear();
+  resources.pickedEnvironmentId = null;
   const a = EnvironmentId.make("machine-a");
   const b = EnvironmentId.make("machine-b");
   const draftId = DraftId.make("fresh-routing-draft");
@@ -239,13 +227,13 @@ function setup() {
       ]),
     ),
     providersByEnvironment: new Map([a, b].map((id) => [id, [provider]])),
-    loadBalancingSettings: { loadBalancingWeights: {} },
     referencedThreadContexts: [],
     activeProviderInstanceId: provider.instanceId,
     selectedProvider: provider.driver,
     composerHasAttachments: false,
     activeProjectKey: "project",
     activeProjectIsScratch: false,
+    activeProject: null,
     projectGroupingSettings: DEFAULT_UNIFIED_SETTINGS,
     sendInFlightRef: { current: false },
   };
@@ -265,10 +253,9 @@ function withOfflineMachine(
 
 it("moves an automatic draft off the preferred machine when it goes offline", async () => {
   const { a, b, draftId, input, store } = setup();
-  const preferred = { ...input, loadBalancingSettings: { loadBalancingWeights: { [a]: 100 } } };
-  await using screen = await render(<Harness input={preferred} />);
+  await using screen = await render(<Harness input={input} />);
   expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
-  await screen.rerender(<Harness input={withOfflineMachine(preferred, a)} />);
+  await screen.rerender(<Harness input={withOfflineMachine(input, a)} />);
   expect(store.getDraftSession(draftId)).toMatchObject({
     environmentId: b,
     environmentSelection: "auto",
@@ -353,12 +340,8 @@ it.each([
     await screen.getByRole("button", { name: "Send" }).click();
     expect(prepared).not.toHaveBeenCalled();
     if (picked) await act(async () => store.setDraftThreadContext(draftId, { branch: picked }));
-    await screen.rerender(
-      <Harness
-        input={{ ...props, loadBalancingSettings: { loadBalancingWeights: { [a]: 100 } } }}
-        onPrepared={prepared}
-      />,
-    );
+    resources.pickedEnvironmentId = a;
+    await screen.rerender(<Harness input={{ ...props }} onPrepared={prepared} />);
     await act(async () =>
       appAtomRegistry.set(
         page,
@@ -716,11 +699,11 @@ it("keeps a remote base the user picked when Auto balance moves the draft to ano
     environmentSelection: "auto",
     loadBalancedEnvironmentId: null,
   });
+  resources.pickedEnvironmentId = b;
   await using screen = await render(
     <Harness
       input={{
         ...input,
-        loadBalancingSettings: { loadBalancingWeights: { [b]: 100 } },
         draftThread: store.getDraftSession(draftId),
       }}
     />,

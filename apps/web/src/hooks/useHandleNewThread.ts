@@ -14,13 +14,14 @@ import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import {
   composerDraftHasUserContent,
   markPromotedDraftThreadByRef,
-  type DraftId,
+  DraftId,
   type DraftThreadEnvMode,
   type DraftThreadState,
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { hasPendingKeys } from "../components/chat/pendingKeys";
 import { newDraftId, newThreadId } from "../lib/utils";
+import { setChatTabOrigin } from "../components/chat/chatTabOrigins";
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -76,15 +77,36 @@ export function readLastUsedProjectKey(): string | null {
 interface NewThreadWorkspaceOptions {
   branch?: string | null;
   worktreePath?: string | null;
+  chatGroupId?: ThreadId | undefined;
   envMode?: DraftThreadEnvMode;
   startFromOrigin?: boolean;
   workspaceExplicit?: boolean;
 }
 
-function pickExplicitWorkspaceOptions(options: NewThreadWorkspaceOptions | undefined) {
+// A caller opening a tab passes the strip's `chatGroupId`, even when it is
+// undefined. Every other new thread starts its own tab strip, keyed by its own
+// id, so it never joins unrelated chats that share its checkout.
+function newThreadChatGroupId(options: NewThreadWorkspaceOptions | undefined, threadId: ThreadId) {
+  return options && "chatGroupId" in options ? options.chatGroupId : threadId;
+}
+
+// An empty new-tab draft belongs to the strip it was opened from. A plain new
+// thread must not reuse it as is, or its first send joins that strip.
+function draftLeavesItsTabStrip(
+  options: NewThreadWorkspaceOptions | undefined,
+  draft: Pick<DraftThreadState, "chatGroupId" | "threadId">,
+) {
+  return !(options && "chatGroupId" in options) && draft.chatGroupId !== draft.threadId;
+}
+
+function pickExplicitWorkspaceOptions(
+  options: NewThreadWorkspaceOptions | undefined,
+  threadId: ThreadId,
+) {
   return {
     ...(options?.branch !== undefined ? { branch: options.branch } : {}),
     ...(options?.worktreePath !== undefined ? { worktreePath: options.worktreePath } : {}),
+    chatGroupId: newThreadChatGroupId(options, threadId),
     ...(options?.envMode !== undefined ? { envMode: options.envMode } : {}),
     ...(options?.startFromOrigin !== undefined ? { startFromOrigin: options.startFromOrigin } : {}),
     ...(options?.envMode !== undefined || options?.startFromOrigin !== undefined
@@ -110,6 +132,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     options?: {
       branch?: string | null;
       worktreePath?: string | null;
+      chatGroupId?: ThreadId | undefined;
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
       replace?: boolean;
@@ -277,7 +300,54 @@ export function createNewThreadHandler(router: AnyRouter) {
     const hasEnvModeOption = options?.envMode !== undefined;
     const hasStartFromOriginOption = options?.startFromOrigin !== undefined;
     const group = options?.group;
-    const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey, group?.id);
+    const isOpeningTabDraft =
+      options !== undefined && "chatGroupId" in options && options.chatGroupId !== undefined;
+    if (isOpeningTabDraft) {
+      const targetChatGroupId = options.chatGroupId!;
+      const existingEmptyTabDraft = Object.entries(
+        useComposerDraftStore.getState().draftThreadsByThreadKey,
+      ).find(
+        ([draftKey, session]) =>
+          session.promotedTo == null &&
+          session.environmentId === projectRef.environmentId &&
+          session.chatGroupId === targetChatGroupId &&
+          session.chatGroupId !== session.threadId &&
+          !composerDraftHasUserContent(getComposerDraft(DraftId.make(draftKey))),
+      );
+      if (existingEmptyTabDraft) {
+        const [existingDraftKey, existingSession] = existingEmptyTabDraft;
+        const existingDraftId = DraftId.make(existingDraftKey);
+        return (async () => {
+          const isAlreadyOpen =
+            currentRouteTarget?.kind === "draft" && currentRouteTarget.draftId === existingDraftId;
+          const workspaceContext = pickExplicitWorkspaceOptions(options, existingSession.threadId);
+          setDraftThreadContext(existingDraftId, {
+            ...workspaceContext,
+            ...(!isAlreadyOpen ? { runtimeMode: defaultRuntimeMode } : {}),
+            ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
+          });
+          if (!hasExplicitComposerModelSelection(getComposerDraft(existingDraftId))) {
+            applyStickyState(existingDraftId);
+            const modelSelectionOverride = resolveModelSelectionOverride(existingDraftId);
+            if (modelSelectionOverride) {
+              setModelSelection(existingDraftId, modelSelectionOverride, { replaceOptions: true });
+            }
+          }
+          seedPrompt(existingDraftId);
+          const opened = { draftId: existingDraftId, threadId: existingSession.threadId };
+          if (isAlreadyOpen) return opened;
+          await router.navigate({
+            to: "/draft/$draftId",
+            params: { draftId: existingDraftId },
+            replace: options?.replace ?? false,
+          });
+          return opened;
+        })();
+      }
+    }
+    const storedDraftThread = isOpeningTabDraft
+      ? null
+      : getDraftSessionByLogicalProjectKey(logicalProjectKey, group?.id);
     const storedDraftThreadRef = storedDraftThread
       ? scopeThreadRef(storedDraftThread.environmentId, storedDraftThread.threadId)
       : null;
@@ -310,13 +380,15 @@ export function createNewThreadHandler(router: AnyRouter) {
         let workspaceContext: NewThreadWorkspaceOptions | null = null;
         let applyProjectFile: ((draftId: DraftId) => void) | null = null;
         if (hasExplicitWorkspaceOption) {
-          workspaceContext = pickExplicitWorkspaceOptions(options);
-        } else if (!isDraftAlreadyOpen) {
+          workspaceContext = pickExplicitWorkspaceOptions(options, emptyStoredDraftThread.threadId);
+        } else if (!isDraftAlreadyOpen || draftLeavesItsTabStrip(options, emptyStoredDraftThread)) {
           const defaultEnvMode = resolveDefaultEnvMode();
           applyProjectFile = defaultEnvMode.applyProjectFile;
+          setChatTabOrigin(emptyStoredDraftThread.draftId, null);
           workspaceContext = {
             branch: null,
             worktreePath: null,
+            chatGroupId: emptyStoredDraftThread.threadId,
             envMode: defaultEnvMode.envMode,
             startFromOrigin: startFromOriginFor(defaultEnvMode.envMode),
             workspaceExplicit: false,
@@ -380,12 +452,14 @@ export function createNewThreadHandler(router: AnyRouter) {
     }
 
     if (
+      !isOpeningTabDraft &&
       latestActiveDraftThread &&
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
       // An open group draft stays that group's draft; an ordinary draft does not become one.
       latestActiveDraftThread.group?.id === group?.id &&
       latestActiveDraftThread.promotedTo == null &&
+      !draftLeavesItsTabStrip(options, latestActiveDraftThread) &&
       !hasContent(currentRouteTarget.draftId)
     ) {
       if (
@@ -394,14 +468,17 @@ export function createNewThreadHandler(router: AnyRouter) {
         hasEnvModeOption ||
         hasStartFromOriginOption
       ) {
-        setDraftThreadContext(currentRouteTarget.draftId, pickExplicitWorkspaceOptions(options));
+        setDraftThreadContext(
+          currentRouteTarget.draftId,
+          pickExplicitWorkspaceOptions(options, latestActiveDraftThread.threadId),
+        );
       }
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, currentRouteTarget.draftId, {
         threadId: latestActiveDraftThread.threadId,
         createdAt: latestActiveDraftThread.createdAt,
         runtimeMode: latestActiveDraftThread.runtimeMode,
         interactionMode: latestActiveDraftThread.interactionMode,
-        ...pickExplicitWorkspaceOptions(options),
+        ...pickExplicitWorkspaceOptions(options, latestActiveDraftThread.threadId),
       });
       seedPrompt(currentRouteTarget.draftId);
       return Promise.resolve({
@@ -421,6 +498,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         createdAt,
         branch: options?.branch ?? null,
         worktreePath: options?.worktreePath ?? null,
+        chatGroupId: newThreadChatGroupId(options, threadId),
         envMode: initialEnvMode,
         startFromOrigin: options?.startFromOrigin ?? startFromOriginFor(initialEnvMode),
         ...(options?.envMode !== undefined || options?.startFromOrigin !== undefined

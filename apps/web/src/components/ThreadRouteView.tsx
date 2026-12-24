@@ -1,12 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
-import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  parseScopedThreadKey,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   threadErrorText,
   type ThreadSyncError,
   visibilityParentKey,
 } from "@t3tools/client-runtime/state/threads";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import { isChatTabDraft } from "@t3tools/shared/chatStrip";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
@@ -23,9 +28,10 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { isElectron } from "../env";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
-import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
+import { readThreadShells, useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
 import { environmentUnreachableAtom } from "../state/presentation";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { getLatestThreadForProject } from "@t3tools/client-runtime/state/thread-sort";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, threadFamilies, useEnvironmentThread } from "../state/threads";
 import {
@@ -100,6 +106,26 @@ export function ThreadRouteView({
   const draftRedirect = useComposerDraftStore((store) =>
     draftId === null ? null : store.getPromotedDraftRedirect(draftId),
   );
+  // Where a closed draft lived, so closing it returns to that project rather than starting a draft
+  // in whichever project was most recently active.
+  const [closedDraftScope, setClosedDraftScope] = useState<{
+    readonly draftId: string;
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  } | null>(null);
+  if (
+    draftId !== null &&
+    draftSession &&
+    (closedDraftScope?.draftId !== draftId ||
+      closedDraftScope.environmentId !== draftSession.environmentId ||
+      closedDraftScope.projectId !== draftSession.projectId)
+  ) {
+    setClosedDraftScope({
+      draftId,
+      environmentId: draftSession.environmentId,
+      projectId: draftSession.projectId,
+    });
+  }
   const serverThreadRef = target.kind === "server" ? target.threadRef : null;
   const serverThreadShell = useQuietThreadShell(serverThreadRef);
   // One view per thread: its own window has the chat, so this one offers the way back.
@@ -143,7 +169,18 @@ export function ThreadRouteView({
     unlistedThreadRef?.environmentId ?? null,
     unlistedThreadRef?.threadId ?? null,
   );
-  useOpenThreadFamily(serverThreadRef, bootstrapComplete && unlistedThreadRef !== null);
+  // Fork: the list leaves older settled threads out, and with them tabs of a settled strip whose
+  // open tab is listed, so a settled thread and a new tab of a strip bring in the whole strip.
+  useOpenThreadFamily(
+    serverThreadRef,
+    bootstrapComplete &&
+      (unlistedThreadRef !== null || serverThreadShell?.settledOverride === "settled"),
+  );
+  const draftStripRef =
+    draftSession?.chatGroupId !== undefined && isChatTabDraft(draftSession)
+      ? scopeThreadRef(draftSession.environmentId, draftSession.chatGroupId)
+      : null;
+  useOpenThreadFamily(draftStripRef, draftStripRef !== null);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const unlistedThread = Option.getOrNull(Option.map(unlistedThreadDetail.data, (p) => p.thread));
   const unlistedParentKey =
@@ -247,7 +284,27 @@ export function ThreadRouteView({
         />
       );
     } else {
-      redirect = <Navigate to="/" replace />;
+      const fallback =
+        closedDraftScope?.draftId === target.draftId
+          ? getLatestThreadForProject(
+              readThreadShells().filter(
+                (thread) =>
+                  thread.environmentId === closedDraftScope.environmentId &&
+                  thread.deletedAt === null,
+              ),
+              closedDraftScope.projectId,
+              "updated_at",
+            )
+          : null;
+      redirect = fallback ? (
+        <Navigate
+          to="/$environmentId/$threadId"
+          params={buildThreadRouteParams(scopeThreadRef(fallback.environmentId, fallback.id))}
+          replace
+        />
+      ) : (
+        <Navigate to="/" search={{ startDraft: false }} replace />
+      );
     }
   } else if (renderState === "unreachable") {
     view = <UnreachableEnvironmentState />;

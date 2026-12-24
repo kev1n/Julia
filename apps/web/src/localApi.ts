@@ -58,6 +58,8 @@ export function createLocalApi(): LocalApi {
         }
       },
     },
+    // Context menus render in the DOM on every surface, including desktop, so
+    // they match the app's design language instead of the OS menu.
     contextMenu: {
       show: async <T extends string>(
         items: readonly ContextMenuItem<T>[],
@@ -66,9 +68,6 @@ export function createLocalApi(): LocalApi {
         options?: { minWidth: number },
       ): Promise<T | null> => {
         const m = await getMessages();
-        if (window.desktopBridge && window.desktopBridge.getClientPlatform() !== "darwin") {
-          return window.desktopBridge.showContextMenu(items, position, source) as Promise<T | null>;
-        }
         return showContextMenuFallback(items, position, source, m, options?.minWidth);
       },
       close: async () => {
