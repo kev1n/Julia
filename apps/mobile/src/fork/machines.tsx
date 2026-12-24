@@ -16,10 +16,11 @@ import { EnvironmentMachineSymbol } from "../components/EnvironmentMachineSymbol
 import { environmentPresentations } from "../state/presentation";
 import { serverEnvironment } from "../state/server";
 import {
+  behindBy,
   MACHINES_POLL_MS,
   machineCard,
+  machineNote,
   machineSummary,
-  offlineText,
   type Meter,
 } from "../../../web/src/fork/machines/machineCards";
 
@@ -40,8 +41,12 @@ function useMachineCards(
   }, []);
   const machinesAtom = useMemo(
     () =>
-      Atom.make((get) =>
-        [...get(environmentPresentations.presentationsAtom)]
+      Atom.make((get) => {
+        const presentations = get(environmentPresentations.presentationsAtom);
+        const versions = [...presentations.values()].map(
+          ({ serverConfig }) => serverConfig?.environment.serverVersion,
+        );
+        return [...presentations]
           .filter(([id]) => selectedEnvironmentIds === null || selectedEnvironmentIds.has(id))
           .map(([environmentId, presentation]) => {
             const result = get(serverEnvironment.hostResources({ environmentId, input: {} }));
@@ -52,9 +57,10 @@ function useMachineCards(
               connected: presentation.connection.phase === "connected",
               resources: Option.getOrNull(AsyncResult.value(result)),
               failed: result._tag === "Failure",
+              behindMs: behindBy(presentation.serverConfig?.environment.serverVersion, versions),
             };
-          }),
-      ),
+          });
+      }),
     [selectedEnvironmentIds],
   );
   const machines = useAtomValue(machinesAtom);
@@ -141,38 +147,39 @@ export function MachinesSection(props: {
   const m = useMessages();
   return (
     <View className="gap-4">
-      {cards.map(({ environmentId, label, kind, card }) => (
-        <View
-          key={environmentId}
-          accessibilityLabel={label}
-          className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4"
-        >
-          <View className="flex-row items-center gap-3">
-            <EnvironmentMachineSymbol kind={kind} size={28} tintColorClassName="accent-icon" />
-            <View className="min-w-0 flex-1">
-              <Text className="text-base font-t3-medium text-foreground" numberOfLines={1}>
-                {label}
-              </Text>
-              {card.kind === "offline" ? (
-                <Text className="text-xs text-foreground-muted">
-                  {offlineText(card.lastSeenAt, now, m)}
+      {cards.map(({ environmentId, label, kind, card, behindMs }) => {
+        const note = machineNote(card, behindMs, now, m);
+        return (
+          <View
+            key={environmentId}
+            accessibilityLabel={label}
+            className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4"
+          >
+            <View className="flex-row items-center gap-3">
+              <EnvironmentMachineSymbol kind={kind} size={28} tintColorClassName="accent-icon" />
+              <View className="min-w-0 flex-1">
+                <Text className="text-base font-t3-medium text-foreground" numberOfLines={1}>
+                  {label}
                 </Text>
-              ) : null}
+                {note === null ? null : (
+                  <Text className="text-xs text-foreground-muted">{note}</Text>
+                )}
+              </View>
             </View>
+            {card.kind === "online" ? (
+              <View className="gap-3">
+                <MeterRow label="CPU" meter={card.cpu} />
+                <MeterRow label={gt({ context: "RAM usage meter" })`Memory`} meter={card.memory} />
+                <MeterRow label={gt({ context: "disk usage meter" })`Disk`} meter={card.disk} />
+              </View>
+            ) : card.kind === "loading" ? (
+              <Text className="text-xs text-foreground-muted">
+                <T>Reading host resources...</T>
+              </Text>
+            ) : null}
           </View>
-          {card.kind === "online" ? (
-            <View className="gap-3">
-              <MeterRow label="CPU" meter={card.cpu} />
-              <MeterRow label={gt({ context: "RAM usage meter" })`Memory`} meter={card.memory} />
-              <MeterRow label={gt({ context: "disk usage meter" })`Disk`} meter={card.disk} />
-            </View>
-          ) : card.kind === "loading" ? (
-            <Text className="text-xs text-foreground-muted">
-              <T>Reading host resources...</T>
-            </Text>
-          ) : null}
-        </View>
-      ))}
+        );
+      })}
     </View>
   );
 }

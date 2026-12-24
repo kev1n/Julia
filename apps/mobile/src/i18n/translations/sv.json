@@ -14439,5 +14439,6 @@
   "ab5f392a477e78d2": "Kasta utkast",
   "0acd6ee8b3fb042c": ["Skicka till ", ["name"]],
   "76861b6438d4d1da": ["Jag tar hand om det här: ", ["role"]],
-  "c093a3ccf8e5b2a6": "Ett svar kan inte innehålla en bild."
+  "c093a3ccf8e5b2a6": "Ett svar kan inte innehålla en bild.",
+  "35818e28367992c3": [["duration"], " efter den senaste versionen"]
 }

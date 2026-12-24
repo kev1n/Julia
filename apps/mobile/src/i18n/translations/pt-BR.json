@@ -14574,5 +14574,6 @@
   "ab5f392a477e78d2": "Descartar rascunho",
   "0acd6ee8b3fb042c": ["Enviar para ", ["name"]],
   "76861b6438d4d1da": ["Eu cuido disto: ", ["role"]],
-  "c093a3ccf8e5b2a6": "Uma resposta não pode levar uma imagem."
+  "c093a3ccf8e5b2a6": "Uma resposta não pode levar uma imagem.",
+  "35818e28367992c3": [["duration"], " atrás da versão mais recente"]
 }

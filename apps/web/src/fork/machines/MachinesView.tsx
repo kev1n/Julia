@@ -6,7 +6,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 
 import { EnvironmentMachineIcon } from "../../components/EnvironmentMachineIcon";
-import { offlineText, type Meter } from "./machineCards";
+import { machineNote, type Meter } from "./machineCards";
 import { useMachineCards } from "./useMachineCards";
 
 function MeterRow({ label, meter }: { readonly label: string; readonly meter: Meter | null }) {
@@ -41,36 +41,35 @@ export function MachinesView({
   const m = useMessages();
   return (
     <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-      {cards.map(({ environmentId, label, kind, card }) => (
-        <section
-          key={environmentId}
-          aria-label={label}
-          className="flex flex-col gap-3 rounded-lg border border-border/60 p-4"
-        >
-          <header className="flex items-center gap-3">
-            <EnvironmentMachineIcon kind={kind} aria-hidden className="h-10 w-14" />
-            <div className="min-w-0">
-              <h2 className="truncate text-sm font-medium text-foreground">{label}</h2>
-              {card.kind === "offline" ? (
-                <p className="text-xs text-muted-foreground">
-                  {offlineText(card.lastSeenAt, now, m)}
-                </p>
-              ) : null}
-            </div>
-          </header>
-          {card.kind === "online" ? (
-            <div className="flex flex-col gap-2">
-              <MeterRow label="CPU" meter={card.cpu} />
-              <MeterRow label={gt({ context: "RAM usage meter" })`Memory`} meter={card.memory} />
-              <MeterRow label={gt({ context: "disk usage meter" })`Disk`} meter={card.disk} />
-            </div>
-          ) : card.kind === "loading" ? (
-            <p className="text-xs text-muted-foreground">
-              <T>Reading host resources...</T>
-            </p>
-          ) : null}
-        </section>
-      ))}
+      {cards.map(({ environmentId, label, kind, card, behindMs }) => {
+        const note = machineNote(card, behindMs, now, m);
+        return (
+          <section
+            key={environmentId}
+            aria-label={label}
+            className="flex flex-col gap-3 rounded-lg border border-border/60 p-4"
+          >
+            <header className="flex items-center gap-3">
+              <EnvironmentMachineIcon kind={kind} aria-hidden className="h-10 w-14" />
+              <div className="min-w-0">
+                <h2 className="truncate text-sm font-medium text-foreground">{label}</h2>
+                {note === null ? null : <p className="text-xs text-muted-foreground">{note}</p>}
+              </div>
+            </header>
+            {card.kind === "online" ? (
+              <div className="flex flex-col gap-2">
+                <MeterRow label="CPU" meter={card.cpu} />
+                <MeterRow label={gt({ context: "RAM usage meter" })`Memory`} meter={card.memory} />
+                <MeterRow label={gt({ context: "disk usage meter" })`Disk`} meter={card.disk} />
+              </div>
+            ) : card.kind === "loading" ? (
+              <p className="text-xs text-muted-foreground">
+                <T>Reading host resources...</T>
+              </p>
+            ) : null}
+          </section>
+        );
+      })}
     </div>
   );
 }

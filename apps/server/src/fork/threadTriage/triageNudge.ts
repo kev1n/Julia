@@ -23,14 +23,6 @@ import { forkParked } from "../../serverActivation.ts";
 export const TRIAGE_NUDGE_TEXT =
   "Catalog this thread now with `t3_thread_triage` (urgency, importance, stage).";
 
-/** Not archived, deleted, settled (or about to be) or snoozed: a message wakes nothing parked. */
-export const isOpenThread = (thread: OrchestrationV2AppThread) =>
-  thread.archivedAt === null &&
-  thread.deletedAt === null &&
-  thread.settledOverride !== "settled" &&
-  thread.settleAfterRunId == null &&
-  thread.snoozedUntil == null;
-
 /**
  * Only a thread the user started in the app, listed on its own, still open and
  * never asked before. A thread a scheduled task started (its first message
@@ -51,7 +43,11 @@ export function needsTriageNudge(
     thread.delegatedFrom === undefined &&
     thread.linkOrigin === undefined &&
     thread.workflowRun === undefined &&
-    isOpenThread(thread) &&
+    thread.archivedAt === null &&
+    thread.deletedAt === null &&
+    thread.settledOverride !== "settled" &&
+    thread.settleAfterRunId == null &&
+    thread.snoozedUntil == null &&
     thread.triage == null &&
     thread.triageNudgedAt == null &&
     messages.first?.scheduledTaskId === undefined &&
@@ -59,9 +55,9 @@ export function needsTriageNudge(
   );
 }
 
-type RunUpdate = Extract<OrchestrationV2DomainEvent, { readonly type: "run.updated" }>;
-
-export const nudge = Effect.fn("fork.threadTriage.nudge")(function* (event: RunUpdate) {
+export const nudge = Effect.fn("fork.threadTriage.nudge")(function* (
+  event: Extract<OrchestrationV2DomainEvent, { readonly type: "run.updated" }>,
+) {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const threadId = event.payload.threadId;
   const shell = yield* threads.getThreadShell(threadId);
@@ -104,34 +100,29 @@ export const nudge = Effect.fn("fork.threadTriage.nudge")(function* (event: RunU
   });
 });
 
-/** Runs `ask` after each run that completes; `name` marks its log lines. */
-export const afterCompletedRuns = <E, R>(
-  name: string,
-  ask: (event: RunUpdate) => Effect.Effect<void, E, R>,
-) =>
-  Layer.effectDiscard(
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      yield* forkParked(
-        orchestrator.streamDomainEvents.pipe(
-          // A failed subscription resubscribes, as KeepAwake's does.
-          Stream.tapCause((cause) =>
-            Effect.logWarning(`fork.thread-triage.${name}-stream-failed`, { cause }),
-          ),
-          Stream.retry(KeepAwake.backoff),
-          Stream.runForEach((event) =>
-            event.type === "run.updated" && event.payload.status === "completed"
-              ? ask(event).pipe(
-                  Effect.catchCause((cause) =>
-                    Effect.logWarning(`fork.thread-triage.${name}-failed`, { cause }),
-                  ),
-                )
-              : Effect.void,
-          ),
-          Effect.ignore,
+export const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    yield* forkParked(
+      orchestrator.streamDomainEvents.pipe(
+        // A failed subscription resubscribes, as KeepAwake's does.
+        Stream.tapCause((cause) =>
+          Effect.logWarning("fork.thread-triage.nudge-stream-failed", { cause }),
         ),
-      );
-    }),
-  );
-
-export const layer = afterCompletedRuns("nudge", nudge);
+        Stream.retry(KeepAwake.backoff),
+        Stream.runForEach((event) =>
+          event.type === "run.updated" && event.payload.status === "completed"
+            ? nudge(event).pipe(
+                Effect.provideService(ThreadManagement.ThreadManagementService, threads),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("fork.thread-triage.nudge-failed", { cause }),
+                ),
+              )
+            : Effect.void,
+        ),
+        Effect.ignore,
+      ),
+    );
+  }),
+);

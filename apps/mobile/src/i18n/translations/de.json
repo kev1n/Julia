@@ -14627,5 +14627,6 @@
   "ab5f392a477e78d2": "Entwurf verwerfen",
   "0acd6ee8b3fb042c": ["An ", ["name"], " senden"],
   "76861b6438d4d1da": ["Ich kümmere mich um: ", ["role"]],
-  "c093a3ccf8e5b2a6": "Eine Antwort kann kein Bild enthalten."
+  "c093a3ccf8e5b2a6": "Eine Antwort kann kein Bild enthalten.",
+  "35818e28367992c3": [["duration"], " hinter der neuesten Version"]
 }

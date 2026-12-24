@@ -147,7 +147,11 @@ and `totalDiskBytes` of the home volume (optional, so an older server shows disk
 While the tab is open and the window visible (phone: screen focused and app in front) the client
 asks each connected server again every 5 seconds, the server's own snapshot cache; otherwise it
 asks nothing. A machine whose connection is down, or whose server stops answering, shows
-`Offline · last seen 12m ago` from the newest snapshot time this client saw. The phone has the
+`Offline · last seen 12m ago` from the newest snapshot time this client saw. A machine whose build
+is three days older than the newest one on any paired machine shows `3d 4h behind the newest version`
+(the build time is in the version). That is a reason to look, for example at something there that
+never stops running, a broken installer or a release without a Linux archive; nothing is forced. An
+offline machine shows only that it is offline, since it cannot update. The phone has the
 same tab on its Usage screen, drawn from the same `machineCards.ts`.
 
 Wherever a machine is picked, each machine also shows those numbers on one line
@@ -590,7 +594,7 @@ When the next run is already live, as when a wake-up follows at once, an end lea
 that run. It only stores what its closing line asks, if the user has typed nothing since it ended.
 
 The asks are stored with the catalog (`needs`, each a kind and a sentence, both plain text) and stay
-until the user writes: a prompt the user typed (as `threadLength.ts` counts them) clears them when
+until the user writes: a prompt the user typed (not `/compact` or Resume) clears them when
 it starts a run, or at the end of the run it was sent into. A run started by a wake-up, a helper's
 result, a pull request watch, a schedule or another agent keeps them: the thread is in Doing, where
 the lists show no ask, and shows it again if that run ends without a closing line. A closing line
@@ -607,14 +611,6 @@ event, stored in the thread's JSON (no migration) without counting as activity, 
 app (web, desktop or phone; top level, not delegated, not from a scheduled task, not settled or
 snoozed) still uncataloged, the server records that it asked (`triageNudgedAt`) and queues one short
 message asking the agent to catalog it, once per thread.
-
-Long threads go wrong more often, so at every 25th prompt the user typed in one the server queues a
-message asking the agent to split it into a new thread per open outcome (`threadLength.ts`). It
-numbers the prompts from the web, desktop and phone apps, not scheduled ones, `/compact` or Resume,
-and asks when the run that answered a multiple of 25 completes, whoever created the thread; never in
-a subagent, delegated or side thread, one a scheduled task started, or one that is settled, archived
-or snoozed. A thread that is long already is asked at its next multiple. The message's id carries
-the multiple, so each is asked once.
 
 The open threads (not Pins, Working, Snoozed or Settled) list by stage, Waiting on you, Doing,
 Shipping, Done, Uncataloged, then Waiting (below Uncataloged: owner decision, 2026-12-18), each

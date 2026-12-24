@@ -15706,5 +15706,6 @@
   "ab5f392a477e78d2": "Odrzuć szkic",
   "0acd6ee8b3fb042c": ["Wyślij do ", ["name"]],
   "76861b6438d4d1da": ["Zajmuję się tym: ", ["role"]],
-  "c093a3ccf8e5b2a6": "Odpowiedź nie może zawierać obrazu."
+  "c093a3ccf8e5b2a6": "Odpowiedź nie może zawierać obrazu.",
+  "35818e28367992c3": [["duration"], " za najnowszą wersją"]
 }

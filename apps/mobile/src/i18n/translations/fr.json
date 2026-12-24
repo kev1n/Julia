@@ -14635,5 +14635,6 @@
   "ab5f392a477e78d2": "Abandonner le brouillon",
   "0acd6ee8b3fb042c": ["Envoyer à ", ["name"]],
   "76861b6438d4d1da": ["Je m’occupe de ceci : ", ["role"]],
-  "c093a3ccf8e5b2a6": "Une réponse ne peut pas contenir d’image."
+  "c093a3ccf8e5b2a6": "Une réponse ne peut pas contenir d’image.",
+  "35818e28367992c3": [["duration"], " de retard sur la dernière version"]
 }

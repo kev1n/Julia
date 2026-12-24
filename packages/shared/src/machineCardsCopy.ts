@@ -24,6 +24,21 @@ export function offlineText(lastSeenAt: number | null, now: number, resolve: M =
 }
 
 /**
+ * The line under a machine's name, if it needs one: that it is offline, or else
+ * `3d 4h behind the newest version`. An offline machine cannot update, so it shows only the first.
+ */
+export function machineNote(
+  card: MachineSummaryCard,
+  behindMs: number | null,
+  now: number,
+  resolve: M = mSource,
+): string | null {
+  if (card.kind === "offline") return offlineText(card.lastSeenAt ?? null, now, resolve);
+  if (behindMs === null) return null;
+  return resolve(msg`${{ duration: formatDuration(behindMs, resolve) }} behind the newest version`);
+}
+
+/**
  * One machine on one line, for the places a machine is picked (the composer's
  * machine menu, the phone's environment picker):
  * `CPU 8% · Mem 9.6/16 GB · Disk 107/245 GB`. A reading the server does not
