@@ -8,6 +8,7 @@ function shared() {
   const onWay = new Set<string>();
   const store = (): AskDraftStore => ({
     drafts,
+    read: () => drafts,
     update: (change) => {
       drafts = change(drafts);
     },

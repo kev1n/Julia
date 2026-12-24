@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { isAnswerable, speakerOf } from "@t3tools/client-runtime/state/asks";
+import type { NeedQueue } from "@t3tools/client-runtime/state/need-queue";
 import type { Need } from "@t3tools/client-runtime/state/needs-you";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -21,7 +23,6 @@ import { AskBox, type AskBoxHandle, AskQuestion, Exchange } from "./AskChat";
 import { openCaptainDialog } from "./captainActions";
 import { CaptainPortrait } from "./CaptainPortrait";
 import { needText, outsideAsksAtom, useCaptains } from "./captainsState";
-import { isAnswerable, speakerOf } from "./useAsk";
 import { useNeedQueue } from "./useNeedQueue";
 
 function NothingWaits() {
@@ -102,7 +103,7 @@ function AllNeeds({ needs, onPick }: { needs: ReadonlyArray<Need>; onPick: (need
 const LANE_CLASS = "mx-auto w-full max-w-(--chat-content-max-width)";
 
 /** One question after what was answered before it, and the message box that answers it. */
-function CurrentNeed({ queue }: { queue: ReturnType<typeof useNeedQueue> }) {
+function CurrentNeed({ queue }: { queue: NeedQueue }) {
   const gt = useGT();
   const navigate = useNavigate();
   const field = useRef<AskBoxHandle>(null);

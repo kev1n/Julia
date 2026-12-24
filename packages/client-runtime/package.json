@@ -552,6 +552,14 @@
       "types": "./src/state/captains.ts",
       "default": "./src/state/captains.ts"
     },
+    "./state/asks": {
+      "types": "./src/state/asks.ts",
+      "default": "./src/state/asks.ts"
+    },
+    "./state/need-queue": {
+      "types": "./src/state/needQueue.ts",
+      "default": "./src/state/needQueue.ts"
+    },
     "./state/ask-options": {
       "types": "./src/state/askOptions.ts",
       "default": "./src/state/askOptions.ts"

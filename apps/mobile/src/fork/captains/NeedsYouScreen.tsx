@@ -1,36 +1,165 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { useNavigation } from "@react-navigation/native";
+import { type Ask, isAnswerable, speakerOf } from "@t3tools/client-runtime/state/asks";
+import type { NeedQueue } from "@t3tools/client-runtime/state/need-queue";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { truncate } from "@t3tools/shared/String";
 import { T, useGT, useMessages } from "gt-react-native";
-import type { ReactNode } from "react";
-import { Platform, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { type ReactNode, useRef, useState } from "react";
+import {
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Platform,
+  type ScrollViewInstance,
+  View,
+} from "react-native";
+import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 
+import { useComposerBottomInset } from "../../components/ComposerSurface";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { needsYouAtom, needText, outsideAsksAtom } from "./captainsState";
-import { NeedChat, speakerOf } from "./NeedChat";
-import { Replied, Said, useReplyColor } from "./Texts";
-import { useAskDrafts } from "./useAskDrafts";
-import { type Answered, useNeedQueue } from "./useNeedQueue";
+import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { useOpenLinkedThread } from "../../features/threads/useOpenLinkedThread";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { useEnvironmentServerConfig } from "../../state/entities";
+import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
+import { AskBox } from "./AskBox";
+import { AskQuestion, useQuestionRoom } from "./AskQuestion";
+import { needText, outsideAsksAtom } from "./captainsState";
+import { Exchange } from "./Texts";
+import { useNeedQueue } from "./useNeedQueue";
 
 /** Android draws a menu title with "…" on one line, and wraps any other over as many as it takes. */
 const menuTitle = (text: string) => truncate(text, 60).replace(/\.{3}$/, "…");
 
-function AnsweredText({ by, question, answer }: Answered) {
-  const color = useReplyColor();
+/**
+ * Keeps the end of the chat in view, or the start of what "Tell me more" added, until the user
+ * scrolls. `place` names what is shown, so that the next question is not held where this one was.
+ */
+function useReadingPlace(place: string, told: boolean) {
+  const list = useRef<ScrollViewInstance>(null);
+  const askAt = useRef(0);
+  const toldAt = useRef(0);
+  const offset = useRef(0);
+  const height = useRef(0);
+  const movedAt = useRef<string | null>(null);
+  const settle = () => {
+    if (movedAt.current === place) return;
+    if (told) list.current?.scrollTo({ y: askAt.current + toldAt.current, animated: false });
+    else list.current?.scrollToEnd({ animated: false });
+  };
+  return {
+    scrollProps: {
+      ref: list,
+      scrollEventThrottle: 16,
+      onScrollBeginDrag: () => {
+        movedAt.current = place;
+      },
+      onScroll: ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+        offset.current = nativeEvent.contentOffset.y;
+      },
+      onContentSizeChange: settle,
+      // The keyboard takes its room from the top, so what stood above the box still does.
+      onLayout: ({ nativeEvent }: LayoutChangeEvent) => {
+        const lost = height.current - nativeEvent.layout.height;
+        height.current = nativeEvent.layout.height;
+        if (movedAt.current !== place) settle();
+        else list.current?.scrollTo({ y: Math.max(0, offset.current + lost), animated: false });
+      },
+    },
+    onAskLayout: ({ nativeEvent }: LayoutChangeEvent) => {
+      askAt.current = nativeEvent.layout.y;
+    },
+    onToldLayout: ({ nativeEvent }: LayoutChangeEvent) => {
+      toldAt.current = nativeEvent.layout.y;
+      settle();
+    },
+  };
+}
+
+/** An answer cannot carry a picture, so it goes to the message box of the chat that asks. */
+function usePasteIntoChat(chat: EnvironmentThreadShell | null) {
+  const gt = useGT();
+  const openThread = useOpenLinkedThread();
+  const { onNativePasteImages } = useComposerAttachmentActions({
+    draftKey: chat && scopedThreadKey(chat.environmentId, chat.id),
+    serverConfig: useEnvironmentServerConfig(chat?.environmentId ?? null),
+  });
+  return async (uris: ReadonlyArray<string>) => {
+    if (chat === null) return Dialog.alert(gt`An answer cannot carry a picture.`);
+    if (await onNativePasteImages(uris))
+      openThread({ environmentId: String(chat.environmentId), threadId: String(chat.id) });
+  };
+}
+
+function CurrentNeed(props: {
+  readonly queue: NeedQueue;
+  readonly ask: Ask;
+  readonly errors: ReactNode;
+}) {
+  const { ask, queue } = props;
+  const { box } = queue;
+  const [toldKey, setToldKey] = useState<string | null>(null);
+  const told = toldKey === ask.askKey;
+  const { scrollProps, onAskLayout, onToldLayout } = useReadingPlace(`${ask.askKey}:${told}`, told);
+  const keyboardOpen = useKeyboardState((keyboard) => keyboard.isVisible);
+  const bottomInset = useComposerBottomInset();
+  const pasteIntoChat = usePasteIntoChat(ask.chat);
+  const [boxHeight, setBoxHeight] = useState(0);
+  const room = useQuestionRoom(boxHeight);
+  if (box === null) return null;
   return (
-    <View className="gap-3.5">
-      <View className="pr-4">
-        <Said by={by} color={color}>
-          <Text selectable className="text-base text-foreground">
-            {question}
-          </Text>
-        </Said>
-      </View>
-      <Replied answer={answer} />
+    <View className="flex-1">
+      <ScreenScrollView
+        {...scrollProps}
+        className="flex-1"
+        contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
+        contentContainerStyle={{
+          flexGrow: 1,
+          justifyContent: "flex-end",
+          gap: 14,
+          paddingHorizontal: 16,
+          paddingVertical: 16,
+        }}
+      >
+        {props.errors}
+        <View className="grow" />
+        {queue.answered.map((answered) => (
+          <Exchange {...answered} key={answered.key} />
+        ))}
+        <View onLayout={onAskLayout}>
+          <AskQuestion
+            key={ask.askKey}
+            ask={ask}
+            box={box}
+            told={told}
+            onTell={() => setToldKey(ask.askKey)}
+            onToldLayout={onToldLayout}
+            room={isAnswerable(ask) ? room : undefined}
+            onPick={box.pick}
+            onSkip={queue.skip}
+            onDrop={queue.drop}
+            hasNext={queue.hasNext}
+          />
+        </View>
+      </ScreenScrollView>
+      {isAnswerable(ask) ? (
+        <AskBox
+          key={ask.askKey}
+          ask={ask}
+          box={box}
+          autoFocus={keyboardOpen}
+          bottomInset={keyboardOpen ? 0 : bottomInset}
+          onHeightChange={setBoxHeight}
+          onPasteImages={(uris) => void pasteIntoChat(uris)}
+        />
+      ) : null}
     </View>
   );
 }
@@ -46,19 +175,13 @@ function Quiet(props: { readonly title: ReactNode; readonly children?: ReactNode
 
 /**
  * Fork: everything that waits on the user, over all captains, threads and machines, as a chat: one
- * question at a time, and the next once it is answered or put off (FORK.md "Captains"). `captain` is
- * the key of the one whose chat it was opened from.
+ * question at a time, and the next once it is answered or put off (FORK.md "Captains").
  */
-export function NeedsYouScreen({
-  route,
-}: StaticScreenProps<{ readonly captain?: string } | undefined>) {
+export function NeedsYouScreen() {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
-  const needs = useAtomValue(needsYouAtom);
-  const queue = useNeedQueue(needs, route.params?.captain);
-  const drafts = useAskDrafts(needs);
-  const { current } = queue;
+  const queue = useNeedQueue();
   const failed = useAtomValue(outsideAsksAtom).flatMap(({ environmentId, sources }) =>
     sources.flatMap(({ id, label, error }) =>
       error ? [{ key: `${environmentId}:${id}`, label, error }] : [],
@@ -97,22 +220,8 @@ export function NeedsYouScreen({
         }
       />
       <ScreenContent surface="screen">
-        {current ? (
-          <NeedChat
-            need={current}
-            earlier={
-              <>
-                {errors}
-                <View className="grow" />
-                {queue.answered.map((answered) => (
-                  <AnsweredText {...answered} key={answered.key} />
-                ))}
-              </>
-            }
-            drafts={drafts}
-            onAnswered={(said) => queue.onAnswered(current, { by: speakerOf(current), ...said })}
-            onSkip={() => queue.onSkip(current)}
-          />
+        {queue.ask ? (
+          <CurrentNeed queue={queue} ask={queue.ask} errors={errors} />
         ) : queue.open.length > 0 ? (
           <Quiet title={<T>The rest waits</T>}>
             <Button label={gt`Go through them again`} onPress={queue.goAgain} />

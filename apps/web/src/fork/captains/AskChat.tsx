@@ -1,5 +1,10 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AskBox as AskBoxState } from "@t3tools/client-runtime/state/ask-drafts";
 import type { AskOption } from "@t3tools/client-runtime/state/ask-options";
+import type { Ask, Speaker } from "@t3tools/client-runtime/state/asks";
+import { shellKey } from "@t3tools/client-runtime/state/captains";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { XIcon } from "lucide-react";
 import {
@@ -13,6 +18,7 @@ import {
 } from "react";
 
 import ChatMarkdown from "../../components/ChatMarkdown";
+import { ChildApproval } from "../../components/chat/ChildThreadApprovals";
 import { ComposerPrimaryActions } from "../../components/chat/ComposerPrimaryActions";
 import {
   ComposerSurface,
@@ -24,10 +30,10 @@ import { toastManager } from "../../components/ui/toast";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { ACCENT_FILL, ACCENT_TEXT } from "./accent";
-import { sendToChat } from "./answerAsk";
+import { askAnswers } from "./answerAsk";
 import { CaptainPortrait } from "./CaptainPortrait";
-import type { Ask, Speaker } from "./useAsk";
 
 const BUBBLE_CLASS =
   "w-fit max-w-full min-w-0 rounded-2xl bg-message px-3.5 py-2.5 text-sm leading-relaxed";
@@ -107,12 +113,32 @@ export function Exchange(props: { by: Speaker; question: string; answer: string 
 /** A long answer is read from its start. */
 const startAtTop = (element: HTMLElement | null) => element?.scrollIntoView({ block: "start" });
 
+const refOf = (thread: EnvironmentThreadShell) => scopeThreadRef(thread.environmentId, thread.id);
+
+/** The way to the thread that asks, for what its own sentence does not say. */
+function OpenThread({ thread }: { thread: EnvironmentThreadShell }) {
+  const navigate = useNavigate();
+  return (
+    <InlineButton
+      tone="muted"
+      onClick={() =>
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(refOf(thread)),
+        })
+      }
+    >
+      <T>Open the chat</T>
+    </InlineButton>
+  );
+}
+
 /** The words for a question that is over go nowhere by themselves. */
 function OverChoices(props: { ask: Ask; box: AskBoxState; hasNext: boolean; onDrop: () => void }) {
   const gt = useGT();
   const { ask, box, onDrop } = props;
   const send = async (chat: NonNullable<Ask["chat"]>) => {
-    if (await box.pass((words) => sendToChat(chat, words))) onDrop();
+    if (await box.pass((words) => askAnswers.toChat(chat, words))) onDrop();
   };
   return (
     <div className="flex flex-wrap justify-end gap-x-4 gap-y-1 text-xs">
@@ -145,8 +171,11 @@ export function AskQuestion(props: {
   readonly hasNext: boolean;
   /** Set where the message box does not answer it now, but can. */
   readonly onOpen?: (() => void) | undefined;
+  /** The key of the captain in whose chat it stands. */
+  readonly here?: string;
 }) {
   const { ask, box } = props;
+  const { moreLink, thread } = ask;
   const [told, setTold] = useState(false);
   return (
     <div className="flex flex-col gap-4" data-testid="ask">
@@ -157,11 +186,27 @@ export function AskQuestion(props: {
         <div ref={startAtTop}>
           <Said by={ask.by}>
             <ChatMarkdown text={ask.more} cwd={undefined} className="text-sm" />
-            {ask.moreLink}
+            {moreLink ? (
+              <a
+                href={moreLink.url}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-2 inline-block text-xs text-muted-foreground underline hover:text-foreground"
+              >
+                {moreLink.label}
+              </a>
+            ) : null}
           </Said>
         </div>
       ) : null}
-      {ask.children}
+      {thread
+        ? ask.approvals.map((approval) => (
+            <ChildApproval
+              key={approval.requestId}
+              entry={{ thread: refOf(thread), title: thread.title, approval }}
+            />
+          ))
+        : null}
       {ask.options.length > 0 ? (
         <div className="flex flex-col items-end gap-1.5 ps-12 sm:ps-24">
           {ask.options.map((option) => (
@@ -194,7 +239,7 @@ export function AskQuestion(props: {
               <T>Tell me more</T>
             </InlineButton>
           ) : null}
-          {ask.aside}
+          {thread && shellKey(thread) !== props.here ? <OpenThread thread={thread} /> : null}
           <InlineButton tone="muted" disabled={box.sending} onClick={props.onSkip}>
             <T>Not now</T>
           </InlineButton>

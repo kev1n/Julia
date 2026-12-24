@@ -3,6 +3,7 @@
  * user's messages as accent bubbles, crew reports as single lines (FORK.md "Captains"). Which rows
  * there are is captainFeedRows.ts. Everything here leaves any other thread as it is.
  */
+import { isByPerson } from "@t3tools/client-runtime/state/captain-rows";
 import { answeredAsk, isCrewReport } from "@t3tools/client-runtime/state/crew-reports";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import type { Captain, EnvironmentId, RunId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
@@ -23,7 +24,7 @@ import type { NativeMarkdownTextStyle } from "../../native/SelectableMarkdownTex
 import { WorkingMark } from "./CaptainPortrait";
 import { useCaptainRecordOfChat } from "./captainsState";
 import { CrewEvents } from "./CrewEvents";
-import { BUBBLE_PADDING, Portrait, Replied, REPLY_INDENT, replyColorOf, Said } from "./Texts";
+import { BUBBLE_PADDING, Exchange, Portrait, REPLY_INDENT, replyColorOf, Said } from "./Texts";
 import { Typing } from "./Typing";
 
 /** The row's own margin on both sides, and room on the right that tells a reply from a message. */
@@ -98,7 +99,11 @@ const isReply = (row: Row) => row.type === "sent-message" || messageOf(row)?.rol
 /** The user's own words, not what an agent, a schedule or a guest sent in their place. */
 function isOwnMessage(row: Row): boolean {
   const message = messageOf(row);
-  return message?.role === "user" && resolveUserMessagePresentation(message).attribution === null;
+  return (
+    message?.role === "user" &&
+    isByPerson(message) &&
+    resolveUserMessagePresentation(message).attribution === null
+  );
 }
 
 /** What a row of a captain's chat is drawn with instead of the feed's own values. */
@@ -119,6 +124,9 @@ interface Reply {
   readonly rowId: string;
   /** Opens what is behind the reply; null for one of the texts that led to it. */
   readonly portrait: { readonly open: boolean; readonly onPress: () => void } | null;
+  /** False where the reply above or below shows it for both. */
+  readonly named: boolean;
+  readonly faced: boolean;
 }
 
 const ReplyContext = createContext<Reply | null>(null);
@@ -144,15 +152,21 @@ function CaptainReply(props: CaptainFeedRowProps & { readonly feed: CaptainFeed 
   const [actionsOpen, setActionsOpen] = useState(false);
   const work = row.type === "message" ? row.captainWork : undefined;
   const deferred = useDeferredWork({
-    fold: work,
+    fold: work && {
+      runId: work.runIds[0]!,
+      expanded: work.open,
+      deferredWorkItemIds: work.unloaded,
+    },
     environmentId: props.environmentId,
     threadId: props.threadId,
-    onToggle: props.onToggleWork,
+    onToggle: () => work?.runIds.forEach(props.onToggleWork),
   });
-  const open = work ? work.expanded : actionsOpen;
+  const open = work ? work.open : actionsOpen;
   const reply: Reply = {
     feed,
     rowId: row.id,
+    named: row.type !== "message" || row.unnamed !== true,
+    faced: row.type !== "message" || row.faceless !== true,
     portrait:
       work || row.terminalAssistant || row.type === "sent-message"
         ? { open, onPress: work ? deferred.toggle : () => setActionsOpen(!open) }
@@ -199,8 +213,8 @@ function dressed(props: CaptainFeedRowProps & { readonly feed: CaptainFeed }): R
   const answered = answeredAsk(message);
   if (answered)
     return (
-      <View className="mb-3">
-        <Replied {...answered} />
+      <View className="mb-3 px-1">
+        <Exchange by={feed.captain} {...answered} />
       </View>
     );
   return isOwnMessage(row) ? (
@@ -236,6 +250,13 @@ export function CaptainFeedRow(props: CaptainFeedRowProps) {
   return (
     <>
       {row.type === "message" && row.startsDay ? <Day at={row.createdAt} /> : null}
+      {row.type === "message"
+        ? row.answeredAbove?.map((answered) => (
+            <View key={answered.key} className="mb-3.5 px-1">
+              <Exchange {...answered} />
+            </View>
+          ))
+        : null}
       {dressed({ ...props, feed })}
     </>
   );
@@ -282,7 +303,8 @@ export function CaptainReplyBubble(props: {
         color={feed.replyColor}
         maxWidth={feed.bubbleWidth}
         wide={props.wide}
-        portrait={<ReplyPortrait reply={reply} />}
+        named={reply.named}
+        portrait={reply.faced ? <ReplyPortrait reply={reply} /> : <View />}
       >
         <ScopedVariables variables={feed.replyVariables}>
           <CollapsibleUserMessageBody

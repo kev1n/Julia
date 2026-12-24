@@ -19,6 +19,7 @@ import {
   providerSupportsSelection,
   usableInstances,
 } from "@t3tools/shared/accountChoice";
+import { LIMIT_FAILOVER_PROMPT } from "@t3tools/shared/automaticPrompts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- ids must be derived synchronously.
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
@@ -29,9 +30,6 @@ import { isForkableSourceRunStatus } from "../orchestration-v2/ThreadForkService
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { recordTakeover } from "./captains/crewMoves.ts";
 import { isClaudeDriver, isClaudeOnly } from "./claudeOnly.ts";
-
-const LIMIT_FAILOVER_PROMPT =
-  "Your previous turn stopped on a usage limit, so this conversation moved to another account. Continue where you left off.";
 
 /**
  * The first model in `selections` that can run now on an account other than

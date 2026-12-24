@@ -1,6 +1,8 @@
+import { RegistryContext } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { createMemoryHistory } from "@tanstack/react-router";
-import type { Need } from "@t3tools/client-runtime/state/needs-you";
 import {
+  MessageId,
   NodeId,
   RuntimeRequestId,
   ThreadId,
@@ -25,7 +27,9 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { forkAsks } from "./captainsState";
-import { needMemoryAtom, stillAsking } from "./needMemory";
+import type { MessagesTimelineRow } from "../../components/chat/MessagesTimeline.logic";
+import { CaptainAskProvider, CaptainBox, CaptainChatEnd, useAnsweredHere } from "./CaptainAsk";
+import { needStore } from "./useNeedQueue";
 import { captainsScene, OPS_ASKS } from "../../../test/captainsScene";
 import {
   answerRpc,
@@ -77,7 +81,7 @@ async function openNeedsYou({
   await expect.element(page.getByText(OPS_ASKS[0]).first()).toBeInTheDocument();
   // The tests of a file share one registry, which would keep the list of the test before.
   appAtomRegistry.refresh(forkAsks.outsideAsks({ environmentId: ENVIRONMENT_ID, input: {} }));
-  appAtomRegistry.refresh(needMemoryAtom);
+  appAtomRegistry.refresh(needStore.memory);
   const resources = stack.move();
   return { router, [Symbol.asyncDispose]: () => resources.disposeAsync() };
 }
@@ -288,7 +292,7 @@ it("repeats a thread's question as it was shown", async () => {
   await expect.element(chat.getByText("Has a question for you")).not.toBeInTheDocument();
 });
 
-it("opens the work behind a reply where tool calls are hidden", async () => {
+it("opens each reply's work, with what no person wrote, where tool calls are hidden", async () => {
   const threads = captainsScene().map((thread): FakeThread => {
     if (thread.id !== "ops") return thread;
     const [asked, ...rest] = thread.items;
@@ -300,9 +304,18 @@ it("opens the work behind a reply where tool calls are hidden", async () => {
       output: "",
       exitCode: 0,
     } as FakeThread["items"][number];
+    const told = {
+      ...asked!,
+      id: TurnItemId.make("told"),
+      messageId: MessageId.make("told"),
+      text: "From a script: the build is red.",
+      createdBy: "agent",
+      creationSource: "mcp",
+      inputIntent: "steer",
+    } as FakeThread["items"][number];
     return {
       ...thread,
-      items: [asked!, ran, ...rest].map((item, ordinal) => ({ ...item, ordinal })),
+      items: [asked!, told, ran, ...rest].map((item, ordinal) => ({ ...item, ordinal })),
     };
   });
   await using app = await openNeedsYou({ threads, settings: { toolCallVisibility: "zen" } });
@@ -310,8 +323,17 @@ it("opens the work behind a reply where tool calls are hidden", async () => {
     to: "/$environmentId/$threadId",
     params: { environmentId: ENVIRONMENT_ID, threadId: "ops" },
   });
-  await userEvent.click(page.getByRole("button", { name: "Show the work" }));
-  await expect.element(page.getByRole("button", { name: "Hide the work" })).toBeVisible();
+  const show = page.getByRole("button", { name: "Show the work" });
+  const told = page.getByText("From a script: the build is red.");
+  const report = page.getByTestId("crew-events");
+  await expect.element(show).toBeVisible();
+  expect([told.elements(), report.elements()]).toEqual([[], []]);
+  // Two replies in a row have one portrait. It opens the last one's work, and the other gets its own.
+  await userEvent.click(show);
+  await expect.element(report).toBeVisible();
+  expect(told.elements()).toEqual([]);
+  await userEvent.click(show);
+  await expect.element(told).toBeVisible();
   await expect.element(page.getByText(/SignUpForm\.tsx/).first()).toBeVisible();
 });
 
@@ -390,6 +412,54 @@ it("keeps the words for a question and those for its captain apart", async () =>
     ),
   );
   expect(answers).toHaveLength(1);
+});
+
+it("leaves the feed alone while the user types an answer", async () => {
+  using _answer = takeAnswers([]);
+  await using _app = await openNeedsYou();
+  let feeds = 0;
+  let reads = 0;
+  const rows = [
+    {
+      id: "said",
+      createdAt: "2026-01-05T12:00:00.000Z",
+      get kind() {
+        reads += 1;
+        return "thinking";
+      },
+    },
+  ] as unknown as ReadonlyArray<MessagesTimelineRow>;
+  function Feed() {
+    useAnsweredHere();
+    feeds += 1;
+    return null;
+  }
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("ops"));
+  await using chat = await render(
+    <RegistryContext value={appAtomRegistry}>
+      <CaptainAskProvider
+        threadRef={threadRef}
+        composerRef={{ current: null }}
+        draftTarget={threadRef}
+        composerEdits={false}
+        composerAsks={false}
+        asksPlainly={false}
+      >
+        <Feed />
+        <CaptainChatEnd rows={rows} />
+        <CaptainBox threadRef={threadRef} />
+      </CaptainAskProvider>
+    </RegistryContext>,
+  );
+  const box = chat.getByRole("textbox", { name: "Your answer" });
+  await expect.element(box).toBeVisible();
+  // Its own answers stand between the rows, so one has to be there.
+  await userEvent.type(box, "Yes{Enter}");
+  await expect.element(chat.getByTestId("ask").getByText(OPS_ASKS[1])).toBeVisible();
+  const before = [feeds, reads];
+  await userEvent.keyboard("Only after lunch");
+  await expect.element(box).toHaveValue("Only after lunch");
+  expect([feeds, reads]).toEqual(before);
 });
 
 it("takes the empty message box for a question that comes, and no box the user writes in", async () => {
@@ -556,16 +626,6 @@ it.each(["the captain's chat", "Needs you"])(
     });
   },
 );
-
-it("keeps a half-answered question from outside while its machine is away", () => {
-  const need = (key: string) =>
-    ({ type: "outside", key, environmentId: ENVIRONMENT_ID }) as unknown as Need;
-  const before = [need("written"), need("untouched")];
-  const begun = [{ needKey: "written" }];
-  expect(stillAsking(before, [], [], begun).map(({ key }) => key)).toEqual(["written"]);
-  // Back, and the question is gone.
-  expect(stillAsking(before, [], [{ environmentId: ENVIRONMENT_ID }], begun)).toEqual([]);
-});
 
 it("says what a captain looks after when nobody spoke yet", async () => {
   const threads = captainsScene().map((thread): FakeThread =>

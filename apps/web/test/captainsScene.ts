@@ -68,7 +68,7 @@ function sceneThread({ id, title, ago, items = [], shell, working }: Scene): Fak
           text: item.text,
           attachments: [],
           inputIntent: "turn_start",
-          createdBy: "user",
+          createdBy: item.from === "crew" ? "agent" : "user",
           creationSource: item.from === "crew" ? "server" : "web",
         };
   });

@@ -1,20 +1,13 @@
 import { useNavigation } from "@react-navigation/native";
 import type { Captain, ScopedThreadRef } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT } from "gt-react-native";
 import { Keyboard, Pressable, View } from "react-native";
 
 import type { AppBarAction } from "../../components/ui/AppBar.types";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { AskCount, CaptainPortrait, WorkingMark } from "./CaptainPortrait";
-import {
-  needsByCaptainAtom,
-  needText,
-  NO_NEEDS,
-  useCaptainOfChat,
-  useCaptainRecordOfChat,
-} from "./captainsState";
+import { CaptainPortrait, WorkingMark } from "./CaptainPortrait";
+import { useCaptainOfChat, useCaptainRecordOfChat } from "./captainsState";
 
 /** Fork: a captain's portrait and name in place of the thread's title and its menu. */
 export function CaptainTitle(props: {
@@ -73,48 +66,20 @@ export function useCaptainPlaceholder(ref: ScopedThreadRef | null): string | nul
   return name === undefined ? null : gt`Message ${{ name }}`;
 }
 
-const PILL_CLASS =
-  "mx-4 mb-2 min-h-[44px] max-w-full flex-row items-center gap-2 self-center rounded-full border border-border bg-card px-3.5 active:opacity-70";
-
-/**
- * Fork: above a captain's message box, how many asks wait and the first of them, else how much of
- * its crew is at work. Nothing in any other thread.
- */
+/** Fork: above a captain's message box, how much of its crew is at work. */
 export function CaptainPill({ threadRef }: { readonly threadRef: ScopedThreadRef | null }) {
   const gt = useGT();
-  const m = useMessages();
-  const navigation = useNavigation();
   const openCrew = useOpenCrew(threadRef);
-  const entry = useCaptainOfChat(threadRef);
-  const needs = useAtomValue(
-    needsByCaptainAtom,
-    (byCaptain) => (entry === null ? undefined : byCaptain.get(entry.key)) ?? NO_NEEDS,
-  );
-  if (entry === null) return null;
-  const first = needs[0];
-  if (first)
-    return (
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => {
-          Keyboard.dismiss();
-          navigation.navigate("NeedsYou", { captain: entry.key });
-        }}
-        className={PILL_CLASS}
-      >
-        <AskCount count={needs.length} />
-        <Text numberOfLines={1} className="shrink text-sm text-primary-text">
-          {needText(first, m)}
-        </Text>
-      </Pressable>
-    );
-  if (entry.runningCount === 0) return null;
+  const count = useCaptainOfChat(threadRef)?.runningCount ?? 0;
+  if (count === 0) return null;
   return (
-    <Pressable accessibilityRole="button" onPress={openCrew} className={PILL_CLASS}>
+    <Pressable
+      accessibilityRole="button"
+      onPress={openCrew}
+      className="mx-4 mb-2 min-h-[44px] max-w-full flex-row items-center gap-2 self-center rounded-full border border-border bg-card px-3.5 active:opacity-70"
+    >
       <WorkingMark />
-      <Text className="text-sm tabular-nums text-foreground">
-        {gt`${{ count: entry.runningCount }} running`}
-      </Text>
+      <Text className="text-sm tabular-nums text-foreground">{gt`${{ count }} running`}</Text>
       <SymbolView name="chevron.right" size={14} tintColorClassName="accent-foreground-muted" />
     </Pressable>
   );

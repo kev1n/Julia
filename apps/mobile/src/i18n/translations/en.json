@@ -14347,5 +14347,12 @@
   "17f925b37b929c9f": "Waits for your approval",
   "baa9c5f39dc08b57": [["page"], " could not be loaded."],
   "a8cc38d872948f7b": "None of your machines has this page.",
+  "12422917d3108dd9": ["Message ", ["name"], " instead"],
+  "cf492717bbb3298a": "This no longer waits for an answer.",
+  "5df4ae7aee07f400": "Next question",
+  "ab5f392a477e78d2": "Discard draft",
+  "0acd6ee8b3fb042c": ["Send to ", ["name"]],
+  "76861b6438d4d1da": ["I look after this: ", ["role"]],
+  "c093a3ccf8e5b2a6": "An answer cannot carry a picture.",
   "35818e28367992c3": [["duration"], " behind the newest version"]
 }

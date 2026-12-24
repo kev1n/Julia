@@ -2,16 +2,19 @@
 import {
   captainRows as textRows,
   type CaptainRowRole,
+  leftOutRunId,
 } from "@t3tools/client-runtime/state/captain-rows";
-import { answeredAsk } from "@t3tools/client-runtime/state/crew-reports";
+import { type Answered, placeAnswers } from "@t3tools/client-runtime/state/need-queue";
 import type { RunId } from "@t3tools/contracts";
 
+import type { TimelineEntry } from "../../session-logic";
 import type { MessagesTimelineRow } from "../../components/chat/MessagesTimeline.logic";
 import type { ChatMessage } from "../../types";
-import type { Answered } from "./needMemory";
 
 interface CaptainChatState {
   readonly runningRunId: RunId | null;
+  /** The turns whose work the user opened. */
+  readonly openRunIds: ReadonlySet<RunId>;
   readonly pendingApprovalRequestIds: ReadonlySet<string>;
   /** What the user answered in this chat; the answers go to whoever asked, so no row has them. */
   readonly answered: ReadonlyArray<Answered>;
@@ -51,28 +54,32 @@ function isKept(
   }
 }
 
-/**
- * Where each answer stands: above the first message that came after it, else at the end. An answer
- * that the captain itself was sent has a row of its own once it arrived, which takes its place.
- */
-export function placeAnswers(
+const messageOf = (row: MessagesTimelineRow) => (row.kind === "message" ? row.message : null);
+
+/** What the user answered after everything the chat shows. */
+export const newestAnswers = (
   rows: ReadonlyArray<MessagesTimelineRow>,
   answered: ReadonlyArray<Answered>,
-): { readonly above: ReadonlyMap<string, ReadonlyArray<Answered>>; readonly newest: Answered[] } {
-  const above = new Map<string, Answered[]>();
-  const newest: Answered[] = [];
-  for (const each of answered) {
-    const later = rows.filter((row) => row.kind === "message" && row.createdAt > each.after);
-    const arrived = later.some((row) => {
-      const said = row.kind === "message" ? answeredAsk(row.message) : null;
-      return said?.question === each.question && said.answer === each.answer;
-    });
-    if (arrived) continue;
-    const next = later[0];
-    if (next === undefined) newest.push(each);
-    else above.set(next.id, [...(above.get(next.id) ?? []), each]);
+) => placeAnswers(rows, answered, messageOf).newest;
+
+/** The turn to open for a message that only its work shows. */
+export function hiddenRunId(
+  entries: ReadonlyArray<TimelineEntry>,
+  entryId: string,
+  foldOf: ReadonlyMap<string, RunId> | null,
+): RunId | undefined {
+  let at = entries.findIndex(({ id }) => id === entryId);
+  const entry = entries[at];
+  const runId = entry?.kind === "message" ? leftOutRunId(entry.message) : null;
+  if (runId === null) return undefined;
+  // A run that was steered has a fold for each part; a reply goes with the work right before it.
+  for (; at >= 0; at -= 1) {
+    const before = entries[at]!;
+    const fold = foldOf?.get(before.id);
+    if (fold !== undefined) return fold;
+    if (before.kind === "message" && before.message.role === "user") break;
   }
-  return { above, newest };
+  return runId;
 }
 
 export function captainRows(
@@ -83,13 +90,13 @@ export function captainRows(
     row.kind === "message"
       ? { is: "message", message: row.message }
       : row.kind === "turn-fold"
-        ? { is: "fold", open: row.expanded }
+        ? { is: "fold", runId: row.runId, open: row.expanded }
         : { is: "other", kept: isKept(row, chat) };
-  const texts = textRows(rows, {
-    runningRunId: chat.runningRunId,
+  return textRows(rows, {
+    ...chat,
     openFoldLoads: true,
     roleOf,
-    say: (row, { message, startsDay, work }) =>
+    say: (row, { message, startsDay, work, answeredAbove, named, faced }) =>
       row.kind !== "message"
         ? row
         : {
@@ -103,16 +110,10 @@ export function captainRows(
                   assistantMetaBelow: false,
                 }
               : {}),
-            ...(work?.kind === "turn-fold"
-              ? { captainWork: { foldId: work.runId, shown: work.expanded } }
-              : {}),
+            ...(work ? { captainWork: work } : {}),
+            ...(answeredAbove.length > 0 ? { answeredAbove } : {}),
+            ...(named ? {} : { unnamed: true }),
+            ...(faced ? {} : { faceless: true }),
           },
   });
-  const { above } = placeAnswers(texts, chat.answered);
-  if (above.size === 0) return texts;
-  return texts.map((row) =>
-    row.kind === "message" && above.has(row.id)
-      ? { ...row, answeredAbove: above.get(row.id) }
-      : row,
-  );
 }
