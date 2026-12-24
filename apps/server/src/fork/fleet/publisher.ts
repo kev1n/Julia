@@ -60,6 +60,9 @@ interface PublisherServices {
 }
 
 export const fleetConfig = () => config;
+export const configureFleet = (next: FleetConfig | null) => {
+  config = next;
+};
 /** This server's latest snapshot, for tools answering locally. */
 export const localSnapshot = () => latest;
 
@@ -244,7 +247,7 @@ const publish = (snapshot: FleetSnapshot) =>
 /** The background loop, forked for the server's lifetime. */
 export const runPublisher = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
-  config = readFleetConfig(NodePath.dirname(serverConfig.environmentIdPath));
+  configureFleet(readFleetConfig(NodePath.dirname(serverConfig.environmentIdPath)));
   if (config === null) return;
   // Optional, so test servers built without these stores simply run without the fleet.
   const [orchestratorOption, projectsOption, resolverOption] = yield* Effect.all([

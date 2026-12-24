@@ -87,7 +87,9 @@ import { FLEET_SNAPSHOT_CAPABILITY, type FleetLifecycle, type FleetSnapshot } fr
 import { callerModelFacts, PeerSource, peerScope } from "./peer.ts";
 import {
   readPending,
+  taskEndOf,
   updatePending,
+  updateTaskEnd,
   type PendingDelivery,
   type PendingResult,
   type PendingStart,
@@ -718,7 +720,7 @@ type Threads = ThreadManagementService.ThreadManagementService["Service"];
  * Child side: where a task stands, judged as T3 judges a local one. An agent that waits for a
  * command it started ends its turn long before the work is done, so the task ends with the run
  * that leaves nothing running or awaited (`resultRun`). That first result stands, whatever the
- * child does before the parent takes it.
+ * child does before or after the parent takes it.
  */
 const taskProgress = Effect.fn("remoteTasks.taskProgress")(function* (
   threads: Threads,
@@ -736,19 +738,18 @@ const taskProgress = Effect.fn("remoteTasks.taskProgress")(function* (
     resultRun,
   });
   const entry = userdataDir === null ? undefined : readPending(userdataDir)[threadId];
-  const taken = records.runs.find((run) => run.id === entry?.resultRunId);
+  const end = userdataDir === null ? {} : taskEndOf(userdataDir, threadId);
+  const taken = records.runs.find((run) => run.id === end.resultRunId);
   if (taken !== undefined) return at("result_available", taken);
-  const { state, resultRun } = delegatedTaskProgress(records, { unsettled: entry !== undefined });
-  if (state !== "result_available" || resultRun === undefined) return at(state);
+  const { state, resultRun, onlyAwaitsUserRun } = delegatedTaskProgress(records, {
+    unsettled: entry !== undefined,
+  });
+  const ended = state === "result_available" || (end.cancelled === true && onlyAwaitsUserRun);
+  if (!ended || resultRun === undefined) return at(state);
   // A turn cut by a restart may still be continued.
   if (yield* threads.delegatedTaskResultPending(threadId)) return at("working");
-  if (userdataDir !== null && entry !== undefined) {
-    updatePending(userdataDir, (pending) => {
-      const current = pending[threadId];
-      if (current !== undefined) pending[threadId] = { ...current, resultRunId: resultRun.id };
-    });
-  }
-  return at(state, resultRun);
+  if (userdataDir !== null) updateTaskEnd(userdataDir, threadId, { resultRunId: resultRun.id });
+  return at("result_available", resultRun);
 });
 
 /** Child side: what a run reported, or the task's report before it when it ended without a word. */
@@ -789,6 +790,8 @@ export const workBack = Effect.fn("remoteTasks.workBack")(function* (
 ) {
   const stored = userdataDir === null ? undefined : readPending(userdataDir)[threadId];
   if (stored?.result !== undefined) return stored.result;
+  const taken = userdataDir === null ? undefined : taskEndOf(userdataDir, threadId).work;
+  if (taken !== undefined) return taken;
   const services = gitServices();
   const cwd = shell.worktreePath;
   if (cwd === null || services === null) return null;
@@ -840,8 +843,11 @@ const forgetPending = (userdataDir: string, threadIds: ReadonlyArray<string>) =>
   const held: Array<{ readonly repo: string; readonly threadId: string }> = [];
   updatePending(userdataDir, (pending) => {
     for (const threadId of threadIds) {
-      const repo = pending[threadId]?.result?.repo;
-      if (repo !== undefined) held.push({ repo, threadId });
+      const work = pending[threadId]?.result;
+      if (work !== undefined) {
+        updateTaskEnd(userdataDir, threadId, { work });
+        held.push({ repo: work.repo, threadId });
+      }
       delete pending[threadId];
     }
   });
@@ -1304,8 +1310,9 @@ export const makePeerHandlers = Effect.gen(function* () {
       },
     );
     const taskId = remoteTaskId(descriptor.environmentId, input.threadId);
-    const status = (yield* taskView(input.threadId)).status;
     const dir = userdataDir();
+    if (dir !== null) updateTaskEnd(dir, input.threadId, { cancelled: true });
+    const status = (yield* taskView(input.threadId)).status;
     if (dir !== null) yield* forgetPending(dir, [input.threadId]);
     return {
       taskId,

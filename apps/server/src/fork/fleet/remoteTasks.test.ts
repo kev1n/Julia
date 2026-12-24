@@ -24,7 +24,13 @@ import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityRes
 import { fleetConfigFor, servePeer, tempRoot, write } from "./codeTransfer.testkit.ts";
 import { captureGitServices, type GitServices } from "./gitServices.ts";
 import type { FleetSnapshot } from "./model.ts";
-import { readPending, updatePending, type PendingStart } from "./pendingTasks.ts";
+import {
+  readPending,
+  updatePending,
+  type PendingDelivery,
+  type PendingStart,
+} from "./pendingTasks.ts";
+import { configureFleet } from "./publisher.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import {
   makeDelivery,
@@ -57,8 +63,8 @@ const message = (runId: string, text: string) => ({
  * command its child started and waits for (`t3_background_wait`), if any.
  */
 function machine(
-  runs: ReadonlyArray<{ id: string; ordinal: number; status: string }>,
-  child: { awaited: string | null } = { awaited: null },
+  runs: ReadonlyArray<{ id: string; ordinal: number; status: string; queueHeld?: boolean }>,
+  child: { awaited: string | null; heldFor?: string } = { awaited: null },
 ) {
   const launches: ThreadLaunch.ThreadLaunchInput[] = [];
   const sends: { scope: McpInvocationScope; input: OrchestratorMcpThreadSendInput }[] = [];
@@ -75,6 +81,11 @@ function machine(
             { providerInstanceId: "codex", driverKind: "codex", models: [{ id: "gpt-6" }] },
           ],
         } as unknown as OrchestratorMcpCapabilitiesResult),
+      interruptThread: () => {
+        // As T3 does: the running turn stops, and what waited behind it is held.
+        for (const run of runs) if (run.status === "running") run.status = "interrupted";
+        return Effect.succeed({ status: "interrupted" } as never);
+      },
       sendToThread: (scope, input) => {
         sends.push({ scope, input });
         return Effect.succeed({} as never);
@@ -102,6 +113,9 @@ function machine(
             message("run-1", "Found two bugs."),
             message("run-2", "The tests pass."),
             message("run-3", "Glad to help."),
+            ...(child.heldFor === undefined
+              ? []
+              : [{ ...message(child.heldFor, "Then the docs."), role: "user", createdBy: "user" }]),
           ],
           turnItems: [],
           providerTurns: [],
@@ -298,7 +312,7 @@ describe("a remote task's result", () => {
   const delivering = Effect.fn(function* (
     child: ReturnType<typeof machine>,
     createdAt: number,
-    start?: PendingStart,
+    entry: Partial<PendingDelivery> = {},
   ) {
     const userdata = yield* tempRoot;
     const parent = { online: true, baseUrl: "", told: [] as Array<Record<string, unknown>> };
@@ -315,7 +329,7 @@ describe("a remote task's result", () => {
     parent.baseUrl = peer.baseUrl;
     write(`${userdata}/fork-fleet.json`, JSON.stringify(fleetConfigFor(userdata, peer.baseUrl)));
     updatePending(userdata, (pending) => {
-      pending["child-thread"] = { source, createdAt, ...(start === undefined ? {} : { start }) };
+      pending["child-thread"] = { source, createdAt, ...entry };
     });
     const sweep = yield* makeDelivery.pipe(
       Effect.provide(
@@ -331,7 +345,16 @@ describe("a remote task's result", () => {
         ),
       ),
     );
-    return { parent, sweep: sweep!, pending: () => readPending(userdata) };
+    // The parent's `task_status`, answered by the child machine's own routes.
+    configureFleet(fleetConfigFor(userdata, peer.baseUrl));
+    yield* Effect.addFinalizer(() => Effect.sync(() => configureFleet(null)));
+    const read = (yield* makePeerHandlers.pipe(Effect.provide(child.layer))).get("peer/task")!;
+    const status = (acknowledge = false) =>
+      read({ source, threadId: "child-thread" as ThreadId, acknowledge });
+    const cancel = (yield* makePeerHandlers.pipe(Effect.provide(child.layer))).get(
+      "peer/task-cancel",
+    )!({ source, threadId: "child-thread" as ThreadId });
+    return { parent, sweep: sweep!, pending: () => readPending(userdata), status, cancel };
   });
 
   it.effect("is the run that ends the work, not the first one or a later one", () =>
@@ -365,6 +388,62 @@ describe("a remote task's result", () => {
     }),
   );
 
+  it.effect.each(["delivered", "read and acknowledged"] as const)(
+    "stays the same in task_status when the child goes on after it was %s",
+    (taken) =>
+      Effect.gen(function* () {
+        const runs = [{ id: "run-1", ordinal: 1, status: "completed" }];
+        const waits: { awaited: string | null } = { awaited: "tests" };
+        const work = { branch: "t3code/child", head: "commit-of-run-2" };
+        const { sweep, pending, status } = yield* delivering(
+          machine(runs, waits),
+          Number.MAX_SAFE_INTEGER,
+          { result: { ...work, repo: "/gone", snapshotHead: null } },
+        );
+        yield* sweep;
+        waits.awaited = null;
+        runs.push({ id: "run-2", ordinal: 2, status: "completed" });
+        yield* taken === "delivered" ? sweep : status(true);
+        expect(pending()).toEqual({});
+
+        const result = {
+          status: "completed",
+          workState: "result_available",
+          summary: "The tests pass.",
+          ...work,
+        };
+        runs.push({ id: "run-3", ordinal: 3, status: "running" });
+        expect(yield* status()).toMatchObject({ ...result, hasPendingChildRuns: true });
+        runs[2]!.status = "completed";
+        expect(yield* status()).toMatchObject({
+          ...result,
+          latestTerminalRunId: "run-3",
+          latestTerminalSummary: "Glad to help.",
+        });
+      }),
+  );
+
+  it.effect("is the stopped run once cancelled, though a message of the user's is held", () =>
+    Effect.gen(function* () {
+      const runs = [
+        { id: "run-1", ordinal: 1, status: "running" },
+        { id: "run-2", ordinal: 2, status: "queued", queueHeld: true },
+      ];
+      const { cancel, pending, status } = yield* delivering(
+        machine(runs, { awaited: null, heldFor: "run-2" }),
+        Number.MAX_SAFE_INTEGER,
+      );
+      expect(yield* status()).toMatchObject({ status: "running" });
+      yield* cancel;
+      expect(pending()).toEqual({});
+      expect(yield* status()).toMatchObject({
+        status: "interrupted",
+        workState: "result_available",
+        summary: "Found two bugs.",
+      });
+    }),
+  );
+
   it.effect("is announced as missing when the child still works after a week", () =>
     Effect.gen(function* () {
       const { parent, sweep, pending } = yield* delivering(
@@ -385,7 +464,7 @@ describe("a remote task's result", () => {
 
   it.effect("keeps an expired start failure until the parent can receive it", () =>
     Effect.gen(function* () {
-      const { parent, sweep, pending } = yield* delivering(machine([]), 0, {
+      const start = {
         snapshotId: "snapshot",
         sha: "test-sha",
         projectId: "project",
@@ -395,7 +474,8 @@ describe("a remote task's result", () => {
         modelSelection: parentModelSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
-      } as PendingStart);
+      } as PendingStart;
+      const { parent, sweep, pending } = yield* delivering(machine([]), 0, { start });
       parent.online = false;
       yield* sweep;
       expect(parent.told).toEqual([]);
