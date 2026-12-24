@@ -7,7 +7,8 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
-import type { OrchestrationV2ThreadShell, ProjectId } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -24,7 +25,7 @@ import { liveWork } from "../liveWork.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
-import { repositoryGroupingKeyOf } from "@t3tools/contracts";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import {
   FleetOperationError,
   HEARTBEAT_MS,
@@ -60,6 +61,9 @@ interface PublisherServices {
 }
 
 export const fleetConfig = () => config;
+export const configureFleet = (next: FleetConfig | null) => {
+  config = next;
+};
 /** This server's latest snapshot, for tools answering locally. */
 export const localSnapshot = () => latest;
 
@@ -244,7 +248,7 @@ const publish = (snapshot: FleetSnapshot) =>
 /** The background loop, forked for the server's lifetime. */
 export const runPublisher = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
-  config = readFleetConfig(NodePath.dirname(serverConfig.environmentIdPath));
+  configureFleet(readFleetConfig(NodePath.dirname(serverConfig.environmentIdPath)));
   if (config === null) return;
   // Optional, so test servers built without these stores simply run without the fleet.
   const [orchestratorOption, projectsOption, resolverOption] = yield* Effect.all([

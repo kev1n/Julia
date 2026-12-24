@@ -57,7 +57,9 @@ export async function countGitCalls<A>(root: string, work: () => Promise<A>) {
 
 /** A temporary folder for one test, removed when its scope closes. */
 export const tempRoot = Effect.acquireRelease(
-  Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fleet-code-"))),
+  Effect.sync(() =>
+    NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fleet-code-"))),
+  ),
   (root) => Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
 );
 
@@ -76,8 +78,11 @@ export function originWithSeed(root: string) {
   return { origin, seed };
 }
 
-export const fleetConfigFor = (userdataDir: string): FleetConfig => ({
-  hubUrl: "http://127.0.0.1:9",
+export const fleetConfigFor = (
+  userdataDir: string,
+  hubUrl = "http://127.0.0.1:9",
+): FleetConfig => ({
+  hubUrl,
   selfUrl: "http://127.0.0.1:9",
   secret: "test-secret",
   hub: false,
@@ -85,12 +90,15 @@ export const fleetConfigFor = (userdataDir: string): FleetConfig => ({
   mirrorProjects: false,
 });
 
-type PeerAnswer = { readonly repo: string; readonly ref: string } | { readonly status: number };
+type PeerAnswer =
+  | { readonly repo: string; readonly ref: string }
+  | { readonly status: number }
+  | { readonly json: unknown };
 
 /**
- * A real HTTP peer on 127.0.0.1 answering `POST /fork/fleet/<route>` the way the fleet routes do:
- * `bundleOf` names (or later resolves to) the repository and ref to bundle, or a status to refuse
- * with. Records each route it was asked for.
+ * A real HTTP peer on 127.0.0.1 answering `/fork/fleet/<route>` the way the fleet routes do:
+ * `bundleOf` names (or later resolves to) the repository and ref to bundle, a status to refuse
+ * with, or a JSON reply. Records each route it was asked for.
  */
 export const servePeer = (
   bundleOf: (route: string, body: Record<string, unknown>) => PeerAnswer | Promise<PeerAnswer>,
@@ -110,10 +118,14 @@ export const servePeer = (
             request.on("end", () => {
               const route = (request.url ?? "").replace("/fork/fleet/", "");
               asked.push(route);
-              const body = JSON.parse(text) as Record<string, unknown>;
+              const body = JSON.parse(text || "{}") as Record<string, unknown>;
               void Promise.resolve(bundleOf(route, body)).then((answer) => {
                 if ("status" in answer) {
                   response.writeHead(answer.status).end();
+                  return;
+                }
+                if ("json" in answer) {
+                  response.end(JSON.stringify(answer.json));
                   return;
                 }
                 bundleFor(answer.repo, answer.ref, body.haves as string[]).then(
