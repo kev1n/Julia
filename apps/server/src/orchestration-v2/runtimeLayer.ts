@@ -4,7 +4,6 @@ import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as PendingSettle from "../fork/pendingSettle.ts";
 import * as ThreadTriageAutoStage from "../fork/threadTriage/triageAutoStage.ts";
 import * as ThreadTriageNudge from "../fork/threadTriage/triageNudge.ts";
-import * as ThreadLength from "../fork/threadTriage/threadLength.ts";
 import * as ProviderAutoUpdate from "../fork/providerAutoUpdate.ts";
 import * as ThreadHistory from "../fork/threadHistory/ThreadHistory.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -474,7 +473,7 @@ export const layerProduction = Layer.mergeAll(
   ),
   ProviderAutoUpdate.layer.pipe(Layer.provide(ProviderMaintenanceRunner.layer)),
   PendingSettle.layer.pipe(Layer.provide(layerThreadManagementProvided)),
-  Layer.merge(ThreadTriageNudge.layer, ThreadLength.layer).pipe(
+  ThreadTriageNudge.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
   ),
   ThreadTriageAutoStage.layer.pipe(

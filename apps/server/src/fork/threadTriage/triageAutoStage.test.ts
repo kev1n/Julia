@@ -410,6 +410,23 @@ it.layer(layerTest)("automatic triage stage", (it) => {
         yield* applyAutoTriage(run, "end");
         assert.deepEqual((yield* readShell(threadId))?.triage, asked, id);
       }
+
+      // Sent in the user's name, but not typed: a /compact, and the empty message Resume sends.
+      const woken = yield* liveRun(threadId, "not-typed", wakeUp);
+      yield* storeMessage(threadId, {
+        id: MessageId.make("compact"),
+        text: " /compact keep the plan",
+        ...user,
+      });
+      yield* storeMessage(threadId, {
+        id: MessageId.make("resume"),
+        text: "",
+        notification: { source: { kind: "system" }, outcome: "updated", summary: "Resumed thread" },
+        ...user,
+      });
+      yield* applyAutoTriage(woken, "start");
+      yield* applyAutoTriage(yield* endRun(woken, "Still running."), "end");
+      assert.deepEqual((yield* readShell(threadId))?.triage, asked);
     }),
   );
 

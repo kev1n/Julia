@@ -6,6 +6,7 @@
  */
 import {
   CommandId,
+  IDLE_COMPACTION_TEXT,
   idleCompactionOf,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
@@ -32,7 +33,6 @@ import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../../serverActivation.ts";
 import { closingNeeds, type ThreadNeed } from "@t3tools/shared/closingLine";
-import { isTypedPrompt } from "./threadLength.ts";
 
 export type RunEdge = "start" | "end";
 
@@ -143,6 +143,19 @@ const readNeeds = Effect.fn("fork.threadTriage.readNeeds")(function* (
   );
   return closingNeeds(subagentResultForRun({ ...records, providerTurns: [] }, run).text);
 });
+
+/**
+ * A row of `orchestration_v2_projection_messages` that the user typed: on the web, desktop or phone,
+ * not `/compact` and not the notice Resume sends.
+ */
+const isTypedPrompt = (sql: SqlClient.SqlClient) => sql`(
+  role = 'user'
+  AND json_extract(payload_json, '$.createdBy') = 'user'
+  AND json_extract(payload_json, '$.creationSource') IN ('web', 'mobile')
+  AND json_extract(payload_json, '$.scheduledTaskId') IS NULL
+  AND json_extract(payload_json, '$.notification') IS NULL
+  AND trim(json_extract(payload_json, '$.text')) NOT LIKE ${`${IDLE_COMPACTION_TEXT}%`}
+)`;
 
 /** Whether the user typed the run's own prompt or, given a time, any in the thread since then. */
 const userTyped = Effect.fn("fork.threadTriage.userTyped")(function* (
