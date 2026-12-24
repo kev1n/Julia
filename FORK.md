@@ -435,7 +435,13 @@ resumed them for an hour.
   running subagent/shell/tool items, and a wake turn Claude started for a finished task.
   Background work counts only while its provider session is live. A held queued message (after
   Stop, a provider failure or a restart) does not count: it waits for a person and survives a
-  restart. Sending a message to that thread, from the user or over MCP, resumes the held queue,
+  restart. Two things count although nothing runs, because a restart should not land in the middle
+  of them: a thread between two turns of a merge or deploy (its stage is `shipping`, or it watches a
+  pull request whose checks still run) whose last turn ended within the hour, and a one-off
+  scheduled wake-up due within the hour. A watched pull request alone does not count, nor a
+  repeating task: some stay for weeks, and the machine would never update. A planned quiet window
+  must therefore be free of one-off wake-ups for an hour.
+  Sending a message to a thread with a held queue, from the user or over MCP, resumes that queue,
   earliest message first; upstream starts the user's new message ahead and leaves the hold to
   anything an agent sends. The server reads live work
   from its own projections (`liveWork.ts`, the same query as `live-work.sh`; `liveWork.test.ts`

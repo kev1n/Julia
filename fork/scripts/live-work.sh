@@ -10,6 +10,10 @@
 # finished task. A restart kills all of these, so they count until they end.
 # A held queued message is not live: it starts only when someone sends to its
 # thread or resumes the queue, and it survives a restart.
+# It also counts a thread that is between two turns of something a restart should not
+# land in: one merging or deploying (stage "shipping") or waiting for pull request checks
+# that still run, if its last turn ended within the hour, and a one-off scheduled wake-up
+# due within the hour.
 # Background work only counts while its provider session is live: a stopped
 # session's leftover rows are not running anything (see fork/restartWake.ts).
 #
@@ -55,6 +59,36 @@ work(kind, thread_id, what) AS (
   FROM orchestration_v2_projection_provider_turns AS turn
   JOIN live_provider_threads AS live ON live.provider_thread_id = turn.provider_thread_id
   WHERE turn.status = 'running' AND turn.run_attempt_id IS NULL
+  UNION ALL
+  -- Between two turns of a merge or deploy. A thread quiet for an hour most likely
+  -- forgot its mark: nine in ten of 1,259 pauses inside one were shorter (2026-12-23).
+  SELECT 'between turns', thread.thread_id,
+    CASE WHEN json_extract(thread.payload_json, '$.triage.stage') = 'shipping'
+      THEN 'merging or deploying' ELSE 'pull request checks' END
+  FROM orchestration_v2_projection_threads AS thread
+  WHERE thread.deleted_at IS NULL AND thread.archived_at IS NULL
+    AND json_extract(thread.payload_json, '$.settledOverride') IS NOT 'settled'
+    AND (
+      json_extract(thread.payload_json, '$.triage.stage') = 'shipping'
+      OR EXISTS (
+        SELECT 1 FROM json_each(thread.payload_json, '$.pullRequests') AS link
+        WHERE json_extract(link.value, '$.watch.checksPending') = 1
+      )
+    )
+    AND (
+      SELECT max(julianday(run.completed_at)) FROM orchestration_v2_projection_runs AS run
+      WHERE run.thread_id = thread.thread_id
+        -- A cancelled queued message ends too, but no turn ever started.
+        AND json_extract(run.payload_json, '$.startedAt') IS NOT NULL
+    ) > julianday('now', '-1 hour')
+  UNION ALL
+  -- A one-off wake-up due within the hour. Repeating ones are always due soon.
+  SELECT 'wake-up', coalesce(task.thread_id, ''), task.title
+  FROM scheduled_tasks AS task
+  WHERE task.enabled = 1
+    AND json_extract(task.schedule_json, '$.type') = 'once'
+    AND julianday(task.next_run_at)
+      BETWEEN julianday('now', '-10 minutes') AND julianday('now', '+1 hour')
 )
 SELECT work.kind, coalesce(thread.title, work.thread_id), replace(replace(work.what, char(10), ' '), char(9), ' ')
 FROM work
