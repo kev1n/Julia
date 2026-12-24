@@ -7,7 +7,12 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { ModelSelection, ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts";
+import type {
+  ModelSelection,
+  ProviderInteractionMode,
+  RunId,
+  RuntimeMode,
+} from "@t3tools/contracts";
 
 import type { PeerSource } from "./peer.ts";
 
@@ -24,7 +29,7 @@ export interface PendingStart {
   readonly interactionMode: ProviderInteractionMode;
 }
 
-/** The child's work, fixed once its first run ended. */
+/** The child's work, fixed once the task ended. */
 export interface PendingResult {
   /** The repository the result ref is held in. */
   readonly repo: string;
@@ -47,22 +52,47 @@ export interface PendingDelivery {
 }
 
 const pendingPath = (userdataDir: string) => NodePath.join(userdataDir, "fork-remote-tasks.json");
+const taskEndsPath = (userdataDir: string) =>
+  NodePath.join(userdataDir, "fork-remote-task-results.json");
 
-export function readPending(userdataDir: string): Record<string, PendingDelivery> {
+function readRecord<A>(path: string): Record<string, A> {
   try {
-    return JSON.parse(NodeFS.readFileSync(pendingPath(userdataDir), "utf8")) as Record<
-      string,
-      PendingDelivery
-    >;
+    return JSON.parse(NodeFS.readFileSync(path, "utf8")) as Record<string, A>;
   } catch {
     return {};
   }
 }
 
-function writePending(userdataDir: string, pending: Record<string, PendingDelivery>) {
-  const path = pendingPath(userdataDir);
-  NodeFS.writeFileSync(`${path}.tmp`, JSON.stringify(pending), { mode: 0o600 });
+function writeRecord(path: string, record: Record<string, unknown>) {
+  NodeFS.writeFileSync(`${path}.tmp`, JSON.stringify(record), { mode: 0o600 });
   NodeFS.renameSync(`${path}.tmp`, path);
+}
+
+export const readPending = (userdataDir: string) =>
+  readRecord<PendingDelivery>(pendingPath(userdataDir));
+
+/** How a task ended. It outlives the delivery, since the parent can read the task again. */
+export interface TaskEnd {
+  readonly resultRunId?: RunId;
+  /** The work the parent took with the result; what the child does later is not part of it. */
+  readonly work?: PendingResult;
+  /** Messages still held for the child no longer keep the task open. */
+  readonly cancelled?: boolean;
+}
+
+export const taskEndOf = (userdataDir: string, threadId: string): TaskEnd =>
+  readRecord<TaskEnd>(taskEndsPath(userdataDir))[threadId] ?? {};
+
+/** Keeps the 1,000 tasks that changed last. */
+export function updateTaskEnd(userdataDir: string, threadId: string, changes: TaskEnd) {
+  const { [threadId]: current, ...others } = readRecord<TaskEnd>(taskEndsPath(userdataDir));
+  writeRecord(
+    taskEndsPath(userdataDir),
+    Object.fromEntries([
+      ...Object.entries(others).slice(-999),
+      [threadId, { ...current, ...changes }],
+    ]),
+  );
 }
 
 export function updatePending(
@@ -71,7 +101,7 @@ export function updatePending(
 ) {
   const pending = readPending(userdataDir);
   update(pending);
-  writePending(userdataDir, pending);
+  writeRecord(pendingPath(userdataDir), pending);
 }
 
 /**

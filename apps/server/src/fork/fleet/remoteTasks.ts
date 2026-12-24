@@ -46,7 +46,12 @@ import { resolveInteractionMode, resolveRuntimeMode } from "../../mcp/delegatedT
 import { readCaller } from "../../mcp/threadAccess.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
-import { subagentResultForRun } from "@t3tools/provider-core/server/subagentProjection";
+import {
+  SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  delegatedTaskProgress,
+  delegatedTaskReportRuns,
+  subagentResultForRun,
+} from "@t3tools/provider-core/server/subagentProjection";
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
@@ -82,7 +87,9 @@ import { FLEET_SNAPSHOT_CAPABILITY, type FleetLifecycle, type FleetSnapshot } fr
 import { callerModelFacts, PeerSource, peerScope } from "./peer.ts";
 import {
   readPending,
+  taskEndOf,
   updatePending,
+  updateTaskEnd,
   type PendingDelivery,
   type PendingResult,
   type PendingStart,
@@ -98,8 +105,9 @@ const fail = (code: OrchestratorMcpFailure["code"], message: string) =>
 
 const TASK_ID_PREFIX = "fleet:";
 const MAX_MESSAGE_CHARS = 100_000;
-/** A result its parent machine never took is dropped after this long. */
-const UNDELIVERED_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
+/** How long a machine follows a task it runs, and holds code for one it gave away. */
+const FOLLOWED_DAYS = 7;
+const FOLLOWED_MS = FOLLOWED_DAYS * 24 * 60 * 60 * 1_000;
 
 export const isRemoteTaskId = (taskId: string) => taskId.startsWith(TASK_ID_PREFIX);
 
@@ -288,6 +296,25 @@ const checkoutOf = Effect.fn("remoteTasks.checkoutOf")(function* (thread: {
   return project.workspaceRoot;
 });
 
+/** The fleet's key for a thread's repository, from its checkout: subagents are not published. */
+export const repoKeyOf = Effect.fn("remoteTasks.repoKeyOf")(function* (
+  thread: Parameters<typeof checkoutOf>[0],
+) {
+  const cwd = yield* checkoutOf(thread);
+  const services = gitServices();
+  const identity =
+    services === null
+      ? null
+      : yield* services.repositories.resolve(cwd).pipe(Effect.orElseSucceed(() => null));
+  if (identity === null) {
+    return yield* fail(
+      "invalid_request",
+      `No git repository with a remote could be read in ${cwd}, so another machine cannot find it.`,
+    );
+  }
+  return repositoryGroupingKeyOf(identity);
+});
+
 /**
  * Every terminal path (the wake, `task_status`, a wait) takes a finished child's result here:
  * its work is fetched into `refs/fleet/<environmentId>/<threadId>` of the parent's checkout and
@@ -327,7 +354,7 @@ export const importThenAcknowledge = Effect.fn("remoteTasks.importThenAcknowledg
       // An Auto child's code is held under its thread id; nothing else matches it.
       await releaseSnapshots(config.userdataDir, {
         snapshotId: childThreadId,
-        maxAgeMs: UNDELIVERED_TTL_MS,
+        maxAgeMs: FOLLOWED_MS,
         now: Date.now(),
       });
     },
@@ -431,13 +458,7 @@ export const delegate = Effect.fn("remoteTasks.delegate")(function* (
     caller.interactionMode,
     input.interactionMode,
   );
-  const own = localSnapshot()?.threads.find((thread) => thread.threadId === caller.id);
-  if (own?.repoKey == null) {
-    return yield* fail(
-      "invalid_request",
-      "This thread's repository is not known to the fleet yet (it publishes every few seconds), or it is not a git repository.",
-    );
-  }
+  const repoKey = yield* repoKeyOf(caller);
   // An Auto child starts from the parent's exact code instead. With no base to name, the child's
   // machine uses the remote's default branch.
   const baseRef =
@@ -459,7 +480,7 @@ export const delegate = Effect.fn("remoteTasks.delegate")(function* (
   const accepted = yield* ask<Result>(target, "peer/delegate", {
     source,
     key: input.clientRequestId ?? NodeCrypto.randomUUID(),
-    repoKey: own.repoKey,
+    repoKey,
     baseRef,
     title: input.title ?? (task.length > 80 ? `${task.slice(0, 77)}...` : task),
     task,
@@ -469,8 +490,13 @@ export const delegate = Effect.fn("remoteTasks.delegate")(function* (
     interactionMode,
     ...auto,
   });
-  if (input.mode !== "wait") return accepted;
-  const timeoutMs = Math.min(MAX_WAIT_MS, Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_MS));
+  // Nothing here tells a subagent's own parent about this child, so its turn stays open for it:
+  // ending the turn would hand the parent an unfinished report.
+  const isSubagent = caller.lineage.relationshipToParent === "subagent";
+  if (input.mode !== "wait" && !isSubagent) return accepted;
+  const timeoutMs = isSubagent
+    ? MAX_WAIT_MS
+    : Math.min(MAX_WAIT_MS, Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_MS));
   if (accepted.childThreadId === null) return accepted;
   const parentCheckout = yield* checkoutOf(caller);
   return yield* waitRemote(target, source, parentCheckout, accepted.childThreadId, timeoutMs);
@@ -579,13 +605,7 @@ export const delegateAuto = Effect.fn("remoteTasks.delegateAuto")(function* (
     return yield* fail("invalid_request", "The fleet is not configured on this machine.");
   }
   const { caller, source } = yield* callingThread;
-  const repoKey = localSnapshot()?.threads.find((thread) => thread.threadId === caller.id)?.repoKey;
-  if (repoKey == null) {
-    return yield* fail(
-      "invalid_request",
-      "This thread's repository is not known to the fleet yet (it publishes every few seconds), or it is not a git repository.",
-    );
-  }
+  const repoKey = yield* repoKeyOf(caller);
   const key = input.clientRequestId ?? NodeCrypto.randomUUID();
   const placementKey = `${source.environmentId}:${source.threadId}:${key}`;
   const target = input.target;
@@ -603,7 +623,7 @@ export const delegateAuto = Effect.fn("remoteTasks.delegateAuto")(function* (
   const giveBack = Effect.promise(() =>
     releaseSnapshots(config.userdataDir, {
       snapshotId,
-      maxAgeMs: UNDELIVERED_TTL_MS,
+      maxAgeMs: FOLLOWED_MS,
       now: Date.now(),
     }).catch(() => undefined),
   ).pipe(Effect.andThen(hubPost("hub/place", { release: placementKey }).pipe(Effect.ignore)));
@@ -679,7 +699,7 @@ export const cancel = Effect.fn("remoteTasks.cancel")(function* (
     yield* Effect.promise(() =>
       releaseSnapshots(config.userdataDir, {
         snapshotId: threadId,
-        maxAgeMs: UNDELIVERED_TTL_MS,
+        maxAgeMs: FOLLOWED_MS,
         now: Date.now(),
       }).catch(() => undefined),
     );
@@ -694,6 +714,70 @@ const starting = new Set<string>();
 /** Set when the peer routes are built: starts a pending Auto child (the delivery sweep retries). */
 let startHook: ((threadId: ThreadId) => Effect.Effect<void, OrchestratorMcpFailure>) | null = null;
 
+type Threads = ThreadManagementService.ThreadManagementService["Service"];
+
+/**
+ * Child side: where a task stands, judged as T3 judges a local one. An agent that waits for a
+ * command it started ends its turn long before the work is done, so the task ends with the run
+ * that leaves nothing running or awaited (`resultRun`). That first result stands, whatever the
+ * child does before or after the parent takes it.
+ */
+const taskProgress = Effect.fn("remoteTasks.taskProgress")(function* (
+  threads: Threads,
+  userdataDir: string | null,
+  threadId: ThreadId,
+) {
+  const records = yield* threads.getThreadRecords(
+    threadId,
+    ["runs", "messages", "subagents", "providerThreads", "runtimeRequests"],
+    { messageRoles: ["user"], omitSettledSubagents: true },
+  );
+  const at = (workState: Result["workState"], resultRun?: OrchestrationV2Run) => ({
+    records,
+    workState,
+    resultRun,
+  });
+  const entry = userdataDir === null ? undefined : readPending(userdataDir)[threadId];
+  const end = userdataDir === null ? {} : taskEndOf(userdataDir, threadId);
+  const taken = records.runs.find((run) => run.id === end.resultRunId);
+  if (taken !== undefined) return at("result_available", taken);
+  const { state, resultRun, onlyAwaitsUserRun } = delegatedTaskProgress(records, {
+    unsettled: entry !== undefined,
+  });
+  const ended = state === "result_available" || (end.cancelled === true && onlyAwaitsUserRun);
+  if (!ended || resultRun === undefined) return at(state);
+  // A turn cut by a restart may still be continued.
+  if (yield* threads.delegatedTaskResultPending(threadId)) return at("working");
+  if (userdataDir !== null) updateTaskEnd(userdataDir, threadId, { resultRunId: resultRun.id });
+  return at("result_available", resultRun);
+});
+
+/** Child side: what a run reported, or the task's report before it when it ended without a word. */
+const reportOf = Effect.fn("remoteTasks.reportOf")(function* (
+  threads: Threads,
+  threadId: ThreadId,
+  records: Effect.Success<ReturnType<typeof taskProgress>>["records"],
+  run: OrchestrationV2Run,
+) {
+  const runs = delegatedTaskReportRuns(records, run);
+  const runIds = [run, ...runs].map((candidate) => candidate.id);
+  const said = yield* threads.getThreadRecords(
+    threadId,
+    ["messages", "turnItems", "providerTurns"],
+    {
+      messageRoles: ["assistant"],
+      messageRunIds: runIds,
+      turnItemRunIds: runIds,
+      providerTurnAttemptIds: run.activeAttemptId == null ? [] : [run.activeAttemptId],
+      turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+    },
+  );
+  return subagentResultForRun(
+    { ...said, messages: [...records.messages, ...said.messages], runs },
+    run,
+  ).text;
+});
+
 /**
  * Child side: the child's branch tip plus a commit of what it left uncommitted, held under a ref
  * for the parent and fixed in the pending record. A tree that cannot be snapshotted (a merge
@@ -706,6 +790,8 @@ export const workBack = Effect.fn("remoteTasks.workBack")(function* (
 ) {
   const stored = userdataDir === null ? undefined : readPending(userdataDir)[threadId];
   if (stored?.result !== undefined) return stored.result;
+  const taken = userdataDir === null ? undefined : taskEndOf(userdataDir, threadId).work;
+  if (taken !== undefined) return taken;
   const services = gitServices();
   const cwd = shell.worktreePath;
   if (cwd === null || services === null) return null;
@@ -757,8 +843,11 @@ const forgetPending = (userdataDir: string, threadIds: ReadonlyArray<string>) =>
   const held: Array<{ readonly repo: string; readonly threadId: string }> = [];
   updatePending(userdataDir, (pending) => {
     for (const threadId of threadIds) {
-      const repo = pending[threadId]?.result?.repo;
-      if (repo !== undefined) held.push({ repo, threadId });
+      const work = pending[threadId]?.result;
+      if (work !== undefined) {
+        updateTaskEnd(userdataDir, threadId, { work });
+        held.push({ repo: work.repo, threadId });
+      }
       delete pending[threadId];
     }
   });
@@ -802,6 +891,7 @@ export const makePeerHandlers = Effect.gen(function* () {
       handoffGit: handoffGitOption.value,
       workspaceFolders: workspaceFoldersOption.value,
       projects,
+      repositories: resolver,
     });
   }
   const unavailable = () => fail("orchestration_error", "Thread state is unavailable.");
@@ -869,7 +959,7 @@ export const makePeerHandlers = Effect.gen(function* () {
     return config === null ? null : config.userdataDir;
   };
 
-  /** The task as the parent sees it: the child thread's first run. */
+  /** The task as the parent sees it. */
   const taskView = Effect.fn("remoteTasks.taskView")(function* (
     threadId: ThreadId,
     waitTimedOut = false,
@@ -879,37 +969,24 @@ export const makePeerHandlers = Effect.gen(function* () {
     if (shell === null || shell.deletedAt !== null) {
       return yield* fail("task_not_found", `Thread ${threadId} is not on this machine.`);
     }
-    const { runs, runtimeRequests } = yield* threads
-      .getThreadRecords(threadId, ["runs", "runtimeRequests"])
-      .pipe(Effect.mapError(unavailable));
-    const ordered = runs.toSorted((left, right) => left.ordinal - right.ordinal);
+    const { records, workState, resultRun } = yield* taskProgress(
+      threads,
+      userdataDir(),
+      threadId,
+    ).pipe(Effect.mapError(unavailable));
+    const ordered = records.runs.toSorted((left, right) => left.ordinal - right.ordinal);
     const run = ordered[0];
     const latest = ordered.findLast((candidate) =>
       ThreadManagementService.isTerminalRunStatus(candidate.status),
     );
-    const status = OrchestratorMcpService.taskStatusForRun(run);
-    const resultRuns = [run, latest].filter(
-      (candidate): candidate is OrchestrationV2Run =>
-        candidate !== undefined && ThreadManagementService.isTerminalRunStatus(candidate.status),
-    );
-    const records =
-      resultRuns.length === 0
-        ? { messages: [], turnItems: [], providerTurns: [] }
-        : yield* threads
-            .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"], {
-              messageRoles: ["assistant"],
-              messageRunIds: resultRuns.map((candidate) => candidate.id),
-              turnItemRunIds: resultRuns.map((candidate) => candidate.id),
-              providerTurnAttemptIds: resultRuns.flatMap(
-                (candidate) => candidate.activeAttemptId ?? [],
-              ),
-              turnItemTypes: ["assistant_message", "error"],
-            })
-            .pipe(Effect.mapError(unavailable));
-    const summaryOf = (candidate: OrchestrationV2Run | undefined) =>
-      candidate !== undefined && ThreadManagementService.isTerminalRunStatus(candidate.status)
-        ? subagentResultForRun(records, candidate).text
-        : null;
+    const runStatus = OrchestratorMcpService.taskStatusForRun(resultRun ?? run);
+    const status =
+      resultRun !== undefined || runStatus === "queued" || runStatus === "starting"
+        ? runStatus
+        : "running";
+    const reported = (candidate: OrchestrationV2Run) =>
+      reportOf(threads, threadId, records, candidate).pipe(Effect.mapError(unavailable));
+    const latestSummary = latest === undefined ? null : yield* reported(latest);
     const latestStatus =
       latest === undefined ? null : OrchestratorMcpService.taskStatusForRun(latest);
     const taskId = remoteTaskId(descriptor.environmentId, threadId);
@@ -919,7 +996,7 @@ export const makePeerHandlers = Effect.gen(function* () {
       childRunId: run?.id ?? null,
       childNodeId: taskId,
       status,
-      workState: isTerminal(status) ? "result_available" : "working",
+      workState,
       hasPendingChildRuns: ordered
         .slice(1)
         .some((candidate) => !ThreadManagementService.isTerminalRunStatus(candidate.status)),
@@ -928,16 +1005,21 @@ export const makePeerHandlers = Effect.gen(function* () {
         latestStatus !== null && isTerminal(latestStatus)
           ? (latestStatus as NonNullable<Result["latestTerminalStatus"]>)
           : null,
-      latestTerminalSummary: summaryOf(latest),
+      latestTerminalSummary: latestSummary,
       latestTerminalResultContextTransferId: null,
       providerInstanceId: shell.modelSelection.instanceId,
       model: shell.modelSelection.model,
-      summary: summaryOf(run),
+      summary:
+        resultRun === undefined
+          ? null
+          : resultRun.id === latest?.id
+            ? latestSummary
+            : yield* reported(resultRun),
       resultContextTransferId: null,
       // Answered on that machine; the parent cannot reach its requests from here.
       hasPendingQuestion:
-        !isTerminal(status) &&
-        runtimeRequests.some(
+        resultRun === undefined &&
+        records.runtimeRequests.some(
           (request) =>
             request.kind === "user_input" &&
             request.status === "pending" &&
@@ -948,7 +1030,9 @@ export const makePeerHandlers = Effect.gen(function* () {
       waitTimedOut,
       machine: descriptor.label,
       link: formatThreadLink({ environmentId: descriptor.environmentId, threadId }, shell.title),
-      ...workFields(isTerminal(status) ? yield* workBack(userdataDir(), threadId, shell) : null),
+      ...workFields(
+        resultRun === undefined ? null : yield* workBack(userdataDir(), threadId, shell),
+      ),
     } satisfies Result;
   });
 
@@ -1201,7 +1285,7 @@ export const makePeerHandlers = Effect.gen(function* () {
       const descriptor = yield* environment.getDescriptor;
       const waited = yield* service.waitForThread(
         peerScope(descriptor.environmentId, input.source),
-        { threadId: input.threadId, timeoutMs: input.waitMs },
+        { threadId: input.threadId, timeoutMs: input.waitMs, untilDelegatedWorkSettled: true },
       );
       timedOut = waited.timedOut;
     }
@@ -1220,12 +1304,15 @@ export const makePeerHandlers = Effect.gen(function* () {
       peerScope(descriptor.environmentId, input.source),
       {
         threadId: input.threadId,
+        // Between turns only the command it waits for is running; an interrupt would leave that.
+        stop: true,
         ...(input.reason === undefined ? {} : { reason: input.reason }),
       },
     );
     const taskId = remoteTaskId(descriptor.environmentId, input.threadId);
-    const status = (yield* taskView(input.threadId)).status;
     const dir = userdataDir();
+    if (dir !== null) updateTaskEnd(dir, input.threadId, { cancelled: true });
+    const status = (yield* taskView(input.threadId)).status;
     if (dir !== null) yield* forgetPending(dir, [input.threadId]);
     return {
       taskId,
@@ -1398,13 +1485,13 @@ export const remoteChildrenToSettle = Effect.fn("remoteTasks.remoteChildrenToSet
 });
 
 /**
- * Sends each finished remote task's result to its parent thread. Runs on
- * every terminal run of a pending thread and every 30 s (retries, restarts).
+ * One pass over this machine's remote tasks, which sends each finished one's result to its parent
+ * thread. It also runs on every terminal run of such a task. Null without a fleet.
  */
-export const runDelivery = Effect.gen(function* () {
+export const makeDelivery = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const config = readFleetConfig(NodePath.dirname(serverConfig.environmentIdPath));
-  if (config === null) return;
+  if (config === null) return null;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const environment = yield* ServerEnvironment.ServerEnvironment;
@@ -1444,46 +1531,53 @@ export const runDelivery = Effect.gen(function* () {
           title,
         );
       if (entry.start !== undefined) {
-        if (entry.startError !== undefined) {
+        if (starting.has(threadId)) return null;
+        const startError =
+          entry.startError ??
+          (Date.now() - entry.createdAt > FOLLOWED_MS
+            ? "The parent's code did not arrive before the task expired."
+            : undefined);
+        if (startError !== undefined) {
+          if (entry.startError === undefined) {
+            updatePending(config.userdataDir, (pending) => {
+              const current = pending[threadId];
+              if (current !== undefined) pending[threadId] = { ...current, startError };
+            });
+          }
           return yield* post({
             title: entry.start.title,
             link: link(entry.start.title),
             status: "failed",
-            summary: entry.startError,
+            summary: startError,
             key: `fleet-task-start:${descriptor.environmentId}:${threadId}`,
           });
         }
         // Still waiting for the parent's code: (re)start it outside the sweep's lock.
-        if (startHook !== null && !starting.has(threadId)) {
+        if (startHook !== null) {
           yield* startHook(ThreadId.make(threadId)).pipe(Effect.ignore, Effect.forkDetach);
         }
-        return Date.now() - entry.createdAt > UNDELIVERED_TTL_MS ? ("drop" as const) : null;
+        return null;
       }
       const shell = yield* threads.getThreadShell(ThreadId.make(threadId));
       if (shell === null || shell.deletedAt !== null) return "drop" as const;
-      const { runs } = yield* threads.getThreadRecords(ThreadId.make(threadId), ["runs"]);
-      const run = runs.toSorted((left, right) => left.ordinal - right.ordinal)[0];
-      if (run === undefined || !ThreadManagementService.isTerminalRunStatus(run.status)) {
-        return Date.now() - entry.createdAt > UNDELIVERED_TTL_MS ? ("drop" as const) : null;
+      const { records, resultRun } = yield* taskProgress(threads, config.userdataDir, shell.id);
+      if (resultRun === undefined) {
+        if (Date.now() - entry.createdAt <= FOLLOWED_MS) return null;
+        return yield* post({
+          title: shell.title,
+          link: link(shell.title),
+          status: `still working after ${FOLLOWED_DAYS} days`,
+          summary: "Its result will not arrive by itself any more; task_status still reads it.",
+          key: `fleet-task-overdue:${descriptor.environmentId}:${threadId}`,
+        });
       }
-      const records = yield* threads.getThreadRecords(
-        ThreadId.make(threadId),
-        ["messages", "turnItems", "providerTurns"],
-        {
-          messageRoles: ["assistant"],
-          messageRunIds: [run.id],
-          turnItemRunIds: [run.id],
-          providerTurnAttemptIds: run.activeAttemptId == null ? [] : [run.activeAttemptId],
-          turnItemTypes: ["assistant_message", "error"],
-        },
-      );
       const work = yield* workBack(config.userdataDir, threadId, shell);
       return yield* post({
         title: shell.title,
         link: link(shell.title),
-        status: OrchestratorMcpService.taskStatusForRun(run),
-        summary: subagentResultForRun(records, run).text,
-        key: `fleet-task-result:${descriptor.environmentId}:${threadId}:${run.id}`,
+        status: OrchestratorMcpService.taskStatusForRun(resultRun),
+        summary: yield* reportOf(threads, shell.id, records, resultRun),
+        key: `fleet-task-result:${descriptor.environmentId}:${threadId}:${resultRun.id}`,
         ...workFields(work),
       });
     },
@@ -1561,5 +1655,11 @@ export const runDelivery = Effect.gen(function* () {
     Effect.ignore,
     Effect.forkScoped,
   );
-  yield* sweep.pipe(Effect.repeat(Schedule.spaced(Duration.seconds(30))));
+  return sweep;
+});
+
+/** Delivery for as long as the server runs: a pass every 30 s covers retries and restarts. */
+export const runDelivery = Effect.gen(function* () {
+  const sweep = yield* makeDelivery;
+  if (sweep !== null) yield* sweep.pipe(Effect.repeat(Schedule.spaced(Duration.seconds(30))));
 });
