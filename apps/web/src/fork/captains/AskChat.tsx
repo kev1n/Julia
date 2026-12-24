@@ -108,27 +108,22 @@ export function Exchange(props: { by: Speaker; question: string; answer: string 
 const startAtTop = (element: HTMLElement | null) => element?.scrollIntoView({ block: "start" });
 
 /** The words for a question that is over go nowhere by themselves. */
-function OverChoices(props: { ask: Ask; words: string; hasNext: boolean; onDrop: () => void }) {
+function OverChoices(props: { ask: Ask; box: AskBoxState; hasNext: boolean; onDrop: () => void }) {
   const gt = useGT();
-  const { ask, onDrop } = props;
-  const [sending, setSending] = useState(false);
-  const words = props.words.trim();
+  const { ask, box, onDrop } = props;
   const send = async (chat: NonNullable<Ask["chat"]>) => {
-    setSending(true);
-    const arrived = await sendToChat(chat, words);
-    setSending(false);
-    if (arrived) onDrop();
+    if (await box.pass((words) => sendToChat(chat, words))) onDrop();
   };
   return (
     <div className="flex flex-wrap justify-end gap-x-4 gap-y-1 text-xs">
       <span role="status" className="text-muted-foreground">
         {gt`This no longer waits for an answer.`}
       </span>
-      <InlineButton disabled={sending} onClick={onDrop}>
+      <InlineButton disabled={box.sending} onClick={onDrop}>
         {props.hasNext ? gt`Next question` : gt`Discard draft`}
       </InlineButton>
-      {ask.chat && words !== "" ? (
-        <InlineButton disabled={sending} onClick={() => void send(ask.chat!)}>
+      {ask.chat && box.words.trim() !== "" ? (
+        <InlineButton disabled={box.sending} onClick={() => void send(ask.chat!)}>
           {gt`Send to ${{ name: ask.by.name }}`}
         </InlineButton>
       ) : null}
@@ -191,7 +186,7 @@ export function AskQuestion(props: {
         </div>
       ) : null}
       {ask.isOver ? (
-        <OverChoices ask={ask} words={box.words} hasNext={props.hasNext} onDrop={props.onDrop} />
+        <OverChoices ask={ask} box={box} hasNext={props.hasNext} onDrop={props.onDrop} />
       ) : (
         <div className="flex justify-end gap-4 text-xs">
           {ask.more && !told ? (
