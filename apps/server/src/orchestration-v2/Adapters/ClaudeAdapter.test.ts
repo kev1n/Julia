@@ -44,6 +44,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -5886,7 +5887,8 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       apiErrorStatus: 429,
       terminalReason: "api_error" as const,
       expected: "Claude API rate limit reached. Try again later.",
-      expectedClass: "usage_limit" as const,
+      // Fork: without the CLI's rate-limit evidence, even a 429 is a provider error.
+      expectedClass: "provider_error" as const,
       expectedCode: "api_error_429",
     },
     {
@@ -5963,6 +5965,39 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       if (row.expected !== undefined) assert.equal(terminal.failure.message, row.expected);
       else assert.isNotEmpty(terminal.failure.message);
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { apiErrorStatus: 429, rateLimitEvidence: true },
+    { apiErrorStatus: 429, rateLimitEvidence: false },
+    { apiErrorStatus: 401, rateLimitEvidence: true },
+    { apiErrorStatus: 503, rateLimitEvidence: true },
+    { apiErrorStatus: 529, rateLimitEvidence: true },
+  ])(
+    "classifies Claude API status $apiErrorStatus with quota evidence $rateLimitEvidence",
+    ({ apiErrorStatus, rateLimitEvidence }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Continue.");
+        if (rateLimitEvidence) yield* h.claude.emit(F.assistantError("rate_limit"));
+        yield* h.claude.emit(
+          F.result({
+            result: "API Error",
+            terminalReason: "api_error",
+            isError: true,
+            apiErrorStatus,
+          }),
+        );
+        const terminal = yield* h.awaitTerminal(1);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(
+          terminal.failure.class,
+          apiErrorStatus === 429 && rateLimitEvidence ? "usage_limit" : "provider_error",
+        );
+        if (apiErrorStatus !== 429)
+          assert.notInclude(terminal.failure.message.toLowerCase(), "usage limit");
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("names an expired Claude login instead of the terminal API error", () =>
@@ -8614,6 +8649,77 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("types a background Bash wait as a monitor and a dev server as a command", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Start the dev server and watch CI.");
+      const backgroundBash = (taskId: string, description: string, command: string) => [
+        F.assistantToolUse({
+          id: `toolu_${taskId}`,
+          name: "Bash",
+          input: { description, command, run_in_background: true },
+        }),
+        F.taskStarted({
+          taskId,
+          toolUseId: `toolu_${taskId}`,
+          description,
+          isBackgrounded: true,
+          taskType: "local_bash",
+        }),
+        F.toolResult({
+          toolUseId: `toolu_${taskId}`,
+          content: `Command running in background with ID: ${taskId}`,
+        }),
+      ];
+      yield* h.claude.emitAll([
+        ...backgroundBash("bash-ci", "Watch CI", "gh pr checks 17 --watch --interval 30"),
+        ...backgroundBash("bash-dev", "Dev server", "vp run dev"),
+        F.result({ result: "Waiting on CI." }),
+      ]);
+      yield* h.awaitTerminal(1);
+
+      assert.deepEqual(h.publishedRoster(), [
+        {
+          taskId: "bash-ci",
+          kind: "monitor",
+          description: "Watch CI",
+          command: "gh pr checks 17 --watch --interval 30",
+          itemId: TurnItemId.make("turn-item:provider:claudeAgent:native-item:toolu_bash-ci"),
+          nativeItemId: "toolu_bash-ci",
+          sourceThreadId: ThreadId.make("thread-claude-test"),
+          awaited: true,
+        },
+        {
+          taskId: "bash-dev",
+          kind: "command",
+          description: "Dev server",
+          command: "vp run dev",
+          itemId: TurnItemId.make("turn-item:provider:claudeAgent:native-item:toolu_bash-dev"),
+          nativeItemId: "toolu_bash-dev",
+          sourceThreadId: ThreadId.make("thread-claude-test"),
+        },
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it("recognizes background Bash commands that wait on something finite", () => {
+    const waits = (command: string, runInBackground = true) =>
+      ClaudeAdapter.claudeBashCallWaitsForFinish({
+        name: "Bash",
+        input: { command, run_in_background: runInBackground },
+      });
+    assert.isTrue(waits("gh pr checks 17 --watch"));
+    assert.isTrue(waits("gh run watch 123 --exit-status"));
+    assert.isTrue(waits("sleep 300; date"));
+    assert.isFalse(waits("sleep 5 && npm run dev"));
+    assert.isTrue(waits("until gh pr checks 17 >/dev/null; do sleep 30; done"));
+    assert.isTrue(waits("while kill -0 4242; do sleep 5; done"));
+    assert.isFalse(waits("gh pr checks 17 --watch", false));
+    assert.isFalse(waits("vp run dev"));
+    assert.isFalse(waits("while true; do curl localhost:3000; sleep 5; done"));
+    assert.isFalse(waits("tail -f server.log"));
+  });
+
   it.effect(
     "preserves settled background work against session replacement until an explicit Stop",
     () =>
@@ -8766,6 +8872,28 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           [false, false, true],
         );
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("a Stop that keeps subagents ends the root turn without closing the CLI process", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        query: {
+          // The CLI answers an interrupt with the turn's result and keeps running.
+          onInterrupt: (controller) => controller.emit(F.result({ result: "Interrupted." })),
+        },
+      });
+      yield* h.startTurn("Keep the subagents going.");
+      const activeTurn = yield* h.harness.awaitEventOf("provider_turn.updated");
+      yield* h.runtime.interruptTurn({
+        providerThread: h.providerThread,
+        providerTurnId: activeTurn.providerTurn.id,
+        requestRuntimeRestart: true,
+        keepSubagents: true,
+      });
+      assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+      assert.lengthOf(h.harness.terminals(), 1);
+      assert.equal(h.claude.closeCount(), 0);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   // regression: #16897 completed-without-started fails; started-then-completed waits for result

@@ -23,6 +23,8 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
+import { crewOfLaunch, startsCrew } from "../../../fork/captains/crewLaunch.ts";
+import { launchTags, refuseClaudeOnlyOffClaude } from "../../../fork/claudeOnly.ts";
 import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
@@ -55,6 +57,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
+import { placeLaunch } from "../../../fork/fleet/launchPlacement.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
@@ -627,6 +630,10 @@ const launchesThread = McpToolAccess.startsThreads(
           : runtimeMode;
       if (!replaying) {
         const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+        yield* refuseClaudeOnlyOffClaude(
+          launchTags(caller, input.tags),
+          providers.find(({ instanceId }) => instanceId === modelSelection.instanceId)?.driver,
+        );
         startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, input.runtimeMode, {
           modelSelection,
           supportedRuntimeModes: providers.find(
@@ -667,6 +674,8 @@ const launchesThread = McpToolAccess.startsThreads(
         createdBy: "agent",
         creationSource: "mcp",
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
+        ...launchTags(caller, input.tags),
+        ...crewOfLaunch(scope, caller, input.crew),
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
         ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
         // A link's word for it, like `delegatedFrom`: nothing else may name a run.
@@ -706,7 +715,12 @@ const launchesThread = McpToolAccess.startsThreads(
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
-      if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
+      if (
+        input.notifyOnCompletion === true &&
+        caller !== undefined &&
+        run !== undefined &&
+        !startsCrew(caller)
+      )
         yield* notifyWhenLaunchEnds({
           callerId: caller.id,
           threadId: thread.id,
@@ -734,7 +748,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       Effect.gen(function* () {
         const { scope, threads, caller } = yield* loadCaller();
         const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
-        if (input.notifyOnCompletion === true && caller !== undefined && launched.runId !== null)
+        if (
+          input.notifyOnCompletion === true &&
+          caller !== undefined &&
+          launched.runId !== null &&
+          !startsCrew(caller)
+        )
           yield* notifyWhenLaunchEnds(
             {
               callerId: caller.id,
@@ -768,6 +787,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
         return launched;
       }).pipe(Effect.orElseSucceed(() => launched)),
+    placeLaunch,
   ),
   t3_thread_import: McpToolAccess.startsThreads(
     (input) => input,

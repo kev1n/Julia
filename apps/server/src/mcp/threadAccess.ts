@@ -29,6 +29,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 
+import { refuseHidden } from "../fork/claudeOnly.ts";
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -362,6 +363,7 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
       "The thread was not found.",
     );
   }
+  yield* refuseHidden(context.scope, shell);
   const projection = yield* context.threads
     .getProjectThreadRecords({ projectId: shell.projectId, threadId: targetId }, fields, {
       turnItemTypes: ["user_input_request"],

@@ -46,6 +46,7 @@ import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
+import { withCrewInstructions } from "../fork/captains/captainInstructions.ts";
 import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
@@ -974,7 +975,10 @@ export const layer: Layer.Layer<
       }
       const resolvePolicy = runtimePolicy
         .resolve({ thread: projection.thread, modelSelection: run.modelSelection })
-        .pipe(Effect.result);
+        .pipe(
+          Effect.flatMap(withCrewInstructions(projection.thread, projectionStore.getThreadShell)),
+          Effect.result,
+        );
       // A project can gain folders while queued. Check the actual grants before any startup
       // writes and use that same policy so a removed folder stays revoked.
       const sharedPolicy = sharedPaths ? yield* resolvePolicy : undefined;
@@ -2162,6 +2166,11 @@ export const layer: Layer.Layer<
                 budgetProviderThread.contextUsage?.usedTokens === undefined
                   ? yield* nativeContextEstimate
                   : 0,
+              fork: effectiveHandoffs.some((handoff) =>
+                projection.contextTransfers.some(
+                  (transfer) => transfer.id === handoff.transferId && transfer.type === "fork",
+                ),
+              ),
             });
           }),
         };

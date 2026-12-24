@@ -34,7 +34,11 @@ import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from 
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -43,6 +47,7 @@ import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { FEEDBACK_CLI_CLIENT_LABEL } from "../feedback/FeedbackReport.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
+import * as FleetRoutes from "../fork/fleet/routes.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ServerHttp from "../http.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -1336,6 +1341,61 @@ it.effect("gives outside clients an upload URL on the origin their request reach
 
       const proxied = yield* prepareUpload({ "x-forwarded-proto": "https" });
       expect(new URL(proxied.uploadUrl).protocol).toBe("https:");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("leaves /fork/fleet to the fleet secret and keeps /mcp behind MCP auth", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fleetRoutes = FleetRoutes.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+            Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({}),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+            Layer.mock(ProjectService.ProjectService)({}),
+            Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
+            Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({}),
+            Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+          ),
+        ),
+      );
+      yield* HttpRouter.serve(
+        McpHttpServer.layerHttp(Layer.empty, fleetRoutes).pipe(
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              resolve: () => Effect.undefined,
+            }),
+          ),
+          Layer.provide(
+            Layer.succeed(McpHttpServer.McpClientAuthenticator, {
+              authenticate: () => Effect.undefined,
+            }),
+          ),
+        ),
+        { disableListenLog: true, disableLogger: true },
+      ).pipe(Layer.build);
+      const httpClient = yield* HttpClient.HttpClient;
+
+      // No fork-fleet.json here, so the fleet handler answers 404 as routes.ts does.
+      const drain = yield* httpClient.post("/fork/fleet/drain", {
+        headers: { authorization: "Bearer fleet-secret" },
+        body: HttpBody.text(`{"action":"peek","release":"r"}`, "application/json"),
+      });
+      expect(drain.status).toBe(404);
+      expect(yield* drain.text).not.toContain("invalid_mcp_credential");
+
+      const mcp = yield* httpClient.post("/mcp", {
+        headers: { accept: "application/json, text/event-stream" },
+        body: HttpBody.text(
+          `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+          "application/json",
+        ),
+      });
+      expect(mcp.status).toBe(401);
+      expect(yield* mcp.text).toContain("invalid_mcp_credential");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

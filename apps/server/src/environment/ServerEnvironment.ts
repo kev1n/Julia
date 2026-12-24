@@ -32,6 +32,7 @@ import { isSpeechPlatformSupported } from "../speech/platform.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
+import { readForkEnvironmentLabel } from "../fork/environmentLabel.ts";
 
 export class ServerEnvironmentIdPersistenceError extends Schema.TaggedError<ServerEnvironmentIdPersistenceError>()(
   "ServerEnvironmentIdPersistenceError",
@@ -199,7 +200,12 @@ export const make = Effect.gen(function* () {
   // Host label and machine probes spawn OS commands; run them concurrently with startup and join on descriptor reads.
   const hostMetadataFiber = yield* Effect.all(
     {
-      label: resolveServerEnvironmentLabel({ cwdBaseName }),
+      label: Effect.gen(function* () {
+        return (
+          (yield* readForkEnvironmentLabel(path.dirname(serverConfig.environmentIdPath))) ??
+          (yield* resolveServerEnvironmentLabel({ cwdBaseName }))
+        );
+      }),
       machine: detectServerEnvironmentMachineKind(),
     },
     { concurrency: "unbounded" },
@@ -372,8 +378,14 @@ export const make = Effect.gen(function* () {
   // A settings `environmentName` renames this environment live; empty uses the machine's name.
   // Settings are cached in memory, but a reload can wait on disk, so a stall keeps the last name.
   let lastEnvironmentName = "";
+  // Fork: clients offer their per-thread auto-settle switch only while automatic settling is on.
+  let autoSettles = false;
   const environmentName = serverSettings.getSettings.pipe(
     Effect.map((settings) => {
+      autoSettles = [settings, ...Object.values(settings.projectSettingsOverrides)].some(
+        (entry) =>
+          entry.sidebarAutoSettleOnMerge === true || entry.sidebarAutoSettleAfterDays != null,
+      );
       lastEnvironmentName = settings.environmentName.trim();
       return lastEnvironmentName;
     }),
@@ -398,7 +410,11 @@ export const make = Effect.gen(function* () {
           ...(machine === null ? {} : { machine }),
         },
         ...(alwaysOn === undefined ? {} : { alwaysOn }),
-        capabilities: { ...baseDescriptor.capabilities, agentActivityPublishing },
+        capabilities: {
+          ...baseDescriptor.capabilities,
+          agentActivityPublishing,
+          threadAutoSettleOptOut: autoSettles,
+        },
       };
     }),
   });

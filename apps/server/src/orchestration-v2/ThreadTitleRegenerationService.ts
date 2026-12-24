@@ -22,6 +22,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as ServerSettings from "../serverSettings.ts";
+import { isClaudeOnly } from "../fork/claudeOnly.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -166,6 +167,13 @@ const make = Effect.gen(function* () {
       );
       if (projection.thread.titleRegeneration?.requestId !== input.requestId) {
         return { status: "stale" as const };
+      }
+      // Fork: any provider can end up writing a title, so a claude-only thread keeps the one it has.
+      if (isClaudeOnly(projection.thread)) {
+        return {
+          status: "failed" as const,
+          message: "T3 does not write titles for a claude-only thread. Rename it yourself.",
+        };
       }
 
       const project = yield* projects.get(projection.thread.projectId);

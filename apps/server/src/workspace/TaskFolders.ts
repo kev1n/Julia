@@ -247,12 +247,14 @@ export class TaskFolders extends Context.Service<
     /**
      * Removes the worktree at `path` for good, or the whole task folder when `path` is its root
      * or project folder. Protects registered projects and any task folder or standalone
-     * worktree still in use by a thread.
+     * worktree still in use by a thread. Fork: a caller that names the threads it is finishing
+     * (`finishedThreadIds`) is only stopped by another open thread.
      */
     readonly removeWorktree: (input: {
       readonly cwd: string;
       readonly path: string;
       readonly force: boolean;
+      readonly finishedThreadIds?: ReadonlyArray<ThreadId> | undefined;
       readonly projectCommands: ProjectCommandsNow;
     }) => Effect.Effect<void, TaskFolderError | GitCommandError>;
     /**
@@ -1853,11 +1855,12 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => [value]),
         );
 
-  const worktreeThreadIds: TaskFolders["Service"]["worktreeThreadIds"] = Effect.fn(
-    "TaskFolders.worktreeThreadIds",
-  )(function* (worktreePath) {
+  const worktreeThreadIds = Effect.fn("TaskFolders.worktreeThreadIds")(function* (
+    worktreePath: string,
+    includeArchived = true,
+  ) {
     const bindings = yield* projections
-      .getThreadWorktreePaths({ includeArchived: true })
+      .getThreadWorktreePaths({ includeArchived })
       .pipe(Effect.mapError(fail("read", "Could not list the threads' worktrees")));
     return yield* findWorktreeThreadIds(bindings, worktreePath).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -1899,8 +1902,9 @@ const make = Effect.gen(function* () {
     // A client can attach a thread after the orphan check or before a forced retry.
     const checkUnused = Effect.gen(function* () {
       // A thread at the task folder root can use any checkout underneath it.
-      const threadIds = yield* worktreeThreadIds(found?.root ?? target);
-      if (threadIds.length > 0) {
+      const finished = input.finishedThreadIds;
+      const threadIds = yield* worktreeThreadIds(found?.root ?? target, finished === undefined);
+      if (threadIds.some((threadId) => !finished?.includes(threadId))) {
         return yield* new TaskFolderError({
           operation: "remove",
           detail: "The worktree is still used by a thread.",

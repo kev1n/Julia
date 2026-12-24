@@ -22,6 +22,7 @@ import {
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpModelOption,
+  type OrchestratorMcpRuntimeMode,
   type OrchestratorMcpCreateThreadsInput,
   type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpCreatedThread,
@@ -76,6 +77,7 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+import { multiTabStrips } from "@t3tools/shared/chatStrip";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -102,6 +104,15 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { accountWithLimitLeft } from "../fork/accountWithLimitLeft.ts";
+import {
+  claudeOnlyTags,
+  isClaudeOnly,
+  isHiddenFrom,
+  refuseHidden,
+  runsOnClaude,
+} from "../fork/claudeOnly.ts";
+import { crewOfStarter } from "../fork/captains/crewLaunch.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -644,7 +655,7 @@ export const validateModelOptions = (
     : Effect.succeed(normalized);
 };
 
-function taskStatusForRun(
+export function taskStatusForRun(
   run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork"> | undefined,
 ): OrchestratorMcpDelegateTaskResult["status"] {
   switch (run === undefined ? undefined : runOutcome(run)) {
@@ -922,6 +933,28 @@ function canExposeTaskRunResult(run: OrchestrationV2Run | undefined): run is Orc
   );
 }
 
+/**
+ * Fork: delegated tasks run unattended, so a mode that stops for
+ * approval would leave prompts in a child thread nobody watches. Refuse rather
+ * than escalate past the parent's mode.
+ */
+export function resolveDelegatedRuntimeMode(
+  parentMode: RuntimeMode,
+  requested: OrchestratorMcpRuntimeMode | undefined,
+  target?: Pick<ResolvedTarget, "modelSelection" | "supportedRuntimeModes">,
+): Effect.Effect<RuntimeMode, OrchestratorMcpFailure> {
+  return resolveRuntimeMode(parentMode, requested, target).pipe(
+    Effect.filterOrFail(
+      (resolved) => runtimeModeRank(resolved) >= runtimeModeRank("auto"),
+      (resolved) =>
+        failure(
+          "runtime_mode_requires_approval",
+          `Delegated tasks cannot run in ${resolved}, which stops for approval. Delegate from a thread in auto or full-access mode.`,
+        ),
+    ),
+  );
+}
+
 function stablePart(value: string): string {
   return encodeURIComponent(value);
 }
@@ -1119,6 +1152,7 @@ function listItemFromShell(
   scope: McpInvocationScope,
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
+  tabGroup: number | undefined,
 ): OrchestratorMcpThreadListItem {
   return {
     threadId: shell.id,
@@ -1139,6 +1173,7 @@ function listItemFromShell(
     ...threadSnooze(shell, nowMs),
     pinned: shell.pinnedAt != null,
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
+    ...(shell.triage ? { triage: shell.triage } : {}),
     ...threadBackgroundWork(shell),
     waitingForInput: shell.pendingRuntimeRequest !== null,
     parentThreadId: shell.lineage.parentThreadId,
@@ -1146,6 +1181,7 @@ function listItemFromShell(
     ...orchestratorMcpThreadReadOnly(shell),
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
     itemCount: shell.visibleItemCount,
+    ...(tabGroup === undefined ? {} : { tabGroup }),
     createdAt: DateTime.formatIso(shell.createdAt),
     updatedAt: DateTime.formatIso(shell.updatedAt),
   };
@@ -1188,6 +1224,7 @@ function threadDetail(
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
   firstPage: boolean,
+  tabs: ReadonlyArray<OrchestrationV2ThreadShell>,
 ): OrchestratorMcpThreadDetail {
   const pendingQuestionRequestIds = liveQuestionRequestIds(projection);
   const backgroundWork = threadBackgroundWork(shell);
@@ -1243,8 +1280,20 @@ function threadDetail(
     ...threadSnooze(shell, nowMs),
     ...(shell.pinnedAt != null ? { pinned: true } : {}),
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
+    ...(shell.triage ? { triage: shell.triage } : {}),
     ...(backgroundWork.blockedOnThreadWait ? { blockedOnThreadWait: true } : {}),
     ...(pendingBackgroundTasks.length === 0 ? {} : { pendingBackgroundTasks }),
+    ...(tabs.length === 0
+      ? {}
+      : {
+          tabs: tabs.map((tab) => ({
+            threadId: tab.id,
+            title: tab.title,
+            status: threadStatus(tab),
+            lastUsedAt: DateTime.formatIso(ThreadManagementService.chatTabLastUsedAt(tab)),
+            ...(tab.tabClosedAt == null ? {} : { closed: true as const }),
+          })),
+        }),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
     updatedAt: DateTime.formatIso(projection.thread.updatedAt),
   };
@@ -1744,13 +1793,20 @@ const make = Effect.gen(function* () {
 
   const loadScopedThread = Effect.fn("OrchestratorMcpService.loadScopedThread")(function* <
     K extends "runs",
-  >(scope: McpInvocationScope, threadId: ThreadId, callerFields: ReadonlyArray<K>) {
+  >(
+    scope: McpInvocationScope,
+    threadId: ThreadId,
+    callerFields: ReadonlyArray<K>,
+    access: "read" | "send" = "read",
+  ) {
     const caller = yield* loadCaller(scope, callerFields);
     // Only the thread row: the caller's own record holds just its active runs.
     const target: Pick<OrchestrationV2ThreadProjection, "thread"> =
       caller.parent !== undefined && threadId === caller.parent.thread.id
         ? caller.parent
         : yield* loadTargetThread(scope, threadId);
+    // Fork: a send tells the sender nothing, and a helper elsewhere delivers its result as one.
+    if (access === "read") yield* refuseHidden(scope, target.thread);
     return { ...caller, target } as const;
   });
 
@@ -1845,6 +1901,7 @@ const make = Effect.gen(function* () {
         `Thread ${threadId} is no longer available.`,
       );
     }
+    yield* refuseHidden(scope, shell);
     const input = { projectId: shell.projectId, threadId: shell.id };
     // Acknowledging a caller's child-task result matches it against every run and transfer.
     if (
@@ -1992,6 +2049,13 @@ const make = Effect.gen(function* () {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
     const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
+    const enabledForProject = (candidateInstanceId: ServerProvider["instanceId"]) =>
+      input.skipProjectEnablementFilter === true
+        ? Effect.succeed(true)
+        : threadManagement.isProviderInstanceEnabledForProject({
+            projectId: input.parent.thread.projectId,
+            instanceId: candidateInstanceId,
+          });
     let instanceId = requestedInstanceId;
 
     if (instanceId === undefined && requestedDriver !== undefined) {
@@ -2006,24 +2070,24 @@ const make = Effect.gen(function* () {
           `No V2 provider adapter is registered for driver ${requestedDriver}.`,
         );
       }
+      // Preserve the parent's model/options even when its account cannot run;
+      // compatible account selection below resolves availability. An instance
+      // the project turned off cannot serve the child, so selection skips it
+      // for the next healthy candidate instead of failing the enablement check.
       const healthyCandidates = candidates.filter(
         (candidate) => providerConstraints(candidate, true).length === 0,
       );
-      const inheritedCandidate = healthyCandidates.find(
-        (candidate) => candidate.instanceId === input.parent.thread.modelSelection.instanceId,
+      const inheritedCandidate = input.providers.find(
+        (candidate) =>
+          candidate.instanceId === input.parent.thread.modelSelection.instanceId &&
+          candidate.driver === requestedDriver,
       );
       const orderedCandidates = [
         ...(inheritedCandidate === undefined ? [] : [inheritedCandidate]),
         ...healthyCandidates.filter((candidate) => candidate !== inheritedCandidate),
       ];
       for (const candidate of orderedCandidates) {
-        const enabledForProject =
-          input.skipProjectEnablementFilter === true ||
-          (yield* threadManagement.isProviderInstanceEnabledForProject({
-            projectId: input.parent.thread.projectId,
-            instanceId: candidate.instanceId,
-          }));
-        if (enabledForProject) {
+        if (yield* enabledForProject(candidate.instanceId)) {
           instanceId = candidate.instanceId;
           break;
         }
@@ -2052,15 +2116,16 @@ const make = Effect.gen(function* () {
         `Provider instance ${instanceId} uses driver ${provider.driver}, not ${requestedDriver}.`,
       );
     }
-    const constraints = providerConstraints(
-      provider,
-      orchestrationCapableInstanceIds.has(provider.instanceId),
-    );
-    if (constraints.length > 0) {
-      return yield* failure(
-        "provider_unavailable",
-        `Provider ${instanceId} cannot run a child task: ${constraints.join(" ")}`,
+    if (requestedInstanceId !== undefined) {
+      const constraints = providerConstraints(
+        provider,
+        orchestrationCapableInstanceIds.has(provider.instanceId),
       );
+      if (constraints.length > 0)
+        return yield* failure(
+          "provider_unavailable",
+          `Provider ${instanceId} cannot run a child task: ${constraints.join(" ")}`,
+        );
     }
 
     const inheritedSelection = input.parent.thread.modelSelection;
@@ -2082,25 +2147,15 @@ const make = Effect.gen(function* () {
         `Provider ${instanceId} has no model available for inheritance.`,
       );
     }
+    // Fork: model and options are checked against the account the
+    // child resolves to below, which may differ from an unavailable inherited one.
     const optionCatalogModel =
       requestedModel === undefined
         ? undefined
         : modelCatalogSwitchedByOptions(provider, model, input.target?.options);
-    if (requestedModel !== undefined && optionCatalogModel === undefined) {
-      yield* requireAdvertisedModel(provider, model);
-    }
     const advertised = advertisedModel(provider, model);
     const descriptors = (advertised ?? optionCatalogModel)?.capabilities?.optionDescriptors;
-    const validatedOptions = validateModelOptions(
-      provider,
-      model,
-      input.target?.options,
-      optionCatalogModel,
-    );
-    // A retry only replays its accepted command; options it can no longer validate must not refuse it.
-    const requestedOptions = yield* input.skipAgentModeRefusal === true
-      ? validatedOptions.pipe(Effect.orElseSucceed(() => undefined))
-      : validatedOptions;
+    const requestedOptions = withLegacyUltracodeEffort(descriptors, input.target?.options);
     if (input.skipAgentModeRefusal !== true) {
       yield* refuseAgentModePick({
         callerRuntimeMode: input.parent.thread.runtimeMode,
@@ -2138,9 +2193,62 @@ const make = Effect.gen(function* () {
       }
       options = [...selections.values()];
     }
+    const modelSelection = { instanceId, model, ...(options === undefined ? {} : { options }) };
+    // Fork: an explicit account is a pin. Only inherited/Auto targets may move
+    // to a compatible account with limits left.
+    const now = yield* Clock.currentTimeMillis;
+    const movesAccount =
+      requestedInstanceId === undefined &&
+      accountWithLimitLeft(modelSelection, input.providers, now).instanceId !== instanceId;
+    const resolved = movesAccount
+      ? accountWithLimitLeft(modelSelection, input.providers, now, {
+          // Moving to another account must not land on one the project turned off.
+          eligibleInstanceIds: new Set(
+            yield* Effect.filter(orchestrationCapableInstanceIds, enabledForProject),
+          ),
+        })
+      : modelSelection;
+    const finalProvider =
+      input.providers.find((candidate) => candidate.instanceId === resolved.instanceId) ?? provider;
+    const finalOptionCatalogModel =
+      requestedModel === undefined
+        ? undefined
+        : modelCatalogSwitchedByOptions(finalProvider, model, input.target?.options);
+    if (requestedModel !== undefined && finalOptionCatalogModel === undefined) {
+      yield* requireAdvertisedModel(finalProvider, model);
+    }
+    const constraints = providerConstraints(
+      finalProvider,
+      orchestrationCapableInstanceIds.has(resolved.instanceId),
+    );
+    if (constraints.length > 0) {
+      return yield* failure(
+        "provider_unavailable",
+        `Provider ${resolved.instanceId} cannot run a child task: ${constraints.join(" ")}`,
+      );
+    }
+    let selection = resolved;
+    if (requestedOptions !== undefined || resolved.instanceId !== instanceId) {
+      const invalid = invalidOptionSelections(
+        resolved.instanceId === instanceId ? (requestedOptions ?? []) : (resolved.options ?? []),
+        (advertisedModel(finalProvider, model) ?? finalOptionCatalogModel)?.capabilities
+          ?.optionDescriptors,
+      );
+      if (invalid.length > 0) {
+        // A retry only replays its accepted command; options it can no longer validate are dropped, not refused.
+        if (input.skipAgentModeRefusal !== true) {
+          return yield* failure(
+            "invalid_request",
+            `Model ${model} on provider ${resolved.instanceId} rejected options: ${invalid.join(" ")}`,
+          );
+        }
+        const { options: _dropped, ...withoutOptions } = resolved;
+        selection = withoutOptions;
+      }
+    }
     return {
-      modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
-      supportedRuntimeModes: provider.supportedRuntimeModes,
+      modelSelection: selection,
+      supportedRuntimeModes: finalProvider.supportedRuntimeModes,
     };
   });
 
@@ -2221,6 +2329,7 @@ const make = Effect.gen(function* () {
         { messageRoles: ["user"], omitSettledLeafNodes: true, omitSettledSubagents: true },
       )
       .pipe(Effect.mapError(threadManagementFailure));
+    yield* refuseHidden(scope, childControls.thread);
     const childRun = delegatedTaskRun(childControls, task);
     const progress = delegatedTaskProgress(childControls, {
       unsettled: task.result === null && task.cancelledRunId === undefined,
@@ -2743,7 +2852,27 @@ const make = Effect.gen(function* () {
    * broader than the caller's own, so editing its prompt cannot run work above
    * the caller's limits.
    */
+  const isTaskHidden = (scope: McpInvocationScope, task: Pick<ScheduledTask, "threadId">) =>
+    task.threadId === null || runsOnClaude(scope)
+      ? Effect.succeed(false)
+      : threadManagement.getThreadShell(task.threadId).pipe(
+          Effect.map((shell) => shell !== null && isHiddenFrom(scope, shell)),
+          Effect.orElseSucceed(() => true),
+        );
+
+  /** Fork: a task bound to no thread starts new ones, which would not carry the tag. */
+  const refuseUnboundSchedule = (thread: Parameters<typeof isClaudeOnly>[0] | undefined) =>
+    thread !== undefined && isClaudeOnly(thread)
+      ? Effect.fail(
+          failure(
+            "invalid_request",
+            "A claude-only thread schedules only for itself. Set bindToCurrentThread: true.",
+          ),
+        )
+      : Effect.void;
+
   const loadScheduledTask = Effect.fn("OrchestratorMcpService.loadScheduledTask")(function* (
+    scope: McpInvocationScope,
     scheduledTaskId: ScheduledTask["id"],
     limits: {
       readonly runtimeMode: RuntimeMode;
@@ -2758,7 +2887,7 @@ const make = Effect.gen(function* () {
         ),
       );
     const task = tasks.find((candidate) => candidate.id === scheduledTaskId);
-    if (task === undefined) {
+    if (task === undefined || (yield* isTaskHidden(scope, task))) {
       return yield* failure("task_not_found", `Scheduled task ${scheduledTaskId} was not found.`);
     }
     yield* requireScheduledTaskWithinLimits(task, limits);
@@ -2782,6 +2911,7 @@ const make = Effect.gen(function* () {
             : "bindToCurrentThread binds to this thread, which belongs to a different project.",
         );
       }
+      if (!bindToCurrentThread) yield* refuseUnboundSchedule(parent?.thread);
       const modelSelection =
         parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
       const derivedTitle = promptTitle(input.prompt);
@@ -2852,10 +2982,15 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not list scheduled tasks: ${error.message}`),
             ),
           );
+        // Fork: a task's title and prompt come from the thread it is bound to.
+        const hidden = new Set(
+          (yield* Effect.filter(tasks, (task) => isTaskHidden(scope, task))).map(({ id }) => id),
+        );
         return {
           tasks: tasks
             .filter(
               (task) =>
+                !hidden.has(task.id) &&
                 (projectId === undefined || task.projectId === projectId) &&
                 (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
             )
@@ -2871,7 +3006,7 @@ const make = Effect.gen(function* () {
     updateScheduledTask: Effect.fn("OrchestratorMcpService.updateScheduledTask")(
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-        const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        const existing = yield* loadScheduledTask(scope, input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         if (
           input.bindToCurrentThread === true &&
@@ -2902,6 +3037,7 @@ const make = Effect.gen(function* () {
             : input.bindToCurrentThread && parent !== undefined
               ? parent.thread.id
               : null;
+        if (threadId === null) yield* refuseUnboundSchedule(parent?.thread);
         // Reset the workspace only when the binding flips, so unbinding cannot leave runs in the shared checkout.
         const workspaceStrategy =
           (threadId === null) === (existing.threadId === null)
@@ -2950,7 +3086,7 @@ const make = Effect.gen(function* () {
     deleteScheduledTask: Effect.fn("OrchestratorMcpService.deleteScheduledTask")(
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-        const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        const existing = yield* loadScheduledTask(scope, input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         yield* scheduledTasks
           .delete({ id: existing.id })
@@ -3385,7 +3521,7 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
-      const runtimeMode = yield* resolveRuntimeMode(
+      const runtimeMode = yield* resolveDelegatedRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
         target,
@@ -3742,6 +3878,8 @@ const make = Effect.gen(function* () {
           status: cancelled ? "cancelled" : current.status,
         } satisfies OrchestratorMcpTaskCancelResult;
       }
+      // Stop reaches live turns, descendants, and durable recovery reservations.
+      // An unstarted task with none of these keeps its delivery.
       const child = yield* loadThreadRecords(childThreadId, ["runs"]);
       if (
         current.workState !== "waiting_for_children" &&
@@ -3750,7 +3888,10 @@ const make = Effect.gen(function* () {
           (run) =>
             run.status === "queued" &&
             (run.delegatedTaskId === input.taskId || run.id === current.childRunId),
-        )
+        ) &&
+        !(yield* threadManagement
+          .delegatedTaskResultPending(childThreadId)
+          .pipe(Effect.mapError(threadManagementFailure)))
       ) {
         if (yield* cancelOrphan) return { taskId: input.taskId, status: "cancelled" };
         return yield* failure(
@@ -3875,6 +4016,8 @@ const make = Effect.gen(function* () {
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),
+                  ...claudeOnlyTags(parent.thread),
+                  ...crewOfStarter(parent.thread, scope.environmentId),
                   ...(initialMessage === undefined ? {} : { initialMessage }),
                 })
                 .pipe(
@@ -4010,6 +4153,14 @@ const make = Effect.gen(function* () {
       }
       const listFailure = (error: unknown) =>
         failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
+      // Numbered before any filter, so a tab keeps its number on every page.
+      const tabGroups = new Map(
+        multiTabStrips(
+          yield* threadManagement
+            .listProjectThreads({ projectId: projectId ?? undefined, includeSubagents: true })
+            .pipe(Effect.mapError(listFailure)),
+        ).flatMap((tabs, index) => tabs.map((tab) => [tab.id, index + 1] as const)),
+      );
       // An empty list is no filter: clients that fill every optional field send `[]`.
       const statuses =
         input.statuses === undefined || input.statuses.length === 0
@@ -4074,10 +4225,11 @@ const make = Effect.gen(function* () {
       if (statuses === null && input.snoozed === undefined) {
         total = candidates.length;
         counted = candidates.slice(cursor, cursor + limit);
-        page = yield* shellsOf(counted);
+        page = (yield* shellsOf(counted)).filter((thread) => !isHiddenFrom(scope, thread));
       } else {
         // Status and snooze state are derived from the shell.
         const filtered = (yield* shellsOf(candidates))
+          .filter((thread) => !isHiddenFrom(scope, thread))
           .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
           .filter(
             (thread) => input.snoozed === undefined || isSnoozed(thread, nowMs) === input.snoozed,
@@ -4087,7 +4239,9 @@ const make = Effect.gen(function* () {
         counted = page;
       }
       const currentThreadId = parent?.thread.id ?? null;
-      const rows = page.map((shell) => listItemFromShell(scope, shell, nowMs));
+      const rows = page.map((shell) =>
+        listItemFromShell(scope, shell, nowMs, tabGroups.get(shell.id)),
+      );
       const kept = threadListRowsWithinBudget({ projectId, currentThreadId, total }, rows);
       // A page cut short for size resumes at the first thread left out.
       const leftOut = page.at(kept);
@@ -4158,6 +4312,12 @@ const make = Effect.gen(function* () {
         shell,
         yield* Clock.currentTimeMillis,
         firstPage,
+        firstPage
+          ? yield* threadManagement.getChatTabs(shell).pipe(
+              Effect.map((tabs) => tabs.filter((tab) => !isHiddenFrom(scope, tab))),
+              Effect.mapError(threadManagementFailure),
+            )
+          : [],
       );
       const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
       const recentRuns =
@@ -4249,7 +4409,12 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadReadResult;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
-      const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
+      const { parent, limits, target } = yield* loadScopedThread(
+        scope,
+        input.threadId,
+        ["runs"],
+        "send",
+      );
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       yield* assertSendableThread(target.thread, parent?.thread.id);
@@ -4299,7 +4464,11 @@ const make = Effect.gen(function* () {
         );
       return {
         threadId: input.threadId,
-        link: threadLinkFor(scope, input.threadId, target.thread.title),
+        link: threadLinkFor(
+          scope,
+          input.threadId,
+          isHiddenFrom(scope, target.thread) ? undefined : target.thread.title,
+        ),
         messageId,
         runId: result.run.id,
         ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
@@ -4458,6 +4627,7 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           reason: agentStopReason(input.reason),
+          ...(input.keepSubagents === true ? { keepSubagents: true } : {}),
         })
         .pipe(
           Effect.mapError((error) =>

@@ -22,10 +22,13 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 
-const layerServerEnvironment = (baseDir: string) =>
+const layerServerEnvironment = (
+  baseDir: string,
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+) =>
   ServerEnvironment.layer.pipe(
     Layer.provide(ServerSecretStore.layer),
-    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(ServerSettings.layerTest(settings)),
     Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
   );
 
@@ -263,6 +266,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     }),
   );
 
+  // Fork: automatic settling is off by default.
+  it.effect("offers the per-thread auto-settle switch only while automatic settling is on", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const offered = Effect.fn(function* (settings: Parameters<typeof layerServerEnvironment>[1]) {
+        const baseDir = yield* fs.makeTempDirectoryScoped();
+        const descriptor = yield* Effect.flatMap(
+          ServerEnvironment.ServerEnvironment,
+          (environment) => environment.getDescriptor,
+        ).pipe(Effect.provide(layerServerEnvironment(baseDir, settings)));
+        return descriptor.capabilities.threadAutoSettleOptOut;
+      });
+      expect(yield* offered({})).toBe(false);
+      expect(yield* offered({ sidebarAutoSettleAfterDays: 7 })).toBe(true);
+    }),
+  );
   it.effect("persists the environment id across service restarts", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

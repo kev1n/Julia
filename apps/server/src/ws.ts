@@ -231,6 +231,10 @@ import {
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
+import * as ForkAskSources from "./fork/captains/askSources.ts";
+import * as ForkPages from "./fork/pages/pages.ts";
+import * as ForkThreadAsk from "./fork/captains/threadAsk.ts";
+import * as ThreadHistory from "./fork/threadHistory/ThreadHistory.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
@@ -309,6 +313,7 @@ import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
+import * as ForkDrain from "./fork/drain.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
@@ -3013,12 +3018,33 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
         return { snapshotSequence, threads: [...threads.threads, ...threads.archivedThreads] };
       },
     );
+    // Fork: a thread's other chat tabs belong to its family. A tab opened with + has a lineage of
+    // its own, so the lineage read misses it.
+    const readThreadFamily = Effect.fn("ws.orchestrationV2.readThreadFamily")(function* (
+      threadId: ThreadId,
+    ) {
+      const message = "Failed to load the thread family";
+      const family = yield* readOmittableShellRows(
+        { location: "active", familyOf: threadId },
+        message,
+      );
+      const tabs = yield* threadManagement
+        .getChatTabs({
+          id: threadId,
+          projectId: family.threads.find((candidate) => candidate.id === threadId)?.projectId,
+        })
+        .pipe(
+          Effect.mapError((cause) => new OrchestrationV2GetShellSnapshotError({ message, cause })),
+        );
+      const known = new Set(family.threads.map((candidate) => candidate.id));
+      return {
+        ...family,
+        threads: [...family.threads, ...tabs.filter((tab) => !known.has(tab.id))],
+      };
+    });
     return OrchestrationReadWsRpcGroup.of({
       [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input) =>
-        readOmittableShellRows(
-          { location: "active", familyOf: input.threadId },
-          "Failed to load the thread family",
-        ).pipe(
+        readThreadFamily(input.threadId).pipe(
           Effect.map((family) => ({
             ...family,
             ...(input.compactShell === true ? { compactShell: true as const } : {}),
@@ -3375,6 +3401,11 @@ const layerWsRpc = (
         const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
         const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
         const threadSearch = yield* ThreadSearch.ThreadSearch;
+        const threadHistory = yield* ThreadHistory.ThreadHistory;
+        const forkAskServices = yield* Effect.context<
+          | Effect.Services<ReturnType<typeof ForkThreadAsk.answerThreadAsk>>
+          | Effect.Services<ReturnType<typeof ForkAskSources.answerOutsideAsk>>
+        >();
 
         const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
@@ -3788,38 +3819,8 @@ const layerWsRpc = (
                         workspaceStrategy,
                       });
                       return yield* ThreadMessageIntake.launchThread({
+                        ...ThreadLaunchService.launchInputFromWire(input, workspaceStrategy),
                         ...(projectCheckStartedAt && { projectCheckStartedAt }),
-                        commandId: input.commandId,
-                        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-                        ...(input.reuseExistingThread === undefined
-                          ? {}
-                          : { reuseExistingThread: input.reuseExistingThread }),
-                        projectId: input.projectId,
-                        title: input.title,
-                        ...(input.generateTitle === undefined
-                          ? {}
-                          : { generateTitle: input.generateTitle }),
-                        modelSelection: input.modelSelection,
-                        runtimeMode: input.runtimeMode,
-                        interactionMode: input.interactionMode,
-                        workspaceStrategy,
-                        ...(input.group === undefined ? {} : { group: input.group }),
-                        ...(input.initialMessage === undefined
-                          ? {}
-                          : {
-                              initialMessage: {
-                                ...(input.initialMessage.messageId === undefined
-                                  ? {}
-                                  : { messageId: input.initialMessage.messageId }),
-                                text: input.initialMessage.text,
-                                attachments: input.initialMessage.attachments,
-                                ...(input.initialMessage.context === undefined
-                                  ? {}
-                                  : { context: input.initialMessage.context }),
-                              },
-                            }),
-                        createdBy: "user",
-                        creationSource: input.creationSource ?? "web",
                       });
                     }).pipe(Effect.provide(intakeContext)),
                   )
@@ -3858,7 +3859,8 @@ const layerWsRpc = (
                         new OrchestrationV2ThreadLaunchError({
                           commandId: input.commandId,
                           projectId: input.projectId,
-                          message: "Failed to launch thread",
+                          // Fork: say why a draining server refused it (fork/drain.ts).
+                          message: ForkDrain.refusalIn(cause.cause) ?? "Failed to launch thread",
                           cause,
                           ...(isOrchestratorThreadAlreadyExistsError(cause.cause)
                             ? { threadIdTaken: true as const }
@@ -4376,6 +4378,15 @@ const layerWsRpc = (
             }),
           [WS_METHODS.serverGetProcessDiagnostics]: (_input) => processDiagnostics.read,
           [WS_METHODS.serverGetHostResources]: (_input) => hostResources.read,
+          [WS_METHODS.forkThreadHistory]: (input) => threadHistory.watch(input.threadId),
+          [WS_METHODS.forkAnswerThreadAsk]: (input) =>
+            ForkThreadAsk.answerThreadAsk(input).pipe(Effect.provideContext(forkAskServices)),
+          [WS_METHODS.forkListOutsideAsks]: () =>
+            ForkAskSources.listOutsideAsks.pipe(Effect.provideContext(forkAskServices)),
+          [WS_METHODS.forkAnswerOutsideAsk]: (input) =>
+            ForkAskSources.answerOutsideAsk(input).pipe(Effect.provideContext(forkAskServices)),
+          [WS_METHODS.forkListPages]: () =>
+            ForkPages.listPages.pipe(Effect.provideContext(forkAskServices)),
           [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
             processResourceMonitor.readHistory(input),
           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
@@ -4928,6 +4939,7 @@ const layerWsRpc = (
                 cwd: input.cwd,
                 path: input.path,
                 force: input.force === true,
+                finishedThreadIds: input.finishedThreadIds,
                 projectCommands,
               })
               .pipe(

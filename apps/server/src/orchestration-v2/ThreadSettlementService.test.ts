@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderInstanceId,
   RuntimeRequestId,
@@ -484,5 +485,24 @@ describe("worktreeUsedByOtherThread", () => {
     expect(used([childOf(settling)])).toBe(false);
     const archivedParent = sibling("archived-parent", { archivedAt: at(-1) });
     expect(used([childOf(archivedParent.id)], [archivedParent])).toBe(false);
+  });
+});
+
+describe("maySettleByItself", () => {
+  it("leaves a thread with its own row alone until its project turns automatic settling on", () => {
+    const thread = shell();
+    const subagent = shell({ lineage: { ...thread.lineage, relationshipToParent: "subagent" } });
+    const { maySettleByItself } = ThreadSettlementService;
+    expect(maySettleByItself(thread, DEFAULT_SERVER_SETTINGS)).toBe(false);
+    expect(maySettleByItself(subagent, DEFAULT_SERVER_SETTINGS)).toBe(true);
+
+    const onInOneProject = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: { [thread.projectId]: { sidebarAutoSettleOnMerge: true } },
+    };
+    expect(maySettleByItself(thread, onInOneProject)).toBe(true);
+    expect(
+      maySettleByItself(shell({ projectId: ProjectId.make("project-2") }), onInOneProject),
+    ).toBe(false);
   });
 });

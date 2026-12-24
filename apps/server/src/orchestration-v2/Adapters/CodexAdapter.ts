@@ -153,7 +153,10 @@ import {
   codexDecodedAudioBytes,
   isCodexAudio,
 } from "../../provider/CodexAudio.ts";
-import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
+import {
+  buildCodexAdditionalContext,
+  codexCrewContext,
+} from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
   persistableCodexMcpTool,
@@ -1039,12 +1042,15 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
       workspaceInstructions === ""
         ? undefined
         : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
+    // Fork: fork/captains.
+    const crewContext = codexCrewContext(input.runtimePolicy.crewInstructions);
     const additionalContext =
       t3Context === undefined &&
       workspaceContext === undefined &&
+      crewContext === undefined &&
       Object.keys(appContext).length === 0
         ? undefined
-        : { ...t3Context, ...workspaceContext, ...appContext };
+        : { ...t3Context, ...workspaceContext, ...crewContext, ...appContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
@@ -8873,6 +8879,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             status: "completed",
             failure: null,
             threadDisposition: "reusable",
+            localCommand: true,
           });
         });
 

@@ -1,3 +1,4 @@
+import { afterEach, beforeEach, vi } from "vite-plus/test";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
@@ -3454,6 +3455,12 @@ it.layer(
   });
 
   describe("checkClaudeProviderStatus", () => {
+    beforeEach(() => {
+      // The fork reads plan metadata from disk; never use the developer's login in tests.
+      vi.stubEnv("CLAUDE_CONFIG_DIR", "/synthetic/provider-registry-test-claude-home");
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
     it.effect("adds models Claude Code reports that the catalog does not know", () =>
       Effect.gen(function* () {
         const status = yield* checkClaudeProviderStatus(

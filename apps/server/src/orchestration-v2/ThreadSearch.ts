@@ -653,7 +653,11 @@ export class ThreadSearch extends Context.Service<
      * palette ranks them, then message matches for the remaining threads.
      */
     readonly searchThreads: (
-      input: OrchestrationSearchThreadsInput & { readonly projectId?: ProjectId | undefined },
+      input: OrchestrationSearchThreadsInput & {
+        readonly projectId?: ProjectId | undefined;
+        /** Leaves threads with this tag out (fork). */
+        readonly hiddenTag?: string;
+      },
     ) => Effect.Effect<{ readonly matches: ReadonlyArray<ThreadSearchHit> }, ThreadSearchError>;
     /**
      * The settled threads before `before` that clients omitting older settled threads should
@@ -1000,7 +1004,11 @@ export const make = Effect.gen(function* () {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     // Agents call this rarely, and a project has hundreds of threads, not
     // millions, so ranking every active thread in memory stays cheap.
-    const candidates = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
+    const threads = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
+    const { hiddenTag } = input;
+    const isHidden = ({ thread }: (typeof threads)[number]) =>
+      hiddenTag !== undefined && thread.tags?.includes(hiddenTag) === true;
+    const candidates = threads.filter((row) => !isHidden(row));
     const titleById = new Map(candidates.map((row) => [row.thread.id, row.thread.title] as const));
     const titleRanked = yield* rankTitles({
       candidates,
@@ -1042,7 +1050,11 @@ export const make = Effect.gen(function* () {
     }));
     // The message slots are for threads the titles miss: a weaker title match
     // found again by its messages would push out a better one.
-    const shown = new Set(titleRanked.map(({ item }) => item.thread.id));
+    // Hidden threads must not use the slots up either.
+    const shown = new Set([
+      ...titleRanked.map(({ item }) => item.thread.id),
+      ...threads.filter(isHidden).map((row) => row.thread.id),
+    ]);
     const { matches } = yield* searchMessages({
       query: input.query,
       limit: 50,

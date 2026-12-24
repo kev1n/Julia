@@ -1,3 +1,4 @@
+import * as ProviderRegistryMock from "../src/provider/testUtils/providerRegistryMock.ts";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -50,7 +51,7 @@ import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "../src/orchestration-v2/ProviderRuntimeRecoveryService.ts";
-import type * as ProviderSessionManager from "../src/orchestration-v2/ProviderSessionManager.ts";
+import * as ProviderSessionManager from "../src/orchestration-v2/ProviderSessionManager.ts";
 import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "../src/orchestration-v2/runtimeLayer.ts";
 import * as RuntimePolicy from "../src/orchestration-v2/RuntimePolicy.ts";
@@ -200,6 +201,8 @@ export interface ProviderReplayLayerOptions {
   /** Runs the effect worker's daemon; tests that leave it off claim work with `runOnce`. */
   readonly runEffectWorker?: boolean;
   readonly recoverOnStartup?: boolean;
+  /** Closes as the server's shutdown finalizer does: capture restart intent while providers are live, stop them, then reconcile. */
+  readonly shutdownLikeServer?: boolean;
   readonly continueThreadsAfterServerUpdate?: boolean;
   readonly threadGroupsEnabled?: boolean;
   readonly responseStreamingMode?: ResponseStreamingMode;
@@ -449,6 +452,7 @@ export function layerWithRegistry<Error>(
                 }),
               ),
             ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+        ProviderRegistryMock.layer([]),
         layerMcpProviderSessions,
         McpSessionRegistryTestkit.layer,
         layerServerSettings,
@@ -475,6 +479,18 @@ export function layerWithRegistry<Error>(
     Orchestrator.OrchestratorV2,
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+      if (options.shutdownLikeServer === true) {
+        const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+        const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        // Registered before the worker fork, so it runs after the worker is interrupted.
+        yield* Effect.addFinalizer(() =>
+          recovery.prepareForShutdown.pipe(
+            Effect.ensuring(sessions.shutdown),
+            Effect.andThen(recovery.reconcile("shutdown")),
+            Effect.orDie,
+          ),
+        );
+      }
       yield* orchestrator.recoverDelegatedTasks;
       yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
       return orchestrator;

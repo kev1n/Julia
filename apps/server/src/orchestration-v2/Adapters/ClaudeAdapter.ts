@@ -2691,6 +2691,7 @@ export function makeClaudeQueryOptions(input: {
   readonly cwd: string | null;
   /** The thread's other folders: listed in the system prompt and granted as directories. */
   readonly workspace?: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"];
+  readonly crewInstructions?: string | undefined;
   readonly attachmentsDir?: string;
   readonly settings?: ClaudeSettings;
   readonly promptSuggestions?: boolean;
@@ -2874,7 +2875,11 @@ export function makeClaudeQueryOptions(input: {
         buildRuntimeInstructions({
           harness: "Claude Code",
           agentFeedback,
-          runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
+          runtimePolicy: {
+            cwd: input.cwd,
+            workspace: input.workspace,
+            crewInstructions: input.crewInstructions,
+          },
         }) +
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
@@ -4416,6 +4421,35 @@ const CLAUDE_GOAL_DEFERRING_TASK_TYPES: ReadonlySet<string> = new Set([
   "local_workflow",
 ]);
 
+// Background commands that block until something outside finishes: a CI
+// watch, a sleep timer, a loop polling for a condition. Claude wakes the agent
+// when one exits, so it counts as a monitor rather than a command the agent
+// left running, such as a dev server. `while true` loops never exit.
+const CLAUDE_FINITE_WAIT_COMMAND_PATTERNS: ReadonlyArray<RegExp> = [
+  /\bgh\s+pr\s+checks\b[^\n;|&]*--watch\b/u,
+  /\bgh\s+run\s+watch\b/u,
+  /\bkubectl\s+(?:wait|rollout\s+status)\b/u,
+  /\buntil\b[\s\S]*\bdo\b[\s\S]*\bsleep\b/u,
+  /\bwhile\s+(?!true\b|:\s*;)[\s\S]*\bdo\b[\s\S]*\bsleep\b/u,
+];
+
+/** True for a background Bash call that waits on something finite and wakes the agent. */
+export function claudeBashCallWaitsForFinish(toolUse: {
+  readonly name: string;
+  readonly input: unknown;
+}): boolean {
+  if (toolUse.name !== "Bash" || toolUse.input === null || typeof toolUse.input !== "object") {
+    return false;
+  }
+  const command = Reflect.get(toolUse.input, "command");
+  return (
+    Reflect.get(toolUse.input, "run_in_background") === true &&
+    typeof command === "string" &&
+    (isClaudeSleepTimer(command) ||
+      CLAUDE_FINITE_WAIT_COMMAND_PATTERNS.some((pattern) => pattern.test(command)))
+  );
+}
+
 function isClaudeOpaqueBackgroundTaskType(taskType: string | null | undefined): boolean {
   return typeof taskType === "string" && CLAUDE_OPAQUE_BACKGROUND_TASK_KINDS.has(taskType);
 }
@@ -5568,10 +5602,7 @@ function providerFailureFromResult(
       resetAt: gatewayResetAt,
     });
   }
-  const failureClass =
-    (message.subtype === "success" && message.api_error_status === 429) || usageLimited
-      ? "usage_limit"
-      : "provider_error";
+  const failureClass = usageLimited ? "usage_limit" : "provider_error";
   const listedError = resultUserFacingError(message);
   const apiErrorMessage =
     message.subtype === "success" &&
@@ -5637,12 +5668,7 @@ function providerFailureFromApiRetry(message: SDKAPIRetryMessage): Orchestration
       message.error_status === null
         ? message.error
         : `api_error_${Math.trunc(message.error_status)}`,
-    class:
-      message.error_status === 429
-        ? "usage_limit"
-        : message.error_status === null
-          ? "transport_error"
-          : "provider_error",
+    class: message.error_status === null ? "transport_error" : "provider_error",
     retryable: true,
   });
 }
@@ -6879,6 +6905,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           >(),
         );
         const interruptedTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
+        // Interrupted turns whose Stop kept the CLI process, so the background
+        // subagents and work they started keep running and waking the thread.
+        const subagentKeepingInterrupts = new Set<OrchestrationV2ProviderTurn["id"]>();
         const steeredTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const queryContext = yield* Ref.make<ClaudeLiveQueryContext | null>(null);
         // Wake buffers replay result frames, so ledger growth is measured once on arrival.
@@ -7161,6 +7190,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const listedBackgroundTaskIds = yield* Ref.make(new Set<string>());
         // Roster entries carry only Claude's task id; the timeline item is keyed by the tool call.
         const toolUseIdsByTaskId = yield* Ref.make(new Map<string, string>());
+        // Live Claude monitors, including background Bash calls that wait on
+        // something finite (claudeBashCallWaitsForFinish). A call waits in `calls` until its
         const claudeMonitors = yield* Ref.make<{
           readonly calls: ReadonlySet<string>;
           readonly tasks: ReadonlyMap<
@@ -7170,7 +7201,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         }>({ calls: new Set(), tasks: new Map() });
         const trackClaudeMonitorCalls = (message: SDKMessage) => {
           const started = claudeToolUseBlocksFromAssistantMessage(message).flatMap((toolUse) =>
-            toolUse.name === "Monitor" ? [toolUse.id] : [],
+            toolUse.name === "Monitor" || claudeBashCallWaitsForFinish(toolUse) ? [toolUse.id] : [],
           );
           const returned = [
             ...claudeToolResultBlocksFromAssistantMessage(message),
@@ -11283,7 +11314,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             });
           }
           input.context.compaction = null;
-          if (input.status !== "completed") {
+          // A Stop that kept subagents leaves background work as a finished turn does.
+          const keepsBackground =
+            input.status === "completed" ||
+            (input.status === "interrupted" &&
+              subagentKeepingInterrupts.has(input.context.providerTurnId));
+          if (!keepsBackground) {
             const liveQuery = yield* Ref.get(queryContext);
             for (const [taskId, subagent] of yield* Ref.get(sessionSubagentsByTaskId)) {
               if (
@@ -11310,7 +11346,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const runningChildThreadIds = new Set(
             [...(yield* Ref.get(sessionSubagentsByTaskId)).values()].flatMap((subagent) =>
               subagent.task.status === "running" &&
-              (input.status === "completed" ||
+              (keepsBackground ||
                 (liveQuery !== null && subagent.task.runId !== input.context.input.runId)) &&
               liveQuery?.subagentsFromEarlierProcesses.has(subagent) !== true
                 ? [subagent.childThreadId]
@@ -11539,14 +11575,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     yield* markWakeEligibleOpaqueBackgroundTasks(nativeThreadId, heldForTurn);
                   }
                 }
-                if (input.status !== "completed" && !processKeepsTasks) {
+                // Stop cancels Claude's wakeup and an exited process loses it; a failed
+                // turn on a live process leaves it pending. Process exits null the query first.
+                if (
+                  input.status !== "completed" &&
+                  (input.status !== "failed" || liveQuery === null)
+                ) {
+                  scheduledWakeupsByNativeThread.delete(nativeThreadId);
+                  sessionCronsByNativeThread.delete(nativeThreadId);
+                }
+                if (!keepsBackground && !processKeepsTasks) {
                   heldTurnNotificationsByNativeThread.delete(nativeThreadId);
-                  // Stop cancels Claude's wakeup and an exited process loses it; a failed
-                  // turn on a live process leaves it pending. Process exits null the query first.
-                  if (input.status !== "failed" || liveQuery === null) {
-                    scheduledWakeupsByNativeThread.delete(nativeThreadId);
-                    sessionCronsByNativeThread.delete(nativeThreadId);
-                  }
                   yield* clearPendingBackgroundTasksForNativeThread(nativeThreadId);
                   yield* clearNativeThreadTaskIdSet(
                     wakeEligibleBackgroundTasksByNativeThread,
@@ -11614,7 +11653,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     ),
                     ...owedWakeTasks,
                   ],
-                  status: input.status === "completed" ? "active" : "idle",
+                  status: keepsBackground ? "active" : "idle",
                   updatedAt: input.completedAt,
                 };
                 yield* rememberProviderThread(providerThread);
@@ -11654,11 +11693,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           yield* reportCliGone;
           yield* clearUnansweredRequestWatch(input.context);
-          if (input.status === "completed") {
+          if (keepsBackground) {
             settledTurnByNativeThread.set(input.context.nativeThreadId, input.context);
           } else {
             settledTurnByNativeThread.delete(input.context.nativeThreadId);
           }
+          subagentKeepingInterrupts.delete(input.context.providerTurnId);
           yield* Ref.update(interruptedTurns, (current) => {
             const next = new Set(current);
             next.delete(input.context.providerTurnId);
@@ -15657,6 +15697,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(turnInput.runtimePolicy.workspace === undefined
               ? {}
               : { workspace: turnInput.runtimePolicy.workspace }),
+            crewInstructions: turnInput.runtimePolicy.crewInstructions,
             attachmentsDir,
             settings: adapterOptions.settings,
             // Delegated threads have no one typing, so they never ask for suggestions.
@@ -16563,6 +16604,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               requestedNativeThreadId === null
                 ? null
                 : resolveAdoptedNativeThreadId(requestedNativeThreadId);
+            // With no root turn running there is nothing to stop but background work.
+            if (currentTurn === null && turnInput.keepSubagents === true) return;
             if (currentTurn === null && turnInput.requestRuntimeRestart === true) {
               if (nativeThreadId === null) return;
               if (existing === null || existing.nativeThreadId !== nativeThreadId) {
@@ -16600,7 +16643,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               return next;
             });
             if (!(yield* Deferred.isDone(existing.closed))) {
-              yield* existing.query.interrupt.pipe(
+              const interrupt = existing.query.interrupt.pipe(
                 Effect.timeoutOption("10 seconds"),
                 // Teardown can close the CLI between the check and the write.
                 Effect.catch((error) =>
@@ -16609,6 +16652,29 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ),
                 ),
               );
+              if (turnInput.keepSubagents === true) {
+                // Interrupting without closing the query ends only the root turn:
+                // background subagents and shells live in the CLI process.
+                subagentKeepingInterrupts.add(turnInput.providerTurnId);
+                yield* interrupt;
+                const settled = yield* Effect.gen(function* () {
+                  while (
+                    (yield* Ref.get(activeTurn))?.providerTurnId === turnInput.providerTurnId
+                  ) {
+                    yield* Effect.sleep("20 millis");
+                  }
+                }).pipe(
+                  Effect.timeoutOption("10 seconds"),
+                  // Real time: the result arrives on another fiber, which never
+                  // advances a test clock.
+                  Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+                );
+                if (Option.isSome(settled)) return;
+                // The CLI never ended the turn. Fall back to closing its process.
+                subagentKeepingInterrupts.delete(turnInput.providerTurnId);
+              } else {
+                yield* interrupt;
+              }
               yield* existing.query.close.pipe(Effect.ignore);
             }
             const closed = yield* Deferred.await(existing.closed).pipe(

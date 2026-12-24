@@ -1,5 +1,7 @@
+import { chatStripId } from "@t3tools/shared/chatStrip";
 import {
   ContextTransferId,
+  ModelSelection,
   OrchestrationV2Actor,
   OrchestrationV2AppThread,
   OrchestrationV2ContextSourcePoint,
@@ -50,6 +52,20 @@ export function forkableSourceRunStatusError(
   return `Fork source run ${run.id} is ${run.status}; in-progress and rolled-back runs cannot be forked.`;
 }
 
+/** A fork that keeps snoozing starts snoozed until its source's wake time, if that is still ahead. */
+function forkSnooze(input: {
+  readonly sourceProjection: Pick<OrchestrationV2ThreadProjection, "thread">;
+  readonly keepSnoozed?: boolean;
+  readonly createdAt: DateTime.Utc;
+}) {
+  const wakeAt = input.sourceProjection.thread.snoozedUntil;
+  return input.keepSnoozed === true &&
+    wakeAt != null &&
+    DateTime.toEpochMillis(wakeAt) > DateTime.toEpochMillis(input.createdAt)
+    ? { snoozedUntil: wakeAt, snoozedAt: input.createdAt }
+    : { snoozedUntil: null, snoozedAt: null };
+}
+
 export interface ThreadForkServiceV2Shape {
   readonly plan: (input: {
     readonly sourceProjection: Pick<OrchestrationV2ThreadProjection, "thread">;
@@ -64,6 +80,15 @@ export interface ThreadForkServiceV2Shape {
     readonly sideChat?: boolean;
     /** The group the fork joins: its source's, or one made for both. Not for a side chat. */
     readonly group?: ThreadGroup;
+    readonly contextMode?: "full" | "final_messages" | "without_tool_results";
+    readonly destination?: "tab" | "thread";
+    readonly chatGroupId?: ThreadId | null;
+    /** Keep the source's snooze while it lasts; a fork otherwise starts visible (fork). */
+    readonly keepSnoozed?: boolean;
+    /** Set by a usage-limit failover only (fork). */
+    readonly limitReturnTo?: ModelSelection;
+    /** The fork takes its source's place as a captain or in a crew (fork). */
+    readonly continuesSource?: boolean;
     readonly createdBy: OrchestrationV2Actor;
     readonly creationSource: OrchestrationV2CreationSource;
     readonly createdAt: DateTime.Utc;
@@ -109,14 +134,23 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         delegatedFrom: _delegatedFrom,
         workflowRun: _workflowRun,
         handoff: _handoff,
+        // Only the tab a failover made goes back by itself, never a fork of it.
+        limitReturnTo: _limitReturnTo,
         // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
         group: _group,
+        // Fork: a captain is one thread and a job has one, so only a fork that replaces its source
+        // gets them, and the source then loses them (Orchestrator.ts).
+        captain,
+        crew,
         ...inherited
       } = input.sourceProjection.thread;
       const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
         ...(input.group === undefined ? {} : { group: input.group }),
+        ...(input.limitReturnTo === undefined ? {} : { limitReturnTo: input.limitReturnTo }),
+        ...(input.continuesSource === true ? { captain, crew } : {}),
+        crewReportedAt: input.createdAt,
         // PR context follows the conversation; watches and review ownership stay with the source.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(
           ({ watch: _watch, reviewTarget: _reviewTarget, ...link }) => link,
@@ -124,6 +158,11 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         createdBy: input.createdBy,
         creationSource: input.creationSource,
         id: input.targetThreadId,
+        chatGroupId:
+          input.destination === "thread"
+            ? input.targetThreadId
+            : (input.chatGroupId ?? chatStripId(input.sourceProjection.thread)),
+        tabClosedAt: null,
         title: input.title ?? `${input.sourceProjection.thread.title} fork`,
         // The source's title job and rename stay with the source thread.
         titleRegeneration: null,
@@ -139,19 +178,35 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         forkedFrom:
           sourceRun === null
             ? null
-            : { type: "run", threadId: input.sourceProjection.thread.id, runId: sourceRun.id },
+            : {
+                type: "run",
+                threadId: input.sourceProjection.thread.id,
+                runId: sourceRun.id,
+                ...(input.contextMode === undefined ? {} : { contextMode: input.contextMode }),
+              },
         createdAt: input.createdAt,
         updatedAt: input.createdAt,
         archivedAt: null,
         settledOverride: null,
         settledAt: null,
-        snoozedUntil: null,
-        snoozedAt: null,
+        ...forkSnooze(input),
         lastSnoozeWakeAt: null,
-        pinnedAt: null,
-        pinOrderKey: null,
-        activeOrderKey: null,
-        activeOrderAt: null,
+        pinnedAt:
+          input.destination === "tab" && !input.sideChat
+            ? (input.sourceProjection.thread.pinnedAt ?? null)
+            : null,
+        pinOrderKey:
+          input.destination === "tab" && !input.sideChat
+            ? (input.sourceProjection.thread.pinOrderKey ?? null)
+            : null,
+        activeOrderKey:
+          input.destination === "tab" && !input.sideChat
+            ? (input.sourceProjection.thread.activeOrderKey ?? null)
+            : null,
+        activeOrderAt:
+          input.destination === "tab" && !input.sideChat
+            ? (input.sourceProjection.thread.activeOrderAt ?? null)
+            : null,
         autoSettleDisabledAt: null,
         // A guest link belongs to the thread it was made for.
         guestShare: null,

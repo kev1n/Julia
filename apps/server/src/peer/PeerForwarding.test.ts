@@ -1,3 +1,8 @@
+// oxlint-disable effecttsgo/node-builtin-import -- a folder for the fork's own records
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import * as DocumentText from "../provider/DocumentText.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -34,6 +39,8 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { CrewFleet } from "../fork/captains/crewFleet.ts";
+import { openStore, readStore } from "../fork/captains/crewStore.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -503,6 +510,10 @@ const seedLaptopThreads = Layer.effectDiscard(
         // Work another environment's link started on this laptop.
         linkOrigin: { sessionId: "session:desk", label: "T3 Code · Desk" },
       },
+      {
+        ...liveThreadShell(ThreadId.make("thread:laptop-captain"), { runtimeMode: "full-access" }),
+        captain: { name: "Ada", face: "glasses", role: "Runs releases", position: 0 },
+      },
     ];
     yield* eventSink.write({
       events: shells.flatMap((shell, index): ReadonlyArray<OrchestrationV2DomainEvent> => {
@@ -513,7 +524,10 @@ const seedLaptopThreads = Layer.effectDiscard(
             type: "thread.created",
             threadId: shell.id,
             occurredAt: DateTime.makeUnsafe(0),
-            payload: idleThreadProjection(shell).thread,
+            payload: {
+              ...idleThreadProjection(shell).thread,
+              ...("captain" in shell ? { captain: shell.captain } : {}),
+            },
           },
           {
             id: EventId.make(`seed:laptop:run:${index}`),
@@ -855,6 +869,43 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       expect(failureOf(withUpload)).toMatchObject({ code: "invalid_request" });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* Ref.get(seen)).launches).toHaveLength(2);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("fork: a thread a captain launches in a linked environment is in its crew there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, seen } = yield* setupLinked("full-access");
+      const launch = (caller: string, args: Record<string, unknown> = {}) =>
+        a.call(caller, "t3_thread_launch", {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Run the suite there",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          message: "Run the suite.",
+          ...args,
+        });
+      const captain = {
+        environmentId: laptop.environmentId,
+        threadId: ThreadId.make("thread:laptop-captain"),
+      };
+
+      // Its reports could not come back without the fleet, so nothing starts there.
+      const unreachable = yield* launch("thread:laptop-captain");
+      expect(failureOf(unreachable)).toMatchObject({ code: "invalid_request" });
+      expect((yield* Ref.get(seen)).launches).toHaveLength(0);
+
+      openStore(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "crew-")), box.environmentId);
+      const fleet = yield* CrewFleet;
+      const overFleet = Effect.provideService(CrewFleet, { ...fleet, isOn: Effect.succeed(true) });
+      yield* launch("thread:laptop-captain").pipe(overFleet);
+      // An agent cannot put a thread in a crew by naming one.
+      yield* launch("thread:laptop-full", { crew: { captain } }).pipe(overFleet);
+      const [crewed, plain] = (yield* Ref.get(seen)).launches;
+      expect(crewed?.crew).toEqual({ captain, state: "open" });
+      expect(plain?.crew).toBeUndefined();
+      expect(Object.values(readStore().briefs)).toEqual([{ name: "Ada", role: "Runs releases" }]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

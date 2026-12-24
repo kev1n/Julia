@@ -1332,6 +1332,8 @@ const make = Effect.fn("makeHostResources")(function* () {
     }
     const { disk, disks } = yield* sampleDisks;
     return {
+      ...(disk?.free == null ? {} : { freeDiskBytes: disk.free }),
+      ...(disk?.total == null ? {} : { totalDiskBytes: disk.total }),
       sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
       cpuUtilization,
       cpuCount,

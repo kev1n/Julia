@@ -322,6 +322,23 @@ function worktreeSettlementChain(
   return chain;
 }
 
+/**
+ * The thread a shared worktree is judged by: its subagent owner, or else its
+ * most recently active thread, so it ages from the last activity of any thread.
+ */
+function worktreeCandidate(threads: ReadonlyArray<OrchestrationV2ThreadShell>) {
+  return (
+    worktreeOwner(threads) ??
+    threads.reduce<OrchestrationV2ThreadShell | undefined>(
+      (latest, thread) =>
+        latest === undefined || storageCleanupActivityAt(thread) > storageCleanupActivityAt(latest)
+          ? thread
+          : latest,
+      undefined,
+    )
+  );
+}
+
 /** Squash/rebase merges require the merged PR to name this exact head commit. */
 export function storageCleanupPullRequestMerged(
   pullRequest: Pick<
@@ -1754,9 +1771,7 @@ const make = Effect.gen(function* () {
               (deleted) =>
                 resolveWorktreeCleanup(serverSettings, deleted.projectId).worktreeOnDelete &&
                 worktreeOwner([deleted, ...group]) === deleted,
-            ) ??
-          worktreeOwner(group) ??
-          group[0]!,
+            ) ?? worktreeCandidate(group)!,
       ),
       ...deletedThreads.filter((_thread, index) => !groups.has(deletedKeys[index]!)),
     ];
@@ -1828,14 +1843,26 @@ const make = Effect.gen(function* () {
         if (!exists) return;
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
         const elsewhere = yield* threadsElsewhereInFolder(liveKeys);
-        if (elsewhere > 0 || (members.length > 1 && worktreeOwner(members) === undefined))
-          return keep(`shared by ${members.length + elsewhere} threads`);
+        if (elsewhere > 0) return keep(`shared by ${members.length + elsewhere} threads`);
+        // Fork: threads sharing a worktree without a subagent lineage,
+        // such as helper threads, are judged together instead of always kept.
+        const owner = worktreeOwner(members);
         if (project === undefined) return keep("project is unavailable");
         if (!group.every((member) => storageCleanupThreadIdle(member, now, serverSettings)))
-          return keep(waitForStop("thread is running or has pending work"));
+          return keep(
+            waitForStop(
+              group.length > 1 && owner === undefined
+                ? "a thread using it is running or has pending work"
+                : "thread is running or has pending work",
+            ),
+          );
         if (thread.branch === null && !scratch) return keep("thread has no branch");
         if (group.some((member) => member.branch !== thread.branch))
-          return keep("a subagent thread's branch differs from this worktree's branch");
+          return keep(
+            owner === undefined
+              ? "threads using it are on different branches"
+              : "a subagent thread's branch differs from this worktree's branch",
+          );
         if (yield* hasTerminal(guardedPaths)) return keep(waitForStop("open terminal"));
         if (members.some((member) => pendingSettleScripts.has(member.id)))
           return keep(waitForStop("settle script is queued"));
@@ -1861,9 +1888,14 @@ const make = Effect.gen(function* () {
           settledFor !== null &&
           settings.worktreeSettledAfterDays !== null &&
           settledFor >= settings.worktreeSettledAfterDays * DAY_MS;
+        // Fork: threads that share a worktree without an owner must all be finished.
+        const finished = (deleted || worktreeOwner(group) === undefined ? group : [thread]).every(
+          (member) =>
+            member.archivedAt !== null ||
+            worktreeSettlementChain(member, threadsById, now, serverSettings).length > 0,
+        );
         // A worktree is unchanged before its first commit, so only finished threads qualify.
-        const unchangedApplies =
-          settings.worktreeUnchanged && (settledThread !== undefined || thread.archivedAt !== null);
+        const unchangedApplies = settings.worktreeUnchanged && finished;
         let eligible = deleted || old || settled;
         let removalReason = deleted
           ? "thread was deleted"
@@ -1877,12 +1909,14 @@ const make = Effect.gen(function* () {
               ? settledFor === null
                 ? "not settled"
                 : `settled for ${settledDays} of ${formatDays(settings.worktreeSettledAfterDays)}`
-              : settings.worktreeOnMerge
+              : settings.worktreeOnMerge && finished
                 ? "not merged"
                 : unchangedApplies
                   ? "has commits beyond the default branch"
-                  : settings.worktreeUnchanged
-                    ? "not settled"
+                  : settings.worktreeOnMerge || settings.worktreeUnchanged
+                    ? group.length > 1
+                      ? "a thread using it is not settled"
+                      : "not settled"
                     : "no rules apply";
         // The merge and unchanged rules read Git, which a scratch folder does not have.
         if (scratch && !eligible)
@@ -1946,7 +1980,9 @@ const make = Effect.gen(function* () {
             const latestKeys = yield* Effect.forEach(latestGroup, (shell) =>
               shell.worktreePath === null ? Effect.succeed(null) : canonical(shell.worktreePath),
             );
-            const latestOwner = worktreeOwner(deleted ? [thread, ...latestGroup] : latestGroup);
+            const latestOwner = deleted
+              ? worktreeOwner([thread, ...latestGroup])
+              : worktreeCandidate(latestGroup);
             if (
               latestGroup.length !== group.length ||
               latestOwner?.id !== thread.id ||
@@ -1957,6 +1993,7 @@ const make = Effect.gen(function* () {
                   previous === undefined ||
                   shell.branch !== thread.branch ||
                   !Equal.equals(shell.settledAt, previous.settledAt) ||
+                  !Equal.equals(shell.archivedAt, previous.archivedAt) ||
                   (shell.settledAt !== null &&
                     !Equal.equals(shell.updatedAt, previous.updatedAt)) ||
                   !storageCleanupThreadIdle(shell, now, serverSettings) ||
@@ -2169,6 +2206,9 @@ const make = Effect.gen(function* () {
         if (changed !== false && !detached) return yield* keepChanged;
         const keepNotDue = (reason: string) =>
           detached ? keepChanged : Effect.sync(() => keep(reason));
+        // Fork: an open thread goes on after its pull request merges, and removal would take its
+        // ignored files, such as notes and .env.
+        if (!eligible && !finished) return yield* keepNotDue(notDueReason);
         const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
         let trackedHeads: ReadonlyMap<string, string> | null = null;
         if (!eligible) {
@@ -2460,9 +2500,12 @@ const make = Effect.gen(function* () {
               execute: git.execute,
               run: cleanupGit,
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
+            if (group.length > 1 && worktreeOwner(group) === undefined)
+              removalReason += ` (used by ${group.length} threads)`;
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
             yield* gitManager.invalidateStatus(project.workspaceRoot);
-            // Preserve branch/path so ProviderTurnStartService can recreate the checkout on resume.
+            // Preserve branch and path: WorktreeRestore recreates the checkout from
+            // that branch and reruns setup when a thread using it starts a turn.
             yield* Effect.logInfo("storage cleanup removed worktree", { threadId: thread.id });
           }),
         );

@@ -74,6 +74,8 @@ export interface ProjectSetupScriptRunnerInput {
   readonly worktreePath: string;
   readonly trigger?: "setup" | "settle";
   readonly canWriteCommand?: Effect.Effect<boolean>;
+  /** The caller holds the worktree's workspace lease, so the terminal opens without taking it. */
+  readonly workspaceLeaseHeld?: boolean;
   readonly project?: {
     readonly id: ProjectId;
     readonly workspaceRoot: string;
@@ -596,7 +598,7 @@ export const make = Effect.gen(function* () {
             worktreePath: input.worktreePath,
             env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" },
           },
-          { closeOnInterrupt: true },
+          { closeOnInterrupt: true, workspaceLeaseHeld: input.workspaceLeaseHeld === true },
         )
         .pipe(
           Effect.zipWith(

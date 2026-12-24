@@ -28,6 +28,7 @@ import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
@@ -81,9 +82,11 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
 
     const workerDeps = Layer.mergeAll(
       baseRuntime,
+      databaseLayer,
       observedProjectionStore,
       Scheduler.layer,
       ServerSettings.layerTest(settings),
+      ProviderRegistryMock.layer(),
     );
 
     const threadId = ThreadId.make("thread:limit-recovery-idle-sweep");

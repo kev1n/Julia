@@ -28,6 +28,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -841,6 +842,7 @@ export const layer: Layer.Layer<
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
         readonly run: OrchestrationV2Run;
+        readonly delegatedChild: boolean;
         readonly rootNode: OrchestrationV2ExecutionNode;
         readonly checkpointScope: OrchestrationV2CheckpointScope;
         readonly providerThread: OrchestrationV2ProviderThread;
@@ -991,12 +993,41 @@ export const layer: Layer.Layer<
         const checkpointCaptureCommandId = CommandId.make(
           `command:effect:checkpoint.capture:${input.run.id}`,
         );
+        // Reserve recovery in the terminal transaction, before the parent can
+        // publish this failure. The replay-safe effect selects a live target.
+        const recoverCapacity =
+          input.delegatedChild &&
+          input.terminal.status === "failed" &&
+          (input.terminal.failure.class === "usage_limit" ||
+            input.terminal.failure.code === "api_error_429") &&
+          (yield* serverSettings.getSettings.pipe(
+            Effect.map((settings) => settings.continueLimitedThreadsElsewhere),
+            Effect.orElseSucceed(() => false),
+          ));
+        const recoveryEffects = recoverCapacity
+          ? [
+              {
+                id: `effect:capacity-continuation:${input.run.id}`,
+                commandId: CommandId.make(`command:capacity-continuation:${input.run.id}`),
+                threadId: input.run.threadId,
+                request: { type: "provider-capacity.continue" as const, sourceRunId: input.run.id },
+                // Transient throttles retry on the same account with bounded backoff.
+                ...(input.terminal.status === "failed" &&
+                input.terminal.failure.class !== "usage_limit"
+                  ? {
+                      availableAt: DateTime.makeUnsafe(DateTime.toEpochMillis(completedAt) + 2_000),
+                    }
+                  : {}),
+              },
+            ]
+          : [];
         // Every settled run, failed or stopped included, captures a rollback point for the next message; enqueue before later starts on this effect lane.
         const finalization = {
           // Stored usage is never older than this run's snapshot, and a report that arrived
           // after the turn settled may only be in the store.
           keepStoredContextUsage: true,
           effects: [
+            ...recoveryEffects,
             {
               id: `effect:checkpoint.capture:${input.run.id}`,
               commandId: checkpointCaptureCommandId,
@@ -1281,6 +1312,21 @@ export const layer: Layer.Layer<
           failure,
           threadDisposition: "reusable",
         });
+        const makeInterruptedTerminalEvent = (): ProviderTerminalEvent => ({
+          type: "turn.terminal",
+          driver: input.providerThread.driver,
+          providerThreadId: input.providerThread.id,
+          providerTurnId:
+            input.attempt.providerTurnId ??
+            idAllocator.derive.providerTurn({
+              driver: input.providerThread.driver,
+              nativeTurnId: `failed:${input.attempt.id}`,
+            }),
+          runOrdinal: input.run.ordinal,
+          status: "interrupted",
+          failure: null,
+          threadDisposition: "reusable",
+        });
         const responseStreamingMode = yield* Effect.gen(function* () {
           const responseStreamingMode = yield* serverSettings.getSettings.pipe(
             Effect.map(
@@ -1308,6 +1354,7 @@ export const layer: Layer.Layer<
                 cause,
               });
               yield* writeFinalRunEvents({
+                delegatedChild: input.appThread.lineage?.relationshipToParent === "subagent",
                 run: input.run,
                 rootNode: input.rootNode,
                 checkpointScope: input.checkpointScope,
@@ -1344,11 +1391,14 @@ export const layer: Layer.Layer<
           return;
         }
         const terminalEvent = yield* Ref.make<ProviderTerminalEvent | null>(null);
+        // Fork (Owner): the root terminal the reader stored, which settles a run it stopped.
+        const storedTerminal = yield* Ref.make<ProviderTerminalEvent | null>(null);
         const latestTurnItemOrdinal = yield* Ref.make(input.providerTurnOrdinal * 100);
         const latestProviderThread = yield* Ref.make(input.providerThread);
         const latestRootProviderTurn = yield* Ref.make<OrchestrationV2ProviderTurn | null>(null);
         // Later root turns in one attempt are provider continuations, such as Codex goal turns.
         let firstRootProviderTurnId: ProviderTurnId | undefined;
+        let submittedAt: number | undefined;
         const analyticsContext = {
           runId: input.run.id,
           modelSelection: input.modelSelection,
@@ -1461,6 +1511,7 @@ export const layer: Layer.Layer<
                   ? yield* input.loadDroppedInlineHandoffs()
                   : undefined;
               return yield* writeFinalRunEvents({
+                delegatedChild: input.appThread.lineage?.relationshipToParent === "subagent",
                 run: input.run,
                 rootNode: input.rootNode,
                 checkpointScope: input.checkpointScope,
@@ -2259,6 +2310,7 @@ export const layer: Layer.Layer<
             }
           } else if (deliveredEvent) {
             storedEventCount = yield* ingestDelivered(event, deliveredEvent);
+            if (event.type === "turn.terminal") yield* Ref.set(storedTerminal, event);
           } else if (
             event.type === "turn_item.updated" &&
             (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning") &&
@@ -2296,7 +2348,23 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
-            yield* launches.finish(input.attempt.id, event.status === "completed");
+            const rootTurn = yield* Ref.get(latestRootProviderTurn);
+            // A local command completes without reaching the model.
+            const servedByModel =
+              event.status === "completed" &&
+              event.localCommand !== true &&
+              rootTurn?.turnTokenUsage?.localCommand !== true;
+            yield* launches.finish(
+              input.attempt.id,
+              event.status === "completed",
+              servedByModel && submittedAt !== undefined
+                ? {
+                    instanceId: input.run.providerInstanceId,
+                    model: rootTurn?.model ?? input.run.modelSelection.model,
+                    startedAt: submittedAt,
+                  }
+                : undefined,
+            );
             yield* finalizeRootRun(event);
           }
           if (event.type === "background_work.updated") {
@@ -2363,20 +2431,9 @@ export const layer: Layer.Layer<
             Effect.flatMap(() =>
               Effect.gen(function* () {
                 const terminal = yield* Ref.get(terminalEvent);
-                if (terminal === null) {
-                  // A session release interrupts or fails the stream; a clean
-                  // end without a terminal means the run would never settle.
-                  return yield* new RunExecutionIngestError({
-                    runId: input.run.id,
-                    cause: new ProviderAdapter.ProviderAdapterEventStreamError({
-                      driver: input.providerThread.driver,
-                      providerSessionId: input.providerSessionId,
-                      raisedByT3: true,
-                      cause: "Provider event stream ended without a root terminal.",
-                    }),
-                  });
-                }
-                yield* finalizeRootRun(terminal);
+                // A clean end without a root terminal means the session closed
+                // under the turn; a runtime failure fails the stream instead.
+                yield* finalizeRootRun(terminal ?? makeInterruptedTerminalEvent());
               }),
             ),
             // Server shutdown interrupts the subscription and leaves the run to
@@ -2518,9 +2575,11 @@ export const layer: Layer.Layer<
                         ),
                       )
                     : [];
+                  const seenTerminal = yield* Ref.get(storedTerminal);
                   let nextRetryWarningAt = completedAt;
                   const writeFailedRun = (snapshot: typeof abandonedProviderTurn) =>
                     writeFinalRunEvents({
+                      delegatedChild: input.appThread.lineage?.relationshipToParent === "subagent",
                       run: input.run,
                       rootNode: input.rootNode,
                       checkpointScope: input.checkpointScope,
@@ -2537,7 +2596,9 @@ export const layer: Layer.Layer<
                         : { restoredHandoffs: recoveredHandoffs }),
                       lostToolCalls,
                       completedAt,
-                      terminal: {
+                      // Fork: a root terminal the reader saw but could not write
+                      // still settles the run, so a completed turn completes.
+                      terminal: seenTerminal ?? {
                         ...makeFailedTerminalEvent(
                           makeProviderFailure({
                             cause: squashed,
@@ -2550,7 +2611,7 @@ export const layer: Layer.Layer<
                         ),
                         ...(droppedPrompt ? { promptDropped: true as const } : {}),
                       },
-                      failureItemPersisted: false,
+                      failureItemPersisted: seenTerminal?.status === "failed",
                       refreshAfterTurn,
                     });
                   yield* writeFailedRun(abandonedProviderTurn).pipe(
@@ -2637,6 +2698,7 @@ export const layer: Layer.Layer<
         );
         if (prepared === null) return;
         const { providerEventFiber, appContext, shouldStart } = prepared;
+        submittedAt = yield* Clock.currentTimeMillis;
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -2736,6 +2798,8 @@ export const layer: Layer.Layer<
                     Ref.get(openRunOwnedSubagents).pipe(
                       Effect.flatMap((openSubagents) =>
                         writeFinalRunEvents({
+                          delegatedChild:
+                            input.appThread.lineage?.relationshipToParent === "subagent",
                           run: input.run,
                           rootNode: input.rootNode,
                           checkpointScope: input.checkpointScope,

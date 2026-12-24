@@ -22,6 +22,8 @@ import * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
 
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
+import { crewForLinkedLaunch } from "../fork/captains/crewLaunch.ts";
+import { isClaudeOnly, publicTitle } from "../fork/claudeOnly.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import {
@@ -176,11 +178,32 @@ const make = Effect.gen(function* () {
     questionCursor?: string,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
+    // Fork: a launch there cannot carry the tag, so the new thread could run on any model.
+    if (caller !== undefined && isClaudeOnly(caller) && toolName === "t3_thread_launch") {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "A claude-only thread cannot start work in a linked environment. Do it here, or on a fleet machine.",
+      });
+    }
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
+    // Fork: the thread there joins the crew here. A delegated task or workflow step reports already.
+    if (toolName === "t3_thread_launch") {
+      delete args.crew;
+      if (
+        caller !== undefined &&
+        args.delegatedFrom === undefined &&
+        args.workflowRun === undefined
+      )
+        Object.assign(
+          args,
+          yield* crewForLinkedLaunch(threads.getThreadShell, caller, scope.environmentId),
+        );
+    }
     // A pending upload lives here, so it cannot go with the call.
     if (Array.isArray(args.attachments) && args.attachments.length > 0) {
       return yield* new OrchestratorMcpFailure({
@@ -198,7 +221,7 @@ const make = Effect.gen(function* () {
         : {
             environmentId: scope.environmentId,
             threadId: caller.id,
-            title: caller.title,
+            title: publicTitle(caller),
           };
     return yield* peers.call({
       environmentId,

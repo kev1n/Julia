@@ -2,6 +2,7 @@ import type { ResolvedTarget } from "../pullRequest/pullRequestTarget.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import { isClaudeOnly } from "../fork/claudeOnly.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -17,8 +18,8 @@ import {
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2ProviderThreadNativeMetadata,
-  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadLaunchInput,
+  type OrchestrationV2ThreadProjection,
   type ProviderDriverKind,
   type ProviderInteractionMode,
   type ThreadGroup,
@@ -30,6 +31,8 @@ import {
   type GitCommandError,
   TaskFolderError,
   ThreadId,
+  type CrewJob,
+  type ThreadTag,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -114,6 +117,7 @@ export interface ThreadLaunchInput {
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
   readonly projectCheckStartedAt?: string;
+  readonly chatGroupId?: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
   readonly reviewPullRequest?: ResolvedTarget;
@@ -126,7 +130,15 @@ export interface ThreadLaunchInput {
   readonly toolOverrides?: ThreadToolOverrides;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
+  /** Tags a new thread starts with (fork). */
+  readonly tags?: ReadonlyArray<ThreadTag> | undefined;
+  /** The captain's job a new thread starts in (fork, fork/captains). */
+  readonly crew?: CrewJob;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
+  /** Start the thread snoozed; its initial message keeps it snoozed (fork). */
+  readonly snoozedUntil?: string;
+  /** Fork: the thread on another machine this one is a subagent of (fork/fleet/remoteTasks.ts). */
+  readonly remoteParentThreadId?: ThreadId;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
     readonly ref: {
@@ -145,6 +157,50 @@ export interface ThreadLaunchInput {
   /** The workflow run this thread is an agent step of. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
 }
+
+/**
+ * A client's `orchestration.launchThread` request as the service takes it. Server-only fields
+ * (scheduled task, sender thread, imported native thread) stay unset, so a client cannot claim
+ * them. Every client field must be carried here: the fork's `snoozedUntil` was once dropped,
+ * and an external task bridge's routine threads launched visible.
+ */
+export const launchInputFromWire = (
+  input: OrchestrationV2ThreadLaunchInput,
+  workspaceStrategy: ThreadLaunchWorkspaceStrategy,
+): ThreadLaunchInput => ({
+  commandId: input.commandId,
+  ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+  ...(input.reuseExistingThread === undefined
+    ? {}
+    : { reuseExistingThread: input.reuseExistingThread }),
+  projectId: input.projectId,
+  ...(input.chatGroupId === undefined ? {} : { chatGroupId: input.chatGroupId }),
+  title: input.title,
+  ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
+  modelSelection: input.modelSelection,
+  runtimeMode: input.runtimeMode,
+  interactionMode: input.interactionMode,
+  workspaceStrategy,
+  ...(input.group === undefined ? {} : { group: input.group }),
+  ...(input.tags === undefined ? {} : { tags: input.tags }),
+  ...(input.snoozedUntil === undefined ? {} : { snoozedUntil: input.snoozedUntil }),
+  ...(input.initialMessage === undefined
+    ? {}
+    : {
+        initialMessage: {
+          ...(input.initialMessage.messageId === undefined
+            ? {}
+            : { messageId: input.initialMessage.messageId }),
+          text: input.initialMessage.text,
+          attachments: input.initialMessage.attachments,
+          ...(input.initialMessage.context === undefined
+            ? {}
+            : { context: input.initialMessage.context }),
+        },
+      }),
+  createdBy: "user",
+  creationSource: input.creationSource ?? "web",
+});
 
 type PreparationInput = Pick<
   ThreadLaunchInput,
@@ -793,7 +849,13 @@ const make = Effect.gen(function* () {
           ? input.workspaceStrategy.worktreePath
           : null;
       // The agent waits for this LLM call; start it now so it overlaps fetch, checkout and setup.
+      // Fork: the name is made from the first message, and any provider can end up writing it.
+      const namesBranch = yield* threads.getThreadShell(threadId).pipe(
+        Effect.map((shell) => shell !== null && !isClaudeOnly(shell)),
+        Effect.orElseSucceed(() => false),
+      );
       const branchName =
+        namesBranch &&
         reused === undefined &&
         initialMessage !== undefined &&
         (input.workspaceStrategy.type === "worktree" || worktreePath !== null) &&
@@ -1073,6 +1135,7 @@ const make = Effect.gen(function* () {
       }
 
       if (
+        namesBranch &&
         reused === undefined &&
         worktreePath !== null &&
         branch !== null &&
@@ -1706,6 +1769,13 @@ const make = Effect.gen(function* () {
                 : { reviewPullRequest: input.reviewPullRequest }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
+              ...(input.tags === undefined ? {} : { tags: input.tags }),
+              ...(input.crew === undefined ? {} : { crew: input.crew }),
+              ...(input.chatGroupId === undefined ? {} : { chatGroupId: input.chatGroupId }),
+              ...(input.snoozedUntil === undefined ? {} : { snoozedUntil: input.snoozedUntil }),
+              ...(input.remoteParentThreadId === undefined
+                ? {}
+                : { remoteParentThreadId: input.remoteParentThreadId }),
               ...(input.importedNativeThread === undefined
                 ? {}
                 : { importedNativeThread: input.importedNativeThread }),
@@ -1764,6 +1834,7 @@ const make = Effect.gen(function* () {
               threadId,
               modelSelection: input.modelSelection,
               dispatchMode: { type: "defer_start", workspaceStrategy },
+              ...(input.snoozedUntil === undefined ? {} : { keepSnoozed: true }),
               createdBy: input.createdBy,
               creationSource: input.creationSource,
             })
