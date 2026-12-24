@@ -291,7 +291,7 @@ export function usePendingThreadRequests(input: {
   readonly composerRef: RefObject<ChatComposerHandle | null>;
   readonly setThreadError: (threadId: ThreadId, error: string | null) => void;
   /** Fork: a captain's chat asks one plain question itself (fork/captains). */
-  readonly plainQuestionsInChat: boolean;
+  readonly plainQuestionsInChat?: boolean;
 }) {
   const m = useMessages();
   const {
