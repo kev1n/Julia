@@ -6,6 +6,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import { fetchWithEarlyAnswers } from "../../lib/earlyRequests";
 import { readDesktopPrimaryBearerToken } from "./desktopAuth";
 import { resolvePrimaryEnvironmentHttpUrl } from "./target";
 
@@ -42,14 +43,14 @@ function withPrimaryBearerToken(client: HttpClient.HttpClient): HttpClient.HttpC
 export function layerForCurrentOrigin() {
   return Layer.unwrap(
     Effect.sync(() => {
-      const layerBase = layerRemoteHttpClient(globalThis.fetch);
       if (isSameOriginBrowserPrimary()) {
         return Layer.merge(
-          layerBase,
+          layerRemoteHttpClient(fetchWithEarlyAnswers),
           Layer.succeed(FetchHttpClient.RequestInit, { credentials: "include" }),
         );
       }
 
+      const layerBase = layerRemoteHttpClient(globalThis.fetch);
       const layerBearerClient = Layer.effect(
         HttpClient.HttpClient,
         Effect.map(HttpClient.HttpClient, withPrimaryBearerToken),

@@ -168,6 +168,7 @@ describe("updateOutdatedHost", () => {
       } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
       const resolver = ConnectionResolver.ConnectionResolver.of({
         prepare: () => Effect.die(new Error("The update must bypass the protocol gate.")),
+        prepareHeld: () => Effect.succeedNone,
         prepareForUpdate: () =>
           Effect.sync(() => served).pipe(
             Effect.map((current) => ({
@@ -278,6 +279,7 @@ describe("updateOutdatedHost", () => {
       } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
       const resolver = ConnectionResolver.ConnectionResolver.of({
         prepare: () => Effect.die(new Error("The update must bypass the protocol gate.")),
+        prepareHeld: () => Effect.succeedNone,
         prepareForUpdate: () =>
           Effect.sync(() => served).pipe(
             Effect.map((current) => ({

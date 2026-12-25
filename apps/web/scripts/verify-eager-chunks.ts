@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Fails when the app's startup chunk graph grows past a budget. Every page downloads these chunks
-// before it renders, and Rolldown can silently scatter the main bundle into many of them.
+// before it renders, and Rolldown can silently scatter the main bundle into many of them. Also fails
+// when index.html does not preload one of them.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Console from "effect/Console";
@@ -57,6 +58,20 @@ export class EagerChunkBudgetError extends Schema.TaggedError<EagerChunkBudgetEr
   }
 }
 
+export class MissingPreloadError extends Schema.TaggedError<MissingPreloadError>()(
+  "MissingPreloadError",
+  { files: Schema.Array(Schema.String) },
+) {
+  override get message(): string {
+    return [
+      "index.html does not name these startup chunks, so a distant browser finds them a round trip late:",
+      ...this.files.map((file) => `  ${file}`),
+      "",
+      "vite/preloadStartup.ts writes the list.",
+    ].join("\n");
+  }
+}
+
 export const eagerChunkFiles = Effect.fn("verifyEagerChunks.eagerChunkFiles")(function* (
   manifest: Manifest,
 ) {
@@ -89,6 +104,11 @@ export const verifyEagerChunks = Effect.fn("verifyEagerChunks")(function* () {
   if (files.length > maxEagerChunks) {
     return yield* new EagerChunkBudgetError({ files, budget: maxEagerChunks });
   }
+  const html = yield* fs.readFileString(
+    yield* path.fromFileUrl(new URL("../dist/index.html", import.meta.url)),
+  );
+  const unnamed = files.filter((file) => !html.includes(`href="/${file}"`));
+  if (unnamed.length > 0) return yield* new MissingPreloadError({ files: unnamed });
 });
 
 const command = Command.make("verify-eager-chunks", {}, () => verifyEagerChunks());
