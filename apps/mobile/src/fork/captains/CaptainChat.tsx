@@ -8,6 +8,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { CaptainPortrait, WorkingMark } from "./CaptainPortrait";
 import { useCaptainOfChat, useCaptainRecordOfChat } from "./captainsState";
+import { Said, SaidWords, useReplyColor } from "./Texts";
 
 /** Fork: a captain's portrait and name in place of the thread's title and its menu. */
 export function CaptainTitle(props: {
@@ -82,5 +83,18 @@ export function CaptainPill({ threadRef }: { readonly threadRef: ScopedThreadRef
       <Text className="text-sm tabular-nums text-foreground">{gt`${{ count }} running`}</Text>
       <SymbolView name="chevron.right" size={14} tintColorClassName="accent-foreground-muted" />
     </Pressable>
+  );
+}
+
+/** Fork: who a captain is, in a chat where nobody spoke yet. */
+export function CaptainIntro({ captain }: { readonly captain: Captain }) {
+  const gt = useGT();
+  const color = useReplyColor();
+  return (
+    <View className="px-1" testID="captain-intro">
+      <Said by={captain} color={color}>
+        <SaidWords text={gt`I look after this: ${{ role: captain.role }}`} />
+      </Said>
+    </View>
   );
 }

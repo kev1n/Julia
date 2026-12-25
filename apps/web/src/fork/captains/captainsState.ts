@@ -15,7 +15,7 @@ import { createForkAskAtoms } from "@t3tools/client-runtime/state/fork-asks";
 import { needsYou, type Need, type OutsideAsks } from "@t3tools/client-runtime/state/needs-you";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { Captain, ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useGT } from "gt-react";
@@ -69,26 +69,6 @@ export const needsYouAtom = Atom.make((get) => {
     : next;
 }).pipe(Atom.withLabel("web-needs-you"));
 
-const NO_NEEDS: ReadonlyArray<Need> = Object.freeze([]);
-
-/** By the captain's key. Built once from the list, so a portrait's count is a lookup. */
-const needsByCaptainAtom = Atom.make((get) => {
-  const byCaptain = new Map<string, Need[]>();
-  for (const need of get(needsYouAtom)) {
-    if (need.captain === null) continue;
-    const needs = byCaptain.get(need.captain.key);
-    if (needs) needs.push(need);
-    else byCaptain.set(need.captain.key, [need]);
-  }
-  return byCaptain;
-}).pipe(Atom.withLabel("web-needs-by-captain"));
-
-export const useNeedsOfCaptain = (entry: CaptainEntry | null): ReadonlyArray<Need> =>
-  useAtomValue(
-    needsByCaptainAtom,
-    (needs) => (entry === null ? undefined : needs.get(entry.key)) ?? NO_NEEDS,
-  );
-
 /** What a need asks, in one text; a question that holds a run has its words in the thread. */
 export const needText = (need: Need, m: MessageResolver): string =>
   need.type === "outside" ? need.ask.question : askText(need.ask, m);
@@ -107,6 +87,14 @@ export function useCaptainOfChat(ref: ScopedThreadRef | null): CaptainEntry | nu
   const key = ref === null ? null : scopedThreadKey(ref);
   return useAtomValue(captainsAtom, (view) =>
     key === null ? null : (view.captainByKey.get(key) ?? null),
+  );
+}
+
+/** Its record, which holds while its crew changes. */
+export function useCaptainRecordOfChat(ref: ScopedThreadRef | null): Captain | null {
+  const key = ref === null ? null : scopedThreadKey(ref);
+  return useAtomValue(captainsAtom, (view) =>
+    key === null ? null : (view.captainByKey.get(key)?.captain ?? null),
   );
 }
 

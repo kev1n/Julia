@@ -4,31 +4,23 @@
  * open: one draft for each question, whichever page shows it. A question with words in its draft
  * stays, also when it was answered or withdrawn elsewhere, until the user says what to do.
  */
-import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import { type AskBox, askBox, type AskDrafts, listedDrafts } from "./askDrafts.ts";
 import { type Ask, type Speaker, speakerOf } from "./asks.ts";
-import { answeredAsk } from "./crewReports.ts";
 import type { Need } from "./needsYou.ts";
 
-/** What was asked and answered, to stay in the chat above the next question. */
+/** What was asked and answered, to stay above the next question. */
 export interface Answered {
   readonly key: string;
-  /** The captain in whose chat it belongs. */
-  readonly captain: string | null;
   readonly by: Speaker;
   readonly question: string;
   readonly answer: string;
-  /** The time of the captain's newest message as it was answered: what is newer came after it. */
-  readonly after: string;
 }
 
 /** A question with words in its draft, as the user last read it. */
-interface Begun extends Pick<Ask, "askKey" | "needKey" | "by" | "question" | "chat"> {
-  readonly captain: string | null;
-}
+interface Begun extends Pick<Ask, "askKey" | "needKey" | "by" | "question" | "chat"> {}
 
 interface NeedMemory {
   /** Everything that waits on the user, as the pages show it. */
@@ -66,11 +58,6 @@ function settled(memory: NeedMemory): NeedMemory {
   const sent = new Set([...memory.sent].filter((key) => listed.has(key)));
   for (const { needKey } of memory.begun) listed.add(needKey);
   return { ...memory, sent, drafts: listedDrafts(memory.drafts, listed) };
-}
-
-function newestMessageAt(need: Need): string {
-  const newest = need.captain?.thread.source.latestVisibleMessage;
-  return newest ? DateTime.formatIso(newest.updatedAt) : "";
 }
 
 const without = (begun: ReadonlyArray<Begun>, askKey: string) =>
@@ -136,63 +123,40 @@ export function createNeedStore(client: {
             : sent,
         answered: [
           ...answered,
-          {
-            ...said,
-            key: `${answered.length}:${need.key}`,
-            captain: need.captain?.key ?? null,
-            by: speakerOf(need),
-            after: newestMessageAt(need),
-          },
+          { ...said, key: `${answered.length}:${need.key}`, by: speakerOf(need) },
         ],
       })),
   };
 }
 
-/** Where a page is among the questions. Each captain's chat has its own, and so has Needs you. */
+/** Where the page is among the questions. */
 export interface NeedPlace {
   readonly putOff: ReadonlySet<string>;
-  readonly currentKeys: Readonly<Record<string, string | null>>;
+  readonly currentKey: string | null;
 }
 
-export const AT_START: NeedPlace = { putOff: new Set(), currentKeys: {} };
-
-interface NeedPage {
-  /** The captain whose chat it is; null for the page of all. */
-  readonly captain?: string | null;
-  /** What this page shows elsewhere. */
-  readonly skips?: (need: Need) => boolean;
-}
+export const AT_START: NeedPlace = { putOff: new Set(), currentKey: null };
 
 type NeedTurn = ReturnType<typeof needTurn>;
 
-/** The question whose turn it is on a page, and the place the page then is at. */
-export function needTurn(
-  { asking, begun, drafts, sent }: NeedMemory,
-  before: NeedPlace,
-  { captain = null, skips = () => false }: NeedPage,
-) {
-  const page = captain ?? "";
-  const isHere = (key: string | null) => captain === null || key === captain;
+/** The question whose turn it is, and the place the page then is at. */
+export function needTurn({ asking, begun, drafts, sent }: NeedMemory, before: NeedPlace) {
   // A question that left the list and comes back is a new one.
   const listed = new Set(asking.map(({ key }) => key));
   const putOff = [...before.putOff].every((key) => listed.has(key))
     ? before.putOff
     : new Set([...before.putOff].filter((key) => listed.has(key)));
 
-  const open = asking.filter(
-    (need) => !sent.has(need.key) && isHere(need.captain?.key ?? null) && !skips(need),
-  );
+  const open = asking.filter((need) => !sent.has(need.key));
   const inTurn = open.filter(({ key }) => !putOff.has(key));
   const isOpen = (key: string) => open.some((need) => need.key === key);
   // An answer on its way is no longer being written.
-  const written = begun.filter(
-    (each) => isHere(each.captain) && drafts[each.askKey]?.state === "open",
-  );
+  const written = begun.filter((each) => drafts[each.askKey]?.state === "open");
   const isWritten = (key: string) => written.some(({ needKey }) => needKey === key);
 
   // The list changes while the user reads or writes; the question they are at stays. A page that
   // opens goes on with the answer they began.
-  const pinned = before.currentKeys[page] ?? null;
+  const pinned = before.currentKey;
   const currentKey =
     pinned !== null && (isOpen(pinned) || isWritten(pinned))
       ? pinned
@@ -201,11 +165,9 @@ export function needTurn(
         inTurn[0]?.key ??
         null);
   const place: NeedPlace =
-    putOff === before.putOff && currentKey === pinned
-      ? before
-      : { putOff, currentKeys: { ...before.currentKeys, [page]: currentKey } };
+    putOff === before.putOff && currentKey === pinned ? before : { putOff, currentKey };
   const need = open.find(({ key }) => key === currentKey) ?? null;
-  return { page, place, open, inTurn, currentKey, need, written };
+  return { place, open, inTurn, currentKey, need, written };
 }
 
 /** A question that asks no more, with the words the user has for it. */
@@ -229,19 +191,14 @@ const overAsk = ({ askKey, needKey, by, question, chat }: Begun): Ask => ({
 export function needQueue(
   store: NeedStore,
   { drafts, answered }: NeedMemory,
-  { page, open, inTurn, currentKey, need, written }: NeedTurn,
+  { open, inTurn, currentKey, need, written }: NeedTurn,
   asked: Ask | null,
   move: (change: (place: NeedPlace) => NeedPlace) => void,
 ) {
-  const pick = (key: string | null) =>
-    move((place) => ({ ...place, currentKeys: { ...place.currentKeys, [page]: key } }));
+  const pick = (key: string | null) => move((place) => ({ ...place, currentKey: key }));
   // The user can be at another question by the time an answer arrived.
   const leave = (key: string) =>
-    move((place) =>
-      place.currentKeys[page] === key
-        ? { ...place, currentKeys: { ...place.currentKeys, [page]: null } }
-        : place,
-    );
+    move((place) => (place.currentKey === key ? { ...place, currentKey: null } : place));
   // One thread can ask its next question under the same key.
   const over = written.find(
     ({ askKey, needKey }) =>
@@ -274,7 +231,6 @@ export function needQueue(
         by,
         question: question.question,
         chat,
-        captain: need?.captain?.key ?? null,
       });
     return {
       ...box,
@@ -315,59 +271,3 @@ export function needQueue(
 }
 
 export type NeedQueue = ReturnType<typeof needQueue>;
-
-/** Whether a captain's message box answers its question or writes to the captain. */
-export type BoxMode = "answer" | "message" | undefined;
-
-/**
- * The mode after what is asked changed. A first question takes the box only while the user has
- * nothing in it, so that no word or recording goes elsewhere than where it began. `held`: the box
- * shows something of its own, such as a form.
- */
-export function settledBoxMode(
-  mode: BoxMode,
-  now: {
-    readonly asks: boolean;
-    readonly answerable: boolean;
-    readonly held: boolean;
-    readonly inUse: () => boolean;
-  },
-): BoxMode {
-  if (!now.asks) return undefined;
-  if (now.held) return "message";
-  if (!now.answerable || mode !== undefined) return mode;
-  return now.inUse() ? "message" : "answer";
-}
-
-/**
- * Where each answer stands in a captain's chat: above the first message that came after it, else at
- * the end. An answer that the captain itself was sent has a row of its own once it arrived, which
- * takes its place.
- */
-export function placeAnswers<
-  Row extends { readonly id: string; readonly createdAt: string | null },
->(
-  rows: ReadonlyArray<Row>,
-  answered: ReadonlyArray<Answered>,
-  messageOf: (row: Row) => Parameters<typeof answeredAsk>[0] | null,
-): {
-  readonly above: ReadonlyMap<string, ReadonlyArray<Answered>>;
-  readonly newest: ReadonlyArray<Answered>;
-} {
-  const above = new Map<string, Answered[]>();
-  const newest: Answered[] = [];
-  for (const each of answered) {
-    const later = rows.flatMap((row) => {
-      const message = messageOf(row);
-      return message !== null && row.createdAt !== null && row.createdAt > each.after
-        ? [{ id: row.id, said: answeredAsk(message) }]
-        : [];
-    });
-    if (later.some(({ said }) => said?.question === each.question && said.answer === each.answer))
-      continue;
-    const next = later[0];
-    if (next === undefined) newest.push(each);
-    else above.set(next.id, [...(above.get(next.id) ?? []), each]);
-  }
-  return { above, newest };
-}

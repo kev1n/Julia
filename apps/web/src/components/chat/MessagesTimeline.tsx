@@ -150,7 +150,7 @@ import {
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { CaptainTimelineRow } from "../../fork/captains/CaptainTimelineRow";
 import { captainChatToolCalls } from "@t3tools/client-runtime/state/captain-rows";
-import { CaptainChatEnd, useAnsweredHere } from "../../fork/captains/CaptainAsk";
+import { CaptainIntro } from "../../fork/captains/CaptainChat";
 import { captainRows, hiddenRunId } from "../../fork/captains/captainRows";
 import { useIsCaptainChat } from "../../fork/captains/captainsState";
 import { UserMessageRow } from "./TimelineUserMessageRow";
@@ -674,7 +674,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   // Fork: a captain's chat shows texts, not the work behind them (fork/captains).
   const isCaptainChat = useIsCaptainChat(citationThreadRef);
-  const answered = useAnsweredHere();
   const toolCallVisibility = captainChatToolCalls(
     isCaptainChat,
     findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility,
@@ -815,7 +814,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
           runningRunId,
           openRunIds: visibleExpandedRunIds,
           pendingApprovalRequestIds,
-          answered: answered ?? [],
         })
       : rawRows,
     listIdentityKey,
@@ -915,8 +913,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     parentThreadLink === null &&
     historyControls === undefined &&
     footer === null &&
-    // Fork: a captain that never spoke says who it is (CaptainChatEnd).
-    (answered === null || hideEmptyPlaceholder);
+    // Fork: a captain that never spoke says who it is (CaptainIntro).
+    (!isCaptainChat || hideEmptyPlaceholder);
   const [listOpening, setListOpening] = useState<TimelineListOpening>(() =>
     nextListOpening({ mounted: false }, !empty, listIdentityKey),
   );
@@ -1889,7 +1887,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           </div>
         </TimelineRowCtx>
       ) : null}
-      {answered === null ? null : <CaptainChatEnd rows={rows} />}
+      {isCaptainChat && rows.length === 0 ? <CaptainIntro threadRef={citationThreadRef} /> : null}
     </TimelineListFooter>
   );
 

@@ -1,5 +1,3 @@
-import { RegistryContext } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   MessageId,
@@ -27,8 +25,6 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { forkAsks } from "./captainsState";
-import type { MessagesTimelineRow } from "../../components/chat/MessagesTimeline.logic";
-import { CaptainAskProvider, CaptainBox, CaptainChatEnd, useAnsweredHere } from "./CaptainAsk";
 import { needStore } from "./useNeedQueue";
 import { captainsScene, OPS_ASKS } from "../../../test/captainsScene";
 import {
@@ -186,7 +182,7 @@ it("keeps the question that is being answered when a new one comes before it", a
   updateFakeThread("ops", ({ triage }) => ({
     triage: { ...triage!, needs: [{ kind: "money", text: "Pay the invoice?" }, ...triage!.needs!] },
   }));
-  await expect.element(page.getByTestId("sidebar-captains").getByText("4").first()).toBeVisible();
+  await expect.element(page.getByTestId("sidebar-captains").getByText("3").first()).toBeVisible();
   await expect.element(box).toHaveValue("Merge");
   await expect.element(page.getByTestId("ask").getByText(OPS_ASKS[0])).toBeVisible();
 });
@@ -344,10 +340,6 @@ const openChat = (app: { readonly router: ReturnType<typeof getRouter> }, thread
   });
 /** What the crew's own thread asks, which its captain passes on. */
 const CREW_ASK = "Ship the form fix behind a flag?";
-async function jumpAside(question: string) {
-  await expect.element(chatEnd().getByText(question)).toBeVisible();
-  await userEvent.click(chatEnd().getByRole("button", { name: "Not now" }));
-}
 const PNG = Uint8Array.from(
   atob(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -355,7 +347,6 @@ const PNG = Uint8Array.from(
   (char) => char.charCodeAt(0),
 );
 const messageBox = () => page.getByTestId("composer-editor");
-const chatEnd = () => page.getByTestId("captain-end");
 
 /** Answers what is asked as the server does: the ask leaves the thread. */
 const takeAnswers = (answers: ForkAnswerThreadAskInput[]) =>
@@ -369,172 +360,34 @@ const takeAnswers = (answers: ForkAnswerThreadAskInput[]) =>
     }),
   );
 
-it("asks in the captain's own chat, and the next question follows the answer", async () => {
-  const answers: ForkAnswerThreadAskInput[] = [];
-  using _answer = takeAnswers(answers);
-  await using app = await openNeedsYou();
+it("keeps the questions of others out of a captain's chat, and its message box an ordinary one", async () => {
+  using _outside = answerRpc(WS_METHODS.forkListOutsideAsks, () =>
+    Effect.succeed({
+      sources: [
+        {
+          id: "list",
+          label: "Decisions",
+          asks: [{ id: "one", question: "Decline the seller?", allowText: true, captain: "Ops" }],
+        },
+      ],
+    }),
+  );
+  await using app = await openNeedsYou({ outside: true });
   await openChat(app, "ops");
-  await expect.element(chatEnd().getByText(OPS_ASKS[0])).toBeVisible();
-  await expect.element(chatEnd().getByText(OPS_ASKS[1])).not.toBeInTheDocument();
-  await userEvent.type(answerBox(), "Merge it{Enter}");
-  await expect.element(chatEnd().getByText(OPS_ASKS[1])).toBeVisible();
-  await expect.element(chatEnd().getByText("Merge it")).toBeVisible();
-  await expect.element(answerBox()).toHaveValue("");
-  expect(answers).toMatchObject([{ threadId: "ops", answer: "Merge it" }]);
-});
-
-it("keeps the words for a question and those for its captain apart", async () => {
-  const answers: ForkAnswerThreadAskInput[] = [];
-  using _answer = takeAnswers(answers);
-  await using app = await openNeedsYou();
-  await openChat(app, "ops");
-  await userEvent.type(answerBox(), "Only after");
-  // Escape leaves a question only once its box is empty.
-  await userEvent.keyboard("{Escape}");
-  await expect.element(answerBox()).toHaveValue("Only after");
-  await userEvent.click(page.getByRole("button", { name: "Message Ops instead" }));
+  await expect.element(messageBox()).toBeVisible();
+  const chat = page.getByRole("main");
+  for (const question of [CREW_ASK, "Decline the seller?"])
+    expect(chat.getByText(question).elements()).toEqual([]);
   await expect.element(answerBox()).not.toBeInTheDocument();
-  await expect.element(messageBox()).toHaveTextContent("");
-  await userEvent.type(messageBox(), "how is the backup?");
-  // The question still stands in the chat, and is the way back to its own words.
-  await userEvent.click(chatEnd().getByRole("button", { name: OPS_ASKS[0] }));
-  await expect.element(answerBox()).toHaveValue("Only after");
-  await expect.element(messageBox()).not.toBeVisible();
-  await userEvent.type(answerBox(), " lunch{Enter}");
-  await expect.element(chatEnd().getByText(OPS_ASKS[1])).toBeVisible();
-  expect(answers.map(({ answer }) => answer)).toEqual(["Only after lunch"]);
-  await userEvent.keyboard("{Escape}");
-  await expect.element(messageBox()).toHaveTextContent("how is the backup?");
-  await userEvent.type(messageBox(), "{Enter}");
+  // Its portrait counts what it asks itself; Needs you has them all.
+  const ops = page.getByTestId("sidebar-captains").getByRole("button", { name: /Ops/ });
+  await expect.element(ops.getByText("Asks waiting for you: 2")).toBeInTheDocument();
+  await userEvent.type(messageBox(), "go ahead{Enter}");
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({ type: "message.dispatch", text: "how is the backup?" }),
+      expect.objectContaining({ type: "message.dispatch", threadId: "ops", text: "go ahead" }),
     ),
   );
-  expect(answers).toHaveLength(1);
-});
-
-it("leaves the feed alone while the user types an answer", async () => {
-  using _answer = takeAnswers([]);
-  await using _app = await openNeedsYou();
-  let feeds = 0;
-  let reads = 0;
-  const rows = [
-    {
-      id: "said",
-      createdAt: "2026-01-05T12:00:00.000Z",
-      get kind() {
-        reads += 1;
-        return "thinking";
-      },
-    },
-  ] as unknown as ReadonlyArray<MessagesTimelineRow>;
-  function Feed() {
-    useAnsweredHere();
-    feeds += 1;
-    return null;
-  }
-  const threadRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("ops"));
-  await using chat = await render(
-    <RegistryContext value={appAtomRegistry}>
-      <CaptainAskProvider
-        threadRef={threadRef}
-        composerRef={{ current: null }}
-        draftTarget={threadRef}
-        composerEdits={false}
-        composerAsks={false}
-        asksPlainly={false}
-      >
-        <Feed />
-        <CaptainChatEnd rows={rows} />
-        <CaptainBox threadRef={threadRef} />
-      </CaptainAskProvider>
-    </RegistryContext>,
-  );
-  const box = chat.getByRole("textbox", { name: "Your answer" });
-  await expect.element(box).toBeVisible();
-  // Its own answers stand between the rows, so one has to be there.
-  await userEvent.type(box, "Yes{Enter}");
-  await expect.element(chat.getByTestId("ask").getByText(OPS_ASKS[1])).toBeVisible();
-  const before = [feeds, reads];
-  await userEvent.keyboard("Only after lunch");
-  await expect.element(box).toHaveValue("Only after lunch");
-  expect([feeds, reads]).toEqual(before);
-});
-
-it("takes the empty message box for a question that comes, and no box the user writes in", async () => {
-  await using app = await openNeedsYou();
-  await openChat(app, "customers");
-  const ask = (...needs: string[]) =>
-    updateFakeThread("customers", () => ({
-      triage: {
-        urgency: "high",
-        importance: "medium",
-        stage: "waiting_on_user",
-        needs: needs.map((text) => ({ kind: "money", text })),
-      },
-    }));
-  await userEvent.click(messageBox());
-  ask("Pay the invoice?");
-  await expect.element(answerBox()).toHaveFocus();
-  ask();
-  await expect.element(answerBox()).not.toBeInTheDocument();
-  await userEvent.type(messageBox(), "and the");
-  ask("Refund $12?");
-  await expect.element(chatEnd().getByText("Refund $12?")).toBeVisible();
-  await userEvent.keyboard(" drafts?");
-  await expect.element(messageBox()).toHaveTextContent("and the drafts?");
-  await expect.element(answerBox()).not.toBeInTheDocument();
-  // The draft outlives this test, and an unsent message would keep the box.
-  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
-});
-
-it("asks what holds the captain's own run once, in its chat", async () => {
-  await using app = await openNeedsYou({ threads: askingColour("customers") });
-  await openChat(app, "customers");
-  await expect.element(chatEnd().getByText("Which colour?")).toBeVisible();
-  await userEvent.type(answerBox(), "Blue{Enter}");
-  await vi.waitFor(() =>
-    expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({ type: "runtime-request.respond", answers: { colour: "Blue" } }),
-    ),
-  );
-  // The form of an ordinary chat would ask it a second time.
-  await expect.element(page.getByRole("button", { name: "Submit answer" })).not.toBeInTheDocument();
-});
-
-it("leaves a form of the captain's own run to the message box, and says it nowhere else", async () => {
-  await using app = await openNeedsYou({ threads: askingColour("customers", ["Which size?"]) });
-  await openChat(app, "customers");
-  await expect.element(page.getByRole("button", { name: "Next", exact: true })).toBeVisible();
-  await vi.waitFor(() => expect(document.body.innerText.split("Which colour?")).toHaveLength(2));
-  await expect.element(chatEnd().getByText("Has a question for you")).not.toBeInTheDocument();
-  await expect.element(answerBox()).not.toBeInTheDocument();
-});
-
-it("goes on with a half-written answer on every page, and keeps what the crew was told", async () => {
-  const answers: ForkAnswerThreadAskInput[] = [];
-  using _answer = takeAnswers(answers);
-  await using app = await openNeedsYou();
-  await openChat(app, "ops");
-  await jumpAside(OPS_ASKS[0]);
-  await jumpAside(OPS_ASKS[1]);
-  // The crew's question comes last; its answer goes to the crew's thread, not to this chat.
-  await userEvent.type(answerBox(), "Behind");
-  await app.router.navigate({ to: "/needs-you" });
-  await expect.element(page.getByTestId("ask").getByText(CREW_ASK)).toBeVisible();
-  await expect.element(answerBox()).toHaveValue("Behind");
-  await userEvent.type(answerBox(), " a flag");
-  await app.router.navigate({ to: "/settings/general" });
-  await openChat(app, "ops");
-  await expect.element(answerBox()).toHaveValue("Behind a flag");
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(answers).toMatchObject([{ threadId: "form-fix" }]));
-  await expect.element(chatEnd().getByText("Behind a flag")).toBeVisible();
-  await app.router.navigate({ to: "/needs-you" });
-  await expect.element(page.getByTestId("needs-you")).toBeVisible();
-  await openChat(app, "ops");
-  await expect.element(chatEnd().getByText("Behind a flag")).toBeVisible();
 });
 
 const withdraw = (id: string, ask: string) =>
@@ -545,22 +398,20 @@ const withdraw = (id: string, ask: string) =>
 it("puts nothing in the place of a question that goes away while the user writes", async () => {
   const answers: ForkAnswerThreadAskInput[] = [];
   using _answer = takeAnswers(answers);
-  await using app = await openNeedsYou();
-  await openChat(app, "ops");
+  await using _app = await openNeedsYou();
+  const over = page.getByRole("status").getByText("This no longer waits for an answer.");
+  const ask = page.getByTestId("ask");
   await userEvent.type(answerBox(), "Only af");
   withdraw("ops", OPS_ASKS[0]);
-  await expect
-    .element(page.getByRole("status").getByText("This no longer waits for an answer."))
-    .toBeVisible();
+  await expect.element(over).toBeVisible();
   await userEvent.keyboard("ter lunch{Enter}");
   await expect.element(answerBox()).toHaveValue("Only after lunch");
   await expect
     .element(page.getByRole("button", { name: "This no longer waits for an answer." }))
     .toBeDisabled();
-  await expect.element(chatEnd().getByText(OPS_ASKS[0])).toBeVisible();
-  await expect.element(chatEnd().getByText(OPS_ASKS[1])).not.toBeInTheDocument();
+  await expect.element(ask.getByText(OPS_ASKS[0])).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: "Send to Ops" }));
-  await expect.element(chatEnd().getByText(OPS_ASKS[1])).toBeVisible();
+  await expect.element(ask.getByText(OPS_ASKS[1])).toBeVisible();
   await expect.element(answerBox()).toHaveValue("");
   expect(dispatchedCommands()).toContainEqual(
     expect.objectContaining({
@@ -569,17 +420,11 @@ it("puts nothing in the place of a question that goes away while the user writes
       text: "Only after lunch",
     }),
   );
-  // The same on the page of all questions.
-  await app.router.navigate({ to: "/needs-you" });
-  await userEvent.type(answerBox(), "No");
+  await userEvent.type(answerBox(), "Not yet");
   withdraw("ops", OPS_ASKS[1]);
-  await expect
-    .element(page.getByRole("status").getByText("This no longer waits for an answer."))
-    .toBeVisible();
-  await userEvent.keyboard("t yet");
-  await expect.element(answerBox()).toHaveValue("Not yet");
+  await expect.element(over).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: "Next question" }));
-  await expect.element(page.getByTestId("ask").getByText(CREW_ASK)).toBeVisible();
+  await expect.element(ask.getByText(CREW_ASK)).toBeVisible();
   await expect.element(answerBox()).toHaveValue("");
   expect(answers).toEqual([]);
 });
@@ -607,25 +452,20 @@ function pastePicture() {
     .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
 }
 
-it.each(["the captain's chat", "Needs you"])(
-  "takes a picture pasted over an answer to the captain's message box, from %s",
-  async (place) => {
-    await using app = await openNeedsYou();
-    if (place !== "Needs you") await openChat(app, "ops");
-    await userEvent.type(answerBox(), "Only after");
-    pastePicture();
-    await expect.element(messageBox()).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Remove screen.png" })).toBeVisible();
-    await expect.element(answerBox()).not.toBeInTheDocument();
-    await userEvent.click(chatEnd().getByRole("button", { name: OPS_ASKS[0] }));
-    await expect.element(answerBox()).toHaveValue("Only after");
-    // The ordinary draft outlives the test.
-    useComposerDraftStore.getState().clearComposerContent({
-      environmentId: ENVIRONMENT_ID,
-      threadId: ThreadId.make("ops"),
-    });
-  },
-);
+it("takes a picture pasted over an answer to the captain's message box", async () => {
+  await using app = await openNeedsYou();
+  await userEvent.type(answerBox(), "Only after");
+  pastePicture();
+  await expect.element(messageBox()).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Remove screen.png" })).toBeVisible();
+  await app.router.navigate({ to: "/needs-you" });
+  await expect.element(answerBox()).toHaveValue("Only after");
+  // The ordinary draft outlives the test.
+  useComposerDraftStore.getState().clearComposerContent({
+    environmentId: ENVIRONMENT_ID,
+    threadId: ThreadId.make("ops"),
+  });
+});
 
 it("says what a captain looks after when nobody spoke yet", async () => {
   const threads = captainsScene().map((thread): FakeThread =>
@@ -633,6 +473,8 @@ it("says what a captain looks after when nobody spoke yet", async () => {
   );
   await using app = await openNeedsYou({ threads });
   await openChat(app, "secretary");
-  await expect.element(chatEnd().getByText(/Calendar and mail/)).toBeVisible();
+  await expect
+    .element(page.getByTestId("captain-intro").getByText(/Calendar and mail/))
+    .toBeVisible();
   await expect.element(page.getByText("No messages yet")).not.toBeInTheDocument();
 });

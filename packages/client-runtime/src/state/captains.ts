@@ -39,6 +39,8 @@ export interface CaptainEntry {
   readonly captain: Captain;
   /** In the order the crew panel shows them. */
   readonly crew: ReadonlyArray<CrewMember>;
+  /** What it asks in its own chat. */
+  readonly ownAsks: ReadonlyArray<ThreadAsk>;
   /** Its own asks, then its crew's, each said once. */
   readonly asks: ReadonlyArray<AskOf>;
   readonly runningCount: number;
@@ -121,8 +123,9 @@ function captainEntry(
 ): CaptainEntry {
   // A captain that passes on what a crew thread asks says the same sentence; it counts once.
   const said = new Set<string>();
+  const ownAsks = threadAsks(thread);
   const asks = [
-    ...threadAsks(thread).map((ask) => ({ thread, ask })),
+    ...ownAsks.map((ask) => ({ thread, ask })),
     ...crew.flatMap((member) => member.asks.map((ask) => ({ thread: member.thread, ask }))),
   ].filter(({ ask }) => {
     if (ask.type !== "sentence") return true;
@@ -136,6 +139,7 @@ function captainEntry(
     thread,
     captain,
     crew,
+    ownAsks,
     asks,
     runningCount,
     working: runningCount > 0 || isThreadWorking(thread),

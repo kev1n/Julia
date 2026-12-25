@@ -1,7 +1,6 @@
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { isPlainQuestion } from "@t3tools/client-runtime/state/ask-options";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
@@ -290,8 +289,6 @@ export function usePendingThreadRequests(input: {
   readonly promptRef: { current: string };
   readonly composerRef: RefObject<ChatComposerHandle | null>;
   readonly setThreadError: (threadId: ThreadId, error: string | null) => void;
-  /** Fork: a captain's chat asks one plain question itself (fork/captains). */
-  readonly plainQuestionsInChat?: boolean;
 }) {
   const m = useMessages();
   const {
@@ -345,11 +342,10 @@ export function usePendingThreadRequests(input: {
     pendingRequests.approvals.length === 0
       ? NO_PENDING_APPROVALS
       : derivePendingApprovals(pendingRequests.approvals);
-  const formRequests = input.plainQuestionsInChat
-    ? pendingRequests.userInputs.filter((request) => !isPlainQuestion(request))
-    : pendingRequests.userInputs;
   const pendingUserInputs =
-    formRequests.length === 0 ? NO_PENDING_USER_INPUTS : derivePendingUserInputs(formRequests);
+    pendingRequests.userInputs.length === 0
+      ? NO_PENDING_USER_INPUTS
+      : derivePendingUserInputs(pendingRequests.userInputs);
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const activePendingRequestKey = userInputDraftKey(
     environmentId,
@@ -755,11 +751,6 @@ export function usePendingThreadRequests(input: {
   );
 
   return {
-    /** Fork: the chat asks the first request, so no form does. */
-    asksPlainly:
-      input.plainQuestionsInChat === true &&
-      pendingRequests.userInputs[0] !== undefined &&
-      isPlainQuestion(pendingRequests.userInputs[0]),
     pendingApprovals,
     pendingUserInputs,
     activePendingApproval,

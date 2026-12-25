@@ -40,13 +40,19 @@ export function closingNeeds(reply: string): ReadonlyArray<ThreadNeed> | null {
   return needs.length === 0 ? null : needs;
 }
 
-/** The reply without the lines `closingNeeds` reads, for a reader who sees its asks elsewhere. */
-export function withoutClosingLines(reply: string): string {
+/** The reply without the lines `closingNeeds` reads, and the whole sentence of each ask in them. */
+export function splitClosingLines(reply: string): {
+  readonly words: string;
+  readonly asks: ReadonlyArray<string>;
+} {
   const lines = reply.split("\n");
+  const asks: string[] = [];
   while (lines.length > 0) {
     const last = bare(lines.at(-1)!);
-    if (last !== "" && !NOTHING.test(last) && !NEEDS.test(last)) break;
+    const ask = NEEDS.exec(last)?.[2];
+    if (last !== "" && !NOTHING.test(last) && ask === undefined) break;
+    if (ask !== undefined) asks.unshift(ask);
     lines.pop();
   }
-  return lines.join("\n");
+  return { words: lines.join("\n"), asks };
 }

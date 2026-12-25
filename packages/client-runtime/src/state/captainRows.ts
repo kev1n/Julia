@@ -7,11 +7,10 @@
 import type { RunId } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { isAutomaticPrompt } from "@t3tools/shared/automaticPrompts";
-import { withoutClosingLines } from "@t3tools/shared/closingLine";
+import { splitClosingLines } from "@t3tools/shared/closingLine";
 import * as DateTime from "effect/DateTime";
 
 import { resolveUserMessagePresentation } from "../userMessage.ts";
-import { type Answered, placeAnswers } from "./needQueue.ts";
 
 type CaptainMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
   readonly runId: RunId | null;
@@ -44,8 +43,6 @@ export interface CaptainText<Message> {
   /** The first text of its day, which shows the day above it. */
   readonly startsDay: boolean;
   readonly work: CaptainWork | null;
-  /** What the user answered before this text came. */
-  readonly answeredAbove: ReadonlyArray<Answered>;
   /** Replies that follow each other have the name above the first and the portrait at the last. */
   readonly named: boolean;
   readonly faced: boolean;
@@ -66,12 +63,20 @@ export function isByPerson(message: Parameters<typeof resolveUserMessagePresenta
 /** One object per message, so that an unchanged row stays unchanged. */
 const texts = new WeakMap<CaptainMessage, CaptainMessage>();
 
-/** What the captain said, without the closing lines that Needs you and the count above the box say. */
-function textOf<Message extends CaptainMessage>(message: Message): Message {
+/**
+ * What the captain said. The asks it ends with are part of its words, without their marks; each
+ * turn repeats those that are still open, and `asked` has the ones that were as this turn began.
+ */
+function textOf<Message extends CaptainMessage>(message: Message, asked: Set<string>): Message {
+  const { words, asks } = splitClosingLines(message.text);
+  if (words === message.text) return message;
+  const news = asks.filter((ask) => !asked.has(ask) && !words.includes(ask));
+  asked.clear();
+  for (const ask of asks) asked.add(ask);
+  const text = [words.trimEnd(), ...news].filter((part) => part !== "").join("\n\n");
   const known = texts.get(message);
-  if (known) return known as Message;
-  const text = withoutClosingLines(message.text);
-  const said = text === message.text ? message : { ...message, text };
+  if (known?.text === text) return known as Message;
+  const said = { ...message, text };
   texts.set(message, said);
   return said;
 }
@@ -96,10 +101,12 @@ function sameWork(message: CaptainMessage, work: CaptainWork): CaptainWork {
 const saysNothing = (message: CaptainMessage, said: CaptainMessage) =>
   said !== message && said.text.trim() === "" && !message.attachments?.length;
 
-/** The turn to open for a message that only its work shows, as search finds it; null for any other. */
+/** The turn to open for a message that only its work may show, as search finds it; null for any other. */
 export function leftOutRunId(message: CaptainMessage): RunId | null {
   const isLeftOut =
-    message.role === "user" ? !isByPerson(message) : saysNothing(message, textOf(message));
+    message.role === "user"
+      ? !isByPerson(message)
+      : splitClosingLines(message.text).words.trim() === "" && !message.attachments?.length;
   return isLeftOut ? message.runId : null;
 }
 
@@ -163,8 +170,6 @@ export function captainRows<
     readonly runningRunId: RunId | null;
     /** The turns whose work the user opened. */
     readonly openRunIds: ReadonlySet<RunId>;
-    /** What the user answered in this chat; the answers go to whoever asked, so no row has them. */
-    readonly answered: ReadonlyArray<Answered>;
     readonly roleOf: (row: Row) => CaptainRowRole<Message>;
     /** The row of a message as a text. */
     readonly say: (row: Row, text: CaptainText<Message>) => Row;
@@ -175,6 +180,7 @@ export function captainRows<
   const replies = lastReplies(rows, chat.roleOf);
   const entries: Array<Entry<Row, Message>> = [];
   const gone = new Set<Entry<Row, Message>>();
+  const asked = new Set<string>();
   let turn = turnOf<Entry<Row, Message>>(null);
   let day = "";
   const keep = (row: Row, isWork: boolean) => {
@@ -240,7 +246,7 @@ export function captainRows<
       }
       turn.work = work && sameWork(message, work);
     }
-    const said = textOf(message);
+    const said = textOf(message, asked);
     if (!saysNothing(message, said)) say(row, said, turn.work);
     else if (turn.work?.open || (message.runId !== null && chat.openRunIds.has(message.runId)))
       keep(row, true);
@@ -252,21 +258,14 @@ export function captainRows<
   );
 }
 
-/** Draws the texts, with the answers between them and one name and portrait for replies in a row. */
+/** Draws the texts, with one name and portrait for replies in a row. */
 function spoken<
   Row extends { readonly id: string; readonly createdAt: string | null },
   Message extends CaptainMessage,
 >(
   entries: ReadonlyArray<Entry<Row, Message>>,
-  chat: {
-    readonly answered: ReadonlyArray<Answered>;
-    readonly say: (row: Row, text: CaptainText<Message>) => Row;
-  },
+  chat: { readonly say: (row: Row, text: CaptainText<Message>) => Row },
 ): Row[] {
-  const said = entries.flatMap(({ row, text }) =>
-    text ? [{ id: row.id, createdAt: row.createdAt, message: text.message }] : [],
-  );
-  const { above } = placeAnswers(said, chat.answered, ({ message }) => message);
   type Group = { first: Entry<Row, Message>; last: Entry<Row, Message>; open: boolean };
   const groups = new Map<Entry<Row, Message>, Group>();
   let group: Group | null = null;
@@ -276,8 +275,7 @@ function spoken<
       group = null;
       continue;
     }
-    if (group === null || entry.text.startsDay || above.has(entry.row.id))
-      group = { first: entry, last: entry, open: false };
+    if (group === null || entry.text.startsDay) group = { first: entry, last: entry, open: false };
     group.last = entry;
     group.open ||= entry.work?.open === true;
     groups.set(entry, group);
@@ -289,7 +287,6 @@ function spoken<
     return chat.say(row, {
       ...text,
       work,
-      answeredAbove: above.get(row.id) ?? [],
       named: replies === undefined || replies.first === entry,
       // The one portrait opens its own reply's work, and then each of the others has its own.
       faced: replies === undefined || replies.last === entry || replies.open,
