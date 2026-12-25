@@ -4,7 +4,6 @@ import {
   type CaptainRowRole,
   leftOutRunId,
 } from "@t3tools/client-runtime/state/captain-rows";
-import { type Answered, placeAnswers } from "@t3tools/client-runtime/state/need-queue";
 import type { RunId } from "@t3tools/contracts";
 
 import type { TimelineEntry } from "../../session-logic";
@@ -16,8 +15,6 @@ interface CaptainChatState {
   /** The turns whose work the user opened. */
   readonly openRunIds: ReadonlySet<RunId>;
   readonly pendingApprovalRequestIds: ReadonlySet<string>;
-  /** What the user answered in this chat; the answers go to whoever asked, so no row has them. */
-  readonly answered: ReadonlyArray<Answered>;
 }
 
 /** What is neither said nor work: it failed, or it waits for the user. */
@@ -54,14 +51,6 @@ function isKept(
   }
 }
 
-const messageOf = (row: MessagesTimelineRow) => (row.kind === "message" ? row.message : null);
-
-/** What the user answered after everything the chat shows. */
-export const newestAnswers = (
-  rows: ReadonlyArray<MessagesTimelineRow>,
-  answered: ReadonlyArray<Answered>,
-) => placeAnswers(rows, answered, messageOf).newest;
-
 /** The turn to open for a message that only its work shows. */
 export function hiddenRunId(
   entries: ReadonlyArray<TimelineEntry>,
@@ -96,7 +85,7 @@ export function captainRows(
     ...chat,
     openFoldLoads: true,
     roleOf,
-    say: (row, { message, startsDay, work, answeredAbove, named, faced }) =>
+    say: (row, { message, startsDay, work, named, faced }) =>
       row.kind !== "message"
         ? row
         : {
@@ -111,7 +100,6 @@ export function captainRows(
                 }
               : {}),
             ...(work ? { captainWork: work } : {}),
-            ...(answeredAbove.length > 0 ? { answeredAbove } : {}),
             ...(named ? {} : { unnamed: true }),
             ...(faced ? {} : { faceless: true }),
           },

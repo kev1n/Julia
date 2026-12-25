@@ -205,11 +205,7 @@ vi.mock("../state/entities", () => ({
   useEnvironmentPreviewTunnelOff: () => false,
 }));
 vi.mock("../fork/captains/captainsState", () => ({ useCaptainRecordOfChat: () => null }));
-vi.mock("../fork/captains/CaptainAsk", () => ({
-  CaptainChatEnd: () => null,
-  useAnsweredHere: () => null,
-  useCaptainScreen: () => ({ answering: false, followsEnd: false, composerRef: null }),
-}));
+vi.mock("../fork/captains/CaptainChat", () => ({ CaptainIntro: () => null }));
 vi.mock("../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));
 vi.mock("../features/threads/useOpenThreadLink", () => ({ useOpenThreadLink: () => vi.fn() }));
 vi.mock("../features/threads/HandoffRequestCard", () => ({ HandoffRequestCard: () => null }));

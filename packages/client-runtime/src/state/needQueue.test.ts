@@ -3,20 +3,18 @@ import { expect, it, vi } from "vite-plus/test";
 
 import type { AskOption } from "./askOptions.ts";
 import { type AskAnswer, askOf, type AskAnswers, heldThread } from "./asks.ts";
-import { AT_START, createNeedStore, needQueue, needTurn, settledBoxMode } from "./needQueue.ts";
+import { AT_START, createNeedStore, needQueue, needTurn } from "./needQueue.ts";
 import type { Need } from "./needsYou.ts";
 import type { PendingThreadRequests } from "./threadRequests.ts";
 
-const captainOf = (key: string | null) =>
-  key && { key, captain: { name: key, face: "captain" }, thread: { source: {} } };
-const outside = (key: string, captain: string | null = null) =>
+const outside = (key: string) =>
   ({
     type: "outside",
     key,
     environmentId: "desk",
     source: { id: "list", label: "Decisions" },
     ask: { id: key, question: key, allowText: true },
-    captain: captainOf(captain),
+    captain: null,
   }) as unknown as Need;
 /** What holds a thread's run: one place in the list, whichever request it is at. */
 const held = (key: string) =>
@@ -65,12 +63,11 @@ function openApp(first: ReadonlyArray<Need>) {
     hold: (question: string | null) => {
       pending = asks(question);
     },
-    openPage: (captain?: string) => {
+    openPage: () => {
       let place = AT_START;
-      const page = captain === undefined ? {} : { captain };
       return () => {
         const memory = registry.get(store.memory);
-        const turn = needTurn(memory, place, page);
+        const turn = needTurn(memory, place);
         place = turn.place;
         const { need } = turn;
         const asked =
@@ -142,39 +139,35 @@ it("asks the next question with an empty box while the list still holds the answ
 });
 
 it("puts off, jumps and stays at a question while the list changes around it", () => {
-  const needs = [outside("ship", "ops"), outside("pay", "money"), outside("name", "ops")];
+  const needs = [outside("ship"), outside("pay"), outside("name")];
   const app = openApp(needs);
-  const ops = app.openPage("ops");
-  const all = app.openPage();
-  expect([all().ask?.question, ops().ask?.question]).toEqual(["ship", "ship"]);
-  app.list([outside("first", "money"), ...needs]);
-  expect(all().ask?.question).toBe("ship");
-  // Another page goes its own way.
-  ops().skip();
-  expect([all().ask?.question, ops().ask?.question]).toEqual(["ship", "name"]);
-  all().pick("name");
+  const page = app.openPage();
+  expect(page().ask?.question).toBe("ship");
+  app.list([outside("first"), ...needs]);
+  expect(page().ask?.question).toBe("ship");
+  page().pick("name");
   for (const _ of ["name", "first", "ship", "pay"]) {
-    all();
-    all().skip();
+    page();
+    page().skip();
   }
-  expect(all().ask).toBeNull();
-  expect(all().open).toHaveLength(4);
-  all().goAgain();
-  expect(all().ask?.question).toBe("first");
+  expect(page().ask).toBeNull();
+  expect(page().open).toHaveLength(4);
+  page().goAgain();
+  expect(page().ask?.question).toBe("first");
 });
 
-it("goes on with the answer the user began, on every page", () => {
-  const app = openApp([outside("ship", "ops"), outside("name", "ops")]);
-  const ops = app.openPage("ops");
-  ops();
-  ops().skip();
-  ops().box!.write("Call it");
-  const all = app.openPage();
-  expect(all().ask?.question).toBe("name");
-  all().box!.write("Call it Ada");
-  expect(ops().box!.words).toBe("Call it Ada");
-  all().pick("ship");
-  expect(all().box!.words).toBe("");
+it("goes on with the answer the user began, when the page opens again", () => {
+  const app = openApp([outside("ship"), outside("name")]);
+  const page = app.openPage();
+  page();
+  page().skip();
+  page().box!.write("Call it");
+  const again = app.openPage();
+  expect(again().ask?.question).toBe("name");
+  again().box!.write("Call it Ada");
+  expect(page().box!.words).toBe("Call it Ada");
+  again().pick("ship");
+  expect(again().box!.words).toBe("");
 });
 
 it("keeps a question that goes away under the user's words, and sends it nowhere", () => {
@@ -213,14 +206,4 @@ it("keeps a half-answered question from outside while its machine is away", () =
   expect(page().ask?.isOver).toBeUndefined();
   app.list([outside("pay")]);
   expect(page().ask).toMatchObject({ question: "ship", isOver: true });
-});
-
-it("gives a captain's box to a question only while nothing is in it", () => {
-  const now = { asks: true, answerable: true, held: false, inUse: () => false };
-  expect(settledBoxMode(undefined, now)).toBe("answer");
-  expect(settledBoxMode(undefined, { ...now, inUse: () => true })).toBe("message");
-  // Once decided, only the user or something that holds the box changes it.
-  expect(settledBoxMode("message", now)).toBe("message");
-  expect(settledBoxMode("answer", { ...now, held: true })).toBe("message");
-  expect(settledBoxMode("answer", { ...now, asks: false })).toBeUndefined();
 });

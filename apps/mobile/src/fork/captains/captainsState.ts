@@ -72,20 +72,6 @@ export const needsYouAtom = Atom.make((get) => {
     : next;
 }).pipe(Atom.withLabel("mobile-needs-you"));
 
-export const NO_NEEDS: ReadonlyArray<Need> = Object.freeze([]);
-
-/** By the captain's key. Built once from the list, so a portrait's count is a lookup. */
-export const needsByCaptainAtom = Atom.make((get): ReadonlyMap<string, ReadonlyArray<Need>> => {
-  const byCaptain = new Map<string, Need[]>();
-  for (const need of get(needsYouAtom)) {
-    if (need.captain === null) continue;
-    const needs = byCaptain.get(need.captain.key);
-    if (needs) needs.push(need);
-    else byCaptain.set(need.captain.key, [need]);
-  }
-  return byCaptain;
-}).pipe(Atom.withLabel("mobile-needs-by-captain"));
-
 /** What a need asks, in one text; a question that holds a run has its words in the thread. */
 export const needText = (need: Need, m: MessageResolver): string =>
   need.type === "outside" ? need.ask.question : askText(need.ask, m);

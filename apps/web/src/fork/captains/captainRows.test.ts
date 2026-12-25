@@ -1,4 +1,3 @@
-import type { Answered } from "@t3tools/client-runtime/state/need-queue";
 import { MessageId, RunId, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
 import { LIMIT_FAILOVER_PROMPT } from "@t3tools/shared/automaticPrompts";
 import { expect, it } from "vite-plus/test";
@@ -6,7 +5,7 @@ import { expect, it } from "vite-plus/test";
 import type { MessagesTimelineRow } from "../../components/chat/MessagesTimeline.logic";
 import type { TimelineEntry } from "../../session-logic";
 import type { ChatMessage } from "../../types";
-import { captainRows, hiddenRunId, newestAnswers } from "./captainRows";
+import { captainRows, hiddenRunId } from "./captainRows";
 
 const run = RunId.make("run-1");
 const at = "2026-01-05T12:00:00.000Z";
@@ -52,7 +51,6 @@ const chat = (runningRunId: RunId | null = null) => ({
   runningRunId,
   openRunIds: new Set<RunId>(),
   pendingApprovalRequestIds: new Set(["held"]),
-  answered: [],
 });
 const shown = (rows: ReadonlyArray<MessagesTimelineRow>, running: RunId | null = null) =>
   captainRows(rows, chat(running)).map((row) =>
@@ -84,6 +82,27 @@ it("says nothing while the captain works, and nothing for a turn that has nothin
       message("quiet", "assistant", "Nothing needed from you."),
     ]),
   ).toEqual([]);
+});
+
+it("says what the captain asks in its own words, once until it asks it anew", () => {
+  const asks = "Needs you (money): Refill the wallet?";
+  const rows = [
+    message("low", "assistant", `The wallet is low.\n\n${asks}`, { runId: RunId.make("run-1") }),
+    message("again", "assistant", asks, { runId: RunId.make("run-2") }),
+    message("both", "assistant", `The build is green.\n\n${asks}\nNeeds you (choice): Ship it?`, {
+      runId: RunId.make("run-3"),
+    }),
+    message("done", "assistant", "Refilled.\n\nNothing needed from you.", {
+      runId: RunId.make("run-4"),
+    }),
+    message("anew", "assistant", asks, { runId: RunId.make("run-5") }),
+  ];
+  expect(shown(rows)).toEqual([
+    "The wallet is low.\n\nRefill the wallet?",
+    "The build is green.\n\nShip it?",
+    "Refilled.",
+    "Refill the wallet?",
+  ]);
 });
 
 it("keeps a row's message the same object while nothing changes", () => {
@@ -284,36 +303,4 @@ it("keeps what holds or ended the turn, and drops a command that only failed", (
     work("crash", { sourceActivityKind: "runtime.error" }),
   ];
   expect(captainRows(rows, chat(run)).map(({ id }) => id)).toEqual(["asked", "approval", "crash"]);
-});
-
-it("keeps an answer where it was given, until its own message takes its place", () => {
-  const given = (question: string, answer: string): Answered => ({
-    key: question,
-    captain: "ops",
-    by: { name: "Ops", face: null },
-    question,
-    answer,
-    after: at,
-  });
-  const later = (id: string, text: string, more: Partial<ChatMessage> = {}) => ({
-    ...message(id, "user", text, more),
-    createdAt: "2026-01-05T12:05:00.000Z",
-  });
-  const answered = [given("Ship it?", "Yes"), given("Pay?", "No")];
-  const place = (rows: ReadonlyArray<MessagesTimelineRow>) => ({
-    above: captainRows(rows, { ...chat(), answered }).map((row) =>
-      row.kind === "message" ? (row.answeredAbove ?? []).map(({ answer }) => answer) : [],
-    ),
-    newest: newestAnswers(rows, answered).map(({ answer }) => answer),
-  });
-  const before = message("asked", "user", "is it stuck?");
-  expect(place([before])).toEqual({ above: [[]], newest: ["Yes", "No"] });
-  expect(place([before, later("next", "and now?")])).toEqual({
-    above: [[], ["Yes", "No"]],
-    newest: [],
-  });
-  const arrived = later("sent", "You asked (choice): Ship it?\n\nThe user's answer: Yes", {
-    creationSource: "server",
-  });
-  expect(place([before, arrived])).toEqual({ above: [[], ["No"]], newest: [] });
 });

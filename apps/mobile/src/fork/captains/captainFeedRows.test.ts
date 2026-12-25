@@ -117,7 +117,6 @@ function rowsOf(
       latestRun: { ...latest(status), runId: latestRunId },
       workingSince,
       openRunIds: new Set(openRunIds),
-      answered: [],
     });
   return {
     feed,

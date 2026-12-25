@@ -168,7 +168,10 @@ describe("needsYou", () => {
         ],
       },
     ];
-    const needs = needsYou(deriveCaptains(threads), threads, outside, NOW);
+    const view = deriveCaptains(threads);
+    // Its portrait counts only what it says itself; the list has what its crew and others ask too.
+    expect(view.captains[0]!.ownAsks.map(({ key }) => key)).toEqual(["Ship it?", "Pay for it?"]);
+    const needs = needsYou(view, threads, outside, NOW);
     const words = (need: (typeof needs)[number]) =>
       need.type === "outside" ? need.ask.question : need.ask.key;
     expect(needs.map(words)).toEqual([

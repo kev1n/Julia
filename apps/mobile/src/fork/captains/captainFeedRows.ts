@@ -5,7 +5,6 @@ import {
   type CaptainText,
   leftOutRunId,
 } from "@t3tools/client-runtime/state/captain-rows";
-import { type Answered, placeAnswers } from "@t3tools/client-runtime/state/need-queue";
 import {
   LIVE_ACTIVITY_ROW_ID,
   type ThreadFeedEntry,
@@ -14,10 +13,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import type { RunId } from "@t3tools/contracts";
 
-import type {
-  PendingThreadFeedEntry,
-  ThreadFeedRow,
-} from "../../features/threads/pending-thread-feed";
+import type { PendingThreadFeedEntry } from "../../features/threads/pending-thread-feed";
 
 type Row = PendingThreadFeedEntry;
 
@@ -70,9 +66,7 @@ function say(row: Row, text: CaptainText<ThreadFeedMessage>): Row {
     known.text.startsDay === text.startsDay &&
     known.text.work === text.work &&
     known.text.named === text.named &&
-    known.text.faced === text.faced &&
-    known.text.answeredAbove.length === text.answeredAbove.length &&
-    known.text.answeredAbove.every((each, index) => each === text.answeredAbove[index])
+    known.text.faced === text.faced
   )
     return known.row;
   const said: Row = {
@@ -80,7 +74,6 @@ function say(row: Row, text: CaptainText<ThreadFeedMessage>): Row {
     message: text.message,
     ...(text.startsDay ? { startsDay: true } : {}),
     ...(text.work ? { captainWork: text.work } : {}),
-    ...(text.answeredAbove.length > 0 ? { answeredAbove: text.answeredAbove } : {}),
     ...(text.named ? {} : { unnamed: true }),
     ...(text.faced ? {} : { faceless: true }),
   };
@@ -89,14 +82,6 @@ function say(row: Row, text: CaptainText<ThreadFeedMessage>): Row {
 }
 
 const ANSWERING = new Set(["preparing", "starting", "running"]);
-
-const messageOf = (row: ThreadFeedRow) => (row.type === "message" ? row.message : null);
-
-/** What the user answered after everything the chat shows. */
-export const newestAnswers = (
-  rows: ReadonlyArray<ThreadFeedRow>,
-  answered: ReadonlyArray<Answered>,
-) => placeAnswers(rows, answered, messageOf).newest;
 
 /** The turn to open for a message that only its work shows. */
 export function hiddenRunId(feed: ReadonlyArray<ThreadFeedEntry>, messageId: string) {
@@ -111,15 +96,12 @@ export function captainFeedRows(
     readonly workingSince: string | null;
     /** The turns whose work the user opened. */
     readonly openRunIds: ReadonlySet<RunId>;
-    /** What the user answered in this chat; the answers go to whoever asked, so no row has them. */
-    readonly answered: ReadonlyArray<Answered>;
   },
 ): ReadonlyArray<Row> {
-  const { latestRun, workingSince, openRunIds, answered } = chat;
+  const { latestRun, workingSince, openRunIds } = chat;
   const kept = captainRows(rows, {
     runningRunId: latestRun && ANSWERING.has(latestRun.status) ? latestRun.runId : null,
     openRunIds,
-    answered,
     roleOf,
     say,
   });

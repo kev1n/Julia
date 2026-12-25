@@ -250,13 +250,6 @@ export function CaptainFeedRow(props: CaptainFeedRowProps) {
   return (
     <>
       {row.type === "message" && row.startsDay ? <Day at={row.createdAt} /> : null}
-      {row.type === "message"
-        ? row.answeredAbove?.map((answered) => (
-            <View key={answered.key} className="mb-3.5 px-1">
-              <Exchange {...answered} />
-            </View>
-          ))
-        : null}
       {dressed({ ...props, feed })}
     </>
   );

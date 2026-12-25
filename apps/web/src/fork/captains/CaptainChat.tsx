@@ -5,7 +5,9 @@ import { ChevronRightIcon } from "lucide-react";
 import { Spinner } from "../../components/ui/spinner";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { textDirection } from "../../textDirection";
+import { Said, Words } from "./AskChat";
 import { CaptainPortrait } from "./CaptainPortrait";
+import { useCaptainOfChat, useCaptainRecordOfChat } from "./captainsState";
 
 /** Fork: a captain's portrait and name in place of the project and thread title in the header. */
 export function CaptainTitle({ captain }: { captain: Captain }) {
@@ -20,10 +22,10 @@ export function CaptainTitle({ captain }: { captain: Captain }) {
 }
 
 /** Fork: above a captain's message box, how much of its crew is at work. */
-export function CaptainPill(props: { threadRef: ScopedThreadRef; runningCount: number }) {
+export function CaptainPill({ threadRef }: { threadRef: ScopedThreadRef | null }) {
   const gt = useGT();
-  const { threadRef, runningCount } = props;
-  if (runningCount === 0) return null;
+  const runningCount = useCaptainOfChat(threadRef)?.runningCount ?? 0;
+  if (threadRef === null || runningCount === 0) return null;
   return (
     <div className="pointer-events-none flex justify-center pb-2" data-testid="captain-pill">
       <button
@@ -35,6 +37,20 @@ export function CaptainPill(props: { threadRef: ScopedThreadRef; runningCount: n
         <span className="tabular-nums">{gt`${{ count: runningCount }} running`}</span>
         <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       </button>
+    </div>
+  );
+}
+
+/** Fork: who a captain is, in a chat where nobody spoke yet. */
+export function CaptainIntro({ threadRef }: { threadRef: ScopedThreadRef | null }) {
+  const gt = useGT();
+  const captain = useCaptainRecordOfChat(threadRef);
+  if (captain === null) return null;
+  return (
+    <div className="chat-content-lane pb-2" data-testid="captain-intro">
+      <Said by={captain}>
+        <Words text={gt`I look after this: ${{ role: captain.role }}`} />
+      </Said>
     </div>
   );
 }
