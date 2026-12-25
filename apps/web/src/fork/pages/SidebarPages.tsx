@@ -24,7 +24,7 @@ export function SidebarPages({ expanded }: { expanded: boolean }) {
         if (isMobile) setOpenMobile(false);
         // A page hides its own way back, so the row of the open one is the way to its start.
         if (id === openId) loadAgain((loads) => loads + 1);
-        else void navigate({ to: "/pages/$pageId", params: { pageId: id } });
+        void navigate({ to: "/pages/$pageId", params: { pageId: id }, replace: id === openId });
       }}
     >
       <PageIcon name={icon} />

@@ -24,6 +24,7 @@ import { cn } from "../../lib/cn";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
+import { useOpenPageLink } from "../pages/useOpenPageLink";
 import { askAnswers } from "./answerAsk";
 import { Said, SaidWords, useReplyColor } from "./Texts";
 
@@ -47,6 +48,7 @@ export function QuietButton(props: {
 function More({ text, link }: { readonly text: string; readonly link: Ask["moreLink"] }) {
   const styles = useMarkdownPreviewStyles();
   const openLink = useOpenPullRequest();
+  const openPageLink = useOpenPageLink();
   return (
     <View className="gap-2">
       <SelectableMarkdownText
@@ -59,7 +61,9 @@ function More({ text, link }: { readonly text: string; readonly link: Ask["moreL
         <Pressable
           accessibilityRole="link"
           hitSlop={8}
-          onPress={() => void tryOpenWebLink(link.url)}
+          onPress={() => {
+            if (!openPageLink(link.url)) void tryOpenWebLink(link.url);
+          }}
           className="self-start active:opacity-70"
         >
           <Text className="text-sm text-foreground-muted underline">{link.label}</Text>

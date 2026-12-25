@@ -246,6 +246,7 @@ import {
   resolvePanelFilePath,
   threadPanelRoot,
 } from "./chat/ChatMarkdownMedia";
+import { useOpenPageLink } from "../fork/pages/useOpenPageLink";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
@@ -998,6 +999,7 @@ function useChatMarkdownState(
     startDeferredChangeRequestLinkOpen(pullRequestPanelRef ?? threadRef);
   const openIssueLink = useOpenIssueLink(threadRef, pullRequestPanelRef);
   const openDeferredMarkdownLink = useOpenLink(threadRef);
+  const openPageLink = useOpenPageLink();
   const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
   const openExternalLink = (href: string) =>
     openInSystemBrowser(href).catch((cause: unknown) => {
@@ -1388,6 +1390,7 @@ function useChatMarkdownState(
     openChangeRequestLink,
     startDeferredLinkOpen,
     openIssueLink,
+    openPageLink,
     openDeferredMarkdownLink,
     openExternalLink,
     openExternalLinkInPreview,
@@ -1615,6 +1618,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       openChangeRequestLink,
       startDeferredLinkOpen,
       openIssueLink,
+      openPageLink,
       openDeferredMarkdownLink,
       linkTargetPreference,
       openExternalLink,
@@ -1810,7 +1814,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             ) {
               return;
             }
-            if (event.defaultPrevented) return;
+            if (event.defaultPrevented || openPageLink(event, href)) return;
             if (
               resolveLinkTarget({
                 url: href,
