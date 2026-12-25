@@ -1,7 +1,7 @@
 /** Fork: the bubbles that a captain's chat and Needs you are made of (FORK.md "Captains"). */
 import type { Speaker } from "@t3tools/client-runtime/state/asks";
 import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
@@ -41,8 +41,6 @@ export function Said(props: {
   readonly maxWidth?: number;
   /** A table or code needs a definite width, as in the user's own bubble. */
   readonly wide?: boolean;
-  /** Makes the text a way back to answering it. */
-  readonly onPress?: (() => void) | undefined;
   /** In place of the portrait, for one that can be tapped. */
   readonly portrait?: ReactNode;
   readonly children: ReactNode;
@@ -72,25 +70,14 @@ export function Said(props: {
         <View style={{ width: PORTRAIT_SIZE }}>
           {props.portrait ?? (by.face === null ? null : <Portrait face={by.face} />)}
         </View>
-        {props.onPress ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={props.onPress}
-            {...bubble}
-            className={`${bubble.className} active:opacity-70`}
-          >
-            {props.children}
-          </Pressable>
-        ) : (
-          <View {...bubble}>{props.children}</View>
-        )}
+        <View {...bubble}>{props.children}</View>
       </View>
     </View>
   );
 }
 
-export const SaidWords = (props: { readonly text: string; readonly selectable?: boolean }) => (
-  <Text selectable={props.selectable !== false} className="text-base text-foreground">
+export const SaidWords = (props: { readonly text: string }) => (
+  <Text selectable className="text-base text-foreground">
     {props.text}
   </Text>
 );

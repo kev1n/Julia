@@ -3,7 +3,6 @@ import {
   latestAt,
   type CaptainEntry,
 } from "@t3tools/client-runtime/state/captains";
-import type { Need } from "@t3tools/client-runtime/state/needs-you";
 import { useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
@@ -11,11 +10,10 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { AskCount, CaptainPortrait, WorkingMark } from "./CaptainPortrait";
-import { needText } from "./captainsState";
+import { askText } from "./captainsState";
 
 export interface CaptainItemProps {
   readonly entry: CaptainEntry;
-  readonly needs: ReadonlyArray<Need>;
   /** Its chat, or one of its crew's, is the open thread beside the list. */
   readonly selected: boolean;
   /** The colour behind the item, for the rim around what sits on a portrait. */
@@ -24,11 +22,11 @@ export interface CaptainItemProps {
 }
 
 /** One name for screen readers: who it is, what waits, and whether it is at work. */
-function useItemLabel({ entry, needs }: CaptainItemProps): string {
+function useItemLabel({ entry }: CaptainItemProps): string {
   const gt = useGT();
   return [
     entry.captain.name,
-    needs.length > 0 ? gt`Asks waiting for you: ${{ count: needs.length }}` : null,
+    entry.ownAsks.length > 0 ? gt`Asks waiting for you: ${{ count: entry.ownAsks.length }}` : null,
     entry.working ? gt({ context: "thread status" })`Working` : null,
   ]
     .filter(Boolean)
@@ -37,7 +35,7 @@ function useItemLabel({ entry, needs }: CaptainItemProps): string {
 
 /** One of the first three: a large portrait with the name under it. */
 export function CaptainTile(props: CaptainItemProps) {
-  const { entry, needs, rimClassName } = props;
+  const { entry, rimClassName } = props;
   const label = useItemLabel(props);
   return (
     <Pressable
@@ -53,7 +51,7 @@ export function CaptainTile(props: CaptainItemProps) {
       <View className="w-full">
         <CaptainPortrait face={entry.captain.face} size="100%" radius={18} />
         <AskCount
-          count={needs.length}
+          count={entry.ownAsks.length}
           className={cn(
             "absolute -right-1.5 -top-1.5 h-[26px] min-w-[26px] border-2",
             rimClassName,
@@ -74,11 +72,11 @@ export function CaptainTile(props: CaptainItemProps) {
 
 /** A captain after the first three: a small portrait, its name, the time and what matters now. */
 export function CaptainRow(props: CaptainItemProps) {
-  const { entry, needs, rimClassName } = props;
+  const { entry, rimClassName } = props;
   const m = useMessages();
   const label = useItemLabel(props);
-  const need = needs[0];
-  const line = need ? needText(need, m) : captainStatusLine(entry);
+  const [ask] = entry.ownAsks;
+  const line = ask ? askText(ask, m) : captainStatusLine(entry);
   return (
     <Pressable
       accessibilityRole="button"
@@ -93,7 +91,7 @@ export function CaptainRow(props: CaptainItemProps) {
       <View>
         <CaptainPortrait face={entry.captain.face} size={44} radius={12} />
         <AskCount
-          count={needs.length}
+          count={entry.ownAsks.length}
           className={cn("absolute -right-1.5 -top-1.5 border-2", rimClassName)}
         />
       </View>
@@ -116,7 +114,7 @@ export function CaptainRow(props: CaptainItemProps) {
         {line ? (
           <Text
             numberOfLines={1}
-            className={cn("text-sm", need ? "text-primary-text" : "text-foreground-muted")}
+            className={cn("text-sm", ask ? "text-primary-text" : "text-foreground-muted")}
           >
             {line}
           </Text>

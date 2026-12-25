@@ -17,9 +17,10 @@ import { createForkAskAtoms } from "@t3tools/client-runtime/state/fork-asks";
 import { needsYou, type Need, type OutsideAsks } from "@t3tools/client-runtime/state/needs-you";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-react-native";
 import { useMemo } from "react";
 
@@ -71,20 +72,6 @@ export const needsYouAtom = Atom.make((get) => {
     ? previous
     : next;
 }).pipe(Atom.withLabel("mobile-needs-you"));
-
-export const NO_NEEDS: ReadonlyArray<Need> = Object.freeze([]);
-
-/** By the captain's key. Built once from the list, so a portrait's count is a lookup. */
-export const needsByCaptainAtom = Atom.make((get): ReadonlyMap<string, ReadonlyArray<Need>> => {
-  const byCaptain = new Map<string, Need[]>();
-  for (const need of get(needsYouAtom)) {
-    if (need.captain === null) continue;
-    const needs = byCaptain.get(need.captain.key);
-    if (needs) needs.push(need);
-    else byCaptain.set(need.captain.key, [need]);
-  }
-  return byCaptain;
-}).pipe(Atom.withLabel("mobile-needs-by-captain"));
 
 /** What a need asks, in one text; a question that holds a run has its words in the thread. */
 export const needText = (need: Need, m: MessageResolver): string =>

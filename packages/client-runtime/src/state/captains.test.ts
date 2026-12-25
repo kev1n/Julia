@@ -1,11 +1,7 @@
-import {
-  type Captain,
-  type CrewJob,
-  EnvironmentId,
-  ProviderInstanceId,
-  ThreadId,
-  type ThreadTriage,
-} from "@t3tools/contracts";
+import { type Captain, type CrewJob } from "@t3tools/contracts/captain";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ThreadTriage } from "@t3tools/contracts/threadTriage";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -168,7 +164,10 @@ describe("needsYou", () => {
         ],
       },
     ];
-    const needs = needsYou(deriveCaptains(threads), threads, outside, NOW);
+    const view = deriveCaptains(threads);
+    // Its portrait counts only what it says itself; the list has what its crew and others ask too.
+    expect(view.captains[0]!.ownAsks.map(({ key }) => key)).toEqual(["Ship it?", "Pay for it?"]);
+    const needs = needsYou(view, threads, outside, NOW);
     const words = (need: (typeof needs)[number]) =>
       need.type === "outside" ? need.ask.question : need.ask.key;
     expect(needs.map(words)).toEqual([

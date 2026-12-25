@@ -7,7 +7,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useAtomValueWhileVisible } from "../../features/home/home-route-visibility";
 import { AskCount } from "./CaptainPortrait";
-import { captainsAtom, needsByCaptainAtom, needsYouAtom, NO_NEEDS } from "./captainsState";
+import { captainsAtom, needsYouAtom } from "./captainsState";
 import { CaptainRow, CaptainTile, type CaptainItemProps } from "./HomeCaptainItem";
 import { HomePages } from "../pages/HomePages";
 import { pagesAtom } from "../pages/pagesState";
@@ -29,7 +29,6 @@ export function HomeCaptains(props: {
   const navigation = useNavigation();
   const view = useAtomValueWhileVisible(captainsAtom, props.visible);
   const needs = useAtomValueWhileVisible(needsYouAtom, props.visible);
-  const needsByCaptain = useAtomValueWhileVisible(needsByCaptainAtom, props.visible);
   const { pages } = useAtomValueWhileVisible(pagesAtom, props.visible);
   if (props.searching || (view.captains.length === 0 && needs.length === 0 && pages.length === 0)) {
     return null;
@@ -44,7 +43,6 @@ export function HomeCaptains(props: {
         null);
   const itemProps = (entry: (typeof view.captains)[number]): CaptainItemProps => ({
     entry,
-    needs: needsByCaptain.get(entry.key) ?? NO_NEEDS,
     selected: entry === openCaptain,
     rimClassName: props.surface === "drawer" ? "border-drawer" : "border-screen",
     onOpen: () => onSelectThread(entry.thread),

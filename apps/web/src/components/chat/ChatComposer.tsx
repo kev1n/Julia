@@ -139,7 +139,6 @@ import {
   replaceTextRange,
 } from "../../composer-logic";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
-import { useAskBoxHere } from "../../fork/captains/CaptainAsk";
 import { useCaptainPlaceholder } from "../../fork/captains/captainsState";
 import { deriveComposerSendState, getAntigravitySendBlockReason } from "../ChatView.logic";
 import { threadHasStarted } from "../../lib/chatThreadActions";
@@ -4649,13 +4648,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerBelongsToThread = (threadRef: ScopedThreadRef) =>
     threadRef.environmentId === environmentId && threadRef.threadId === activeThreadId;
 
-  // Fork: the box that answers a captain's question takes the keys while it stands here.
-  const askBoxRef = useAskBoxHere();
   useImperativeHandle(
     composerRef,
     () => ({
       focusAtEnd: () => {
-        if (askBoxRef?.current) return askBoxRef.current.focus();
         composerEditorRef.current?.focusAtEnd();
       },
       focusAt: (cursor: number) => {
@@ -4703,17 +4699,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       hasPendingAttachments: () =>
         countPreparingComposerImages(attachmentTargetKey) > 0 ||
         pendingDraftWork.has(attachmentTargetKey),
-      insertTextAtEnd: (text, options) => {
-        if (!askBoxRef?.current || options) return insertComposerTextAtEndStable(text, options);
-        askBoxRef.current.type(text);
-        return true;
-      },
+      insertTextAtEnd: insertComposerTextAtEndStable,
       pasteTextAtEnd: (clipboardData, options) => {
-        const pastedText = readPastedPlainText(clipboardData);
-        if (askBoxRef?.current && clipboardData.files.length === 0 && pastedText !== "") {
-          askBoxRef.current.type(pastedText);
-          return true;
-        }
         if (!canInsertComposerText) return false;
         const shortcutArmed = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
         const bypassAutoAttachment = options.bypassAutoAttachment || shortcutArmed;
@@ -4969,7 +4956,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       activeThread,
       activeThreadId,
       addComposerAttachments,
-      askBoxRef,
       stageComposerAttachments,
       fileStagingLimit,
       indirectUploadRoute,

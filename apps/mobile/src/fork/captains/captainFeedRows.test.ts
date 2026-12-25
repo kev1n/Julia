@@ -11,8 +11,8 @@ import {
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
@@ -117,7 +117,6 @@ function rowsOf(
       latestRun: { ...latest(status), runId: latestRunId },
       workingSince,
       openRunIds: new Set(openRunIds),
-      answered: [],
     });
   return {
     feed,

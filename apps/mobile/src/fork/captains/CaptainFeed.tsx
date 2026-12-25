@@ -6,7 +6,9 @@
 import { isByPerson } from "@t3tools/client-runtime/state/captain-rows";
 import { answeredAsk, isCrewReport } from "@t3tools/client-runtime/state/crew-reports";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
-import type { Captain, EnvironmentId, RunId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { Captain } from "@t3tools/contracts/captain";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT } from "gt-react-native";
 import { createContext, use, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
@@ -250,13 +252,6 @@ export function CaptainFeedRow(props: CaptainFeedRowProps) {
   return (
     <>
       {row.type === "message" && row.startsDay ? <Day at={row.createdAt} /> : null}
-      {row.type === "message"
-        ? row.answeredAbove?.map((answered) => (
-            <View key={answered.key} className="mb-3.5 px-1">
-              <Exchange {...answered} />
-            </View>
-          ))
-        : null}
       {dressed({ ...props, feed })}
     </>
   );

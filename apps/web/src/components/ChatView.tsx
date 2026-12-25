@@ -305,7 +305,7 @@ import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoi
 import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceStore";
 import { useActiveCopyReferenceReader } from "../hooks/useActiveCopyReferenceTarget";
 import { WorkspaceChatTabs } from "./chat/WorkspaceChatTabs";
-import { CaptainAskProvider, CaptainBox } from "../fork/captains/CaptainAsk";
+import { CaptainPill } from "../fork/captains/CaptainChat";
 import { useIsCaptainChat } from "../fork/captains/captainsState";
 import { useChatTabs } from "../fork/chatTabs/useChatTabs";
 import { useFollowLimitFailover } from "../fork/limitFailover/useFollowLimitFailover";
@@ -1714,10 +1714,7 @@ export default function ChatView(props: ChatViewProps) {
     setLocalServerErrorsByThreadKey,
     setLocalDraftErrorsByDraftId,
   });
-  // Fork: fork/captains.
-  const captainAsksHere = useIsCaptainChat(embedded ? null : routeThreadRef);
   const {
-    asksPlainly,
     pendingApprovals,
     pendingUserInputs,
     activePendingApproval,
@@ -1742,7 +1739,6 @@ export default function ChatView(props: ChatViewProps) {
     promptRef,
     composerRef,
     setThreadError,
-    plainQuestionsInChat: captainAsksHere,
   });
   const [heldApprovalRequestIds, setHeldApprovalRequestIds] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -1857,8 +1853,10 @@ export default function ChatView(props: ChatViewProps) {
   });
   // Latest provider-reported context usage from the active session; its prompt cache TTL
   // decides when the Compact chip appears. Of the rows, the snapshot reads only compactions.
-  const contextWindowProjection =
-    serverProjection && { ...serverProjection, visibleTurnItems: serverCompactionRows };
+  const contextWindowProjection = serverProjection && {
+    ...serverProjection,
+    visibleTurnItems: serverCompactionRows,
+  };
   const activeThreadLiveTokenUsage = deriveThreadLiveTokenUsage(contextWindowProjection);
   const activeContextWindow = deriveThreadContextWindowSnapshot(contextWindowProjection);
   const shellBackgroundTasks = shellPendingBackgroundTasks(serverThreadShell);
@@ -2653,8 +2651,8 @@ export default function ChatView(props: ChatViewProps) {
     activeRunningTurnId,
     timelineEntries,
     timelineAnchorMessageId,
-    // Fork: a captain's chat keeps its end in view, where its question stands (fork/captains).
-    setTimelineAnchor: captainAsksHere ? keepTimelineAtEnd : setTimelineAnchor,
+    // Fork: a captain's chat keeps its end in view, as in any messenger (fork/captains).
+    setTimelineAnchor: isCaptainChat ? keepTimelineAtEnd : setTimelineAnchor,
   });
 
   useFocusComposerOnThreadOpen(
@@ -4585,7 +4583,7 @@ export default function ChatView(props: ChatViewProps) {
                       onOpenThread={onOpenRelatedThreadStable}
                     />
                     {/* Fork: fork/captains. */}
-                    <CaptainBox threadRef={activeThreadRef} />
+                    <CaptainPill threadRef={subagentsOwnerRef} />
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
@@ -5160,17 +5158,7 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {/* Fork: fork/captains. */}
-      <CaptainAskProvider
-        threadRef={subagentsOwnerRef}
-        composerRef={composerRef}
-        draftTarget={composerDraftTarget}
-        composerEdits={queuedRunEdit.isEditing}
-        composerAsks={pendingUserInputs.length > 0 || pendingApprovals.length > 0}
-        asksPlainly={asksPlainly}
-      >
-        {content}
-      </CaptainAskProvider>
+      {content}
     </FileMetadataThreadProvider>
   );
 }
