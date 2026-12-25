@@ -17,7 +17,12 @@ import { setAppearanceMode } from "~/hooks/useTheme";
 import { isMacPlatform } from "~/lib/utils";
 import { getRouter } from "~/router";
 import { captainsScene } from "../../../test/captainsScene";
-import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
+import {
+  answerRpc,
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  type FakeDriver,
+} from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
 
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- the socket is the only fake layer of a whole-app render, as in ChatView.browser.test.tsx
@@ -45,10 +50,10 @@ const PAGES: ForkPages = {
   ],
 };
 
-async function openApp(path: string) {
+async function openApp(path: string, threads = captainsScene()) {
   await page.viewport(1440, 900);
   await using stack = new AsyncDisposableStack();
-  stack.use(installFakeEnvironment(captainsScene()));
+  stack.use(installFakeEnvironment(threads));
   stack.use(answerRpc(WS_METHODS.forkListOutsideAsks, () => Effect.succeed({ sources: [] })));
   stack.use(answerRpc(WS_METHODS.forkListPages, () => Effect.succeed(PAGES)));
   __setClientSettingsForTests({
@@ -133,6 +138,35 @@ it("hands the page the theme in its address and a later one without a reload", a
     }),
   );
   expect(frame().src).toBe(src);
+});
+
+it("opens a chat's link to a page in the app, at its place, and leaves other links alone", async () => {
+  const text = `[The reply](${url("mail?thread=7")}) and [the rest](${url("elsewhere")})`;
+  const threads = captainsScene().map((thread) => ({
+    ...thread,
+    items: thread.items?.map((item) =>
+      item.type === "assistant_message" ? { ...item, text } : item,
+    ),
+  }));
+  await using app = await openApp(`/${ENVIRONMENT_ID}/customers`, threads);
+  await expect.element(row("Mail")).toBeVisible();
+  using opened = vi.spyOn(window, "open").mockReturnValue(null);
+  await userEvent.click(page.getByRole("link", { name: "the rest" }));
+  await vi.waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
+  await userEvent.click(page.getByRole("link", { name: "The reply" }), { modifiers: ["Shift"] });
+  await vi.waitFor(() => expect(opened).toHaveBeenCalledTimes(2));
+  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/customers`);
+
+  await userEvent.click(page.getByRole("link", { name: "The reply" }));
+  await vi.waitFor(() => expect(frame()).not.toBeNull());
+  expect(opened).toHaveBeenCalledTimes(2);
+  expect(app.router.state.location.pathname).toBe("/pages/mail");
+  expect(new URL(frame().src).searchParams.get("thread")).toBe("7");
+
+  await userEvent.click(row("Mail"));
+  await vi.waitFor(() => expect(new URL(frame().src).searchParams.has("thread")).toBe(false));
+  app.router.history.back();
+  await expect.element(page.getByRole("link", { name: "The reply" })).toBeVisible();
 });
 
 it("says so when a page cannot be loaded, and tries again", async () => {

@@ -1,5 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { type CaptainWork, isByPerson } from "@t3tools/client-runtime/state/captain-rows";
 import { answeredAsk, isCrewReport } from "@t3tools/client-runtime/state/crew-reports";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
@@ -16,7 +14,7 @@ import { textDirection } from "../../textDirection";
 import { ACCENT_MESSAGE } from "./accent";
 import { Exchange } from "./AskChat";
 import { CaptainPortrait } from "./CaptainPortrait";
-import { captainsAtom } from "./captainsState";
+import { useCaptainRecordOfChat } from "./captainsState";
 import { CrewEvents } from "./CrewEvents";
 
 /** A message's actions show on hover, so their line is not also a gap between two bubbles. */
@@ -173,11 +171,7 @@ function Day({ at }: { at: string }) {
 
 /** Whose chat the timeline shows. Its record keeps its identity while the chat goes on. */
 function useTimelineCaptain(): Captain | null {
-  const { threadRef } = use(TimelineRowCtx);
-  const key = threadRef === null ? null : scopedThreadKey(threadRef);
-  return useAtomValue(captainsAtom, (view) =>
-    key === null ? null : (view.captainByKey.get(key)?.captain ?? null),
-  );
+  return useCaptainRecordOfChat(use(TimelineRowCtx).threadRef);
 }
 
 function dressed(row: TimelineRow, captain: Captain, children: ReactNode): ReactNode {
@@ -226,13 +220,6 @@ export function CaptainTimelineRow({
       {captain !== null && row.kind === "message" && row.startsDay ? (
         <Day at={row.createdAt} />
       ) : null}
-      {row.kind === "message"
-        ? row.answeredAbove?.map((answered) => (
-            <div key={answered.key} className="pb-4">
-              <Exchange {...answered} />
-            </div>
-          ))
-        : null}
       {captain === null ? children : dressed(row, captain, children)}
     </div>
   );

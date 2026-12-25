@@ -6,7 +6,6 @@ import {
   needQueue,
   needTurn,
 } from "@t3tools/client-runtime/state/need-queue";
-import type { Need } from "@t3tools/client-runtime/state/needs-you";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { Atom } from "effect/reactivity";
 import { useMessages } from "gt-react-native";
@@ -27,14 +26,12 @@ export const needStore = createNeedStore({
 
 const NOTHING_PENDING = Atom.make((): PendingThreadRequests | null => null);
 
-/** Fork: the question whose turn it is, on the page of all or in one captain's chat. */
-export function useNeedQueue(
-  page: { readonly captain?: string; readonly skips?: (need: Need) => boolean } = {},
-) {
+/** Fork: the question whose turn it is on Needs you. */
+export function useNeedQueue() {
   const m = useMessages();
   const memory = useAtomValue(needStore.memory);
   const [place, setPlace] = useState(AT_START);
-  const turn = needTurn(memory, place, page);
+  const turn = needTurn(memory, place);
   if (turn.place !== place) setPlace(turn.place);
   const { need } = turn;
   // What holds a thread's run has its words in the thread's detail, which is read while it shows.

@@ -577,7 +577,9 @@ Doing, Shipping, Done, or Waiting: nothing to do until time passes and the agent
 while a metric collects or a deploy soaks; Waiting on you is for what needs the user). T3's own
 agent instructions, which every provider gets with the T3 tools, ask for it on a thread's first
 turn, and ask that the last reply of every turn ends with a closing line: `Needs you (<kind>):
-<sentence>` for each open ask, else `Nothing needed from you.` The agent calls the tool again only
+<sentence>` for each open ask, else `Nothing needed from you.` They say what each kind means, because
+agents took "public" for a pull request on a public repository and stopped finished work to ask; the
+fork's `AGENTS.md` has them open that pull request, where upstream's says to wait. The agent calls the tool again only
 for Shipping or Waiting.
 
 The server moves the stage itself (owner decision, 2026-12-18; `triageAutoStage.ts`). When a run
@@ -707,38 +709,31 @@ closed job without an outcome (`crewRules.ts`).
   waiting jobs leave the same out.
 
 - The chat (`packages/client-runtime/src/state/captainRows.ts`): a captain's chat shows texts. Of a turn
-  it keeps what a person wrote and the last reply without its closing line
-  (`packages/shared/src/closingLine.ts`), which the open question under the chat and Needs you say. What
+  it keeps what a person wrote and the last reply without the marks of its closing line
+  (`packages/shared/src/closingLine.ts`). What
   no person wrote (another agent, a script, a schedule, a crew report, T3 Code itself; `isByPerson`) is
   part of the work that led to the reply. While the captain works it shows a typing bubble. The portrait
   beside a reply opens all of that turn's work; a fold without a reply keeps its own row. Replies that
   follow each other have the name above the first and the portrait at the last, and while the work of
   one is open each has its own portrait. Approvals, errors and what asks the user something always stay.
-  A turn that ends in nothing but its closing line shows nothing, and so nothing of what started it.
+  A turn that says nothing new shows nothing, and so nothing of what started it.
   Branch, scripts and terminal controls are gone from the header. Search opens the work of what it
   finds, also where the chat leaves the message out (`leftOutRunId`).
-- Its open questions (`CaptainAsk.tsx` in each app) stand at the end of that chat, one at a time, and
-  the message box answers the one that stands there; a line at its top names it. The cross on that line, or
-  Escape in the empty box, makes it an ordinary message box, and a click on the question turns it back. Each
-  box keeps its own words, and a question that comes while the user writes leaves the box alone. One that
-  goes away while they write an answer stays with their words until they go on or send them to the
-  captain. Half-written answers and what was answered are one for all pages and last until the app is
-  closed. What a question is, whose turn it is and whose the box is are one for the web and the phone
-  (`asks.ts`, `needQueue.ts` and `askDrafts.ts` in `packages/client-runtime/src/state/`). An approval of
-  the captain's own run, and a form with several questions, keep the ordinary message box. A captain that
-  never spoke says its `role`.
+- What waits on the user in a captain's chat is what the captain says itself: the sentences of its closing line
+  are the end of its text, each shown once until it is asked anew, since every turn repeats those still open. Its message box is
+  the ordinary one, and its portrait counts only its own asks (`ownAsks`). What its crew and outside sources ask stands on
+  Needs you alone, and the captain brings it up in its own words. A captain that never spoke says its `role`
+  (`CaptainIntro`). An approval or a form of its own run shows as in any chat.
 - The box that answers (`AskBox` in `AskChat.tsx`) is built from the parts of upstream's composer at its
   sizes, without attachments and the model; after a sync, compare the two. An answer sends words only: a
   pasted picture goes to the message box of the captain's chat.
 - Needs you (`NeedsYouPage.tsx`, `AskChat.tsx`, `useNeedQueue.ts`) is a chat too: one question at a time, the answered ones
   above it, and a list of all in the corner. A reply that is picked goes into the message box with what
   it leads to; only Enter or the button sends it.
-- The phone (`apps/mobile/src/fork/captains/`) shows the same chat, with its questions, and the same Needs
-  you. Its box that answers (`AskBox.tsx`) is built from the parts of `ThreadComposer.tsx` at its sizes;
-  after a sync, compare the two. The feed scrolls to its end as the box takes the keyboard, and a question
-  too high for the space left scrolls on its own, from its start to its last button. The list follows its end only with
-  a row in it, so a chat without one gets an empty row. A jump from search asks again for history until a
-  thread that was shown from memory has reconnected, in any thread.
+- The phone (`apps/mobile/src/fork/captains/`) shows the same chat and the same Needs you. The box that
+  answers there (`AskBox.tsx`) is built from the parts of `ThreadComposer.tsx` at its sizes; after a sync,
+  compare the two. A question too high for the space left scrolls on its own, from its start to its last button. A jump
+  from search asks again for history until a thread that was shown from memory has reconnected, in any thread.
 
 **Outside pages** (`fork/pages/` in `apps/server/src`, `apps/web/src` and `apps/mobile/src`,
 `apps/desktop/src/fork/outsidePages.ts`, `packages/client-runtime/src/state/forkPages.ts`). The user's
@@ -771,6 +766,10 @@ the list to signed-in clients; no agent tool or instruction mentions it.
 - Way back: there is no toolbar. The row of the open page loads it from its own address again. In the
   desktop app the user's Back shortcut and the mouse's back button go back in the page first, and in
   the app once the page has no way back.
+- A link to a page, or to an address under it, opens in the app from a chat and from a captain's
+  question, at `/pages/<id>?at=<path>` (`useOpenPageLink.ts` on web and phone); Back leads to the chat.
+  A click with a key held, and any other path of the same site, go to the browser: a page that needs
+  one, for push say, can live beside the others.
 - Links between pages stay in the window (the app hands their origins to the main process); any other
   opens in the default browser, a sign-in on another origin too. Pages get clipboard and
   notifications, and no other permission.
@@ -990,6 +989,7 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   list; `apps/mobile/src/features/threads/ThreadChatTabsBar.tsx` likewise. Tests in `ws.test.ts`
   and `ThreadRouteView.browser.test.tsx`. Not covered: an open thread whose other tab was settled
   alone long ago still opens without that tab.
+- `AGENTS.md`: the pull request for finished work is opened without asking (see Thread triage).
 - `apps/desktop/src/main.ts`: imports `fork/keychain.ts` first (see Keychain).
 - `apps/desktop/src/app/DesktopStatePaths.ts`: the fork app's state directory.
 - `apps/desktop/src/app/DesktopUserData.ts`: the fork app's Electron profile directory.
@@ -1139,27 +1139,23 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `auth/RpcAuthorization.ts`, `observability/RpcInstrumentation.ts`: the ask RPCs;
   `provider/agentContextBudget.json`: the measured size. Tests in `ThreadHandoff.test.ts`,
   `PeerForwarding.test.ts`, `toolkits/project/handlers.test.ts` and `OrchestratorMcpService.test.ts`.
-- Captains, `apps/web/src/components/`: `ChatView.tsx` puts `CaptainAskProvider` around its content and
-  `CaptainBox` above the message box, and keeps the end of a captain's chat in view after a send;
-  `chat/ChatComposer.tsx` hands keys and pasted text to the box that answers; `chat/MessagesTimeline.tsx`
-  and `.logic.ts` end with `CaptainChatEnd` and carry `answeredAbove`;
-  `chat/usePendingThreadRequests.ts` leaves one plain question to the chat.
+- Captains, `apps/web/src/components/`: `ChatView.tsx` puts `CaptainPill` above the message box and keeps
+  the end of a captain's chat in view after a send; `chat/MessagesTimeline.tsx` and `.logic.ts` show a
+  captain's rows and `CaptainIntro`.
   `packages/provider-core/src/server/subagentProjection.ts`: no child thread gets the records.
-- Captains, `apps/mobile/src/`: `features/threads/ThreadDetailScreen.tsx` puts `CaptainAskProvider` around
-  its content and `CaptainAskBox` in the place of the composer while it answers, scrolls to the end on
-  focus, and repeats a jump's lost request; `ThreadFeed.tsx` ends with `CaptainChatEnd` and follows it, and `pending-thread-feed.ts` carries
-  `answeredAbove`; `ThreadRouteScreen.tsx` and `state/use-selected-thread-requests.ts` leave one plain
-  question to the chat; the translations; `lib/filePreview.test.ts` stands in for `CaptainAsk`.
+- Captains, `apps/mobile/src/`: `features/threads/ThreadDetailScreen.tsx` puts `CaptainPill` above the
+  composer and repeats a jump's lost request; `ThreadFeed.tsx` and `pending-thread-feed.ts` show a captain's rows and
+  `CaptainIntro`; the translations; `lib/filePreview.test.ts` stands in for `CaptainIntro`.
 - Captains: `packages/shared/src/automaticPrompts.ts` (new) and `package.json` (its export).
 - Outside pages: `packages/contracts/src/forkPages.ts` (new), `index.ts`, `rpc.ts`, `ipc.ts`
   (`setOutsidePages`); `packages/client-runtime/package.json` (the export); `ws.ts`,
   `auth/RpcAuthorization.ts` and `observability/RpcInstrumentation.ts` in `apps/server/src/`: the RPC;
-  in `apps/web/src/`, `components/CommandPalette.tsx`: the pages, `components/sidebar/mainAppLocation.ts`:
+  in `apps/web/src/`, `components/CommandPalette.tsx`: the pages, `components/ChatMarkdown.tsx`: links to them, `components/sidebar/mainAppLocation.ts`:
   a page is no place Back leads to, `routes/_chat.pages.$pageId.tsx` (new), `routeTree.gen.ts`;
   in `apps/desktop/src/`, `window/DesktopWindow.ts`, `preview/Manager.ts` and `preview/CdpRelay.ts`: the
   partition's rules, `preload.ts`, `ipc/channels.ts` and `ipc/DesktopIpcHandlers.ts`: `setOutsidePages`; tests
   in `DesktopWindow.test.ts`, `Manager.test.ts` and `CdpRelay.test.ts`; in `apps/mobile/src/`,
-  `Stack.tsx`: the screen, `components/ui/AppSymbol.android.tsx`: three icons; the translations of both.
+  `Stack.tsx`: the screen, `native/useOpenPullRequest.ts`: links to them, `components/ui/AppSymbol.android.tsx`: three icons; the translations of both.
 - `packages/provider-core/src/server/ProviderAdapter.ts` (`crewInstructions` on the runtime policy),
   `runtimeInstructions.ts` (adds it to the block) and `orchestrationInstructions.ts` (takes it off an
   echoed prompt); `packages/shared/src/t3McpToolPresentation.ts`: the tools' labels;

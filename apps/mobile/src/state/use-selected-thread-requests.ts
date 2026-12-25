@@ -1,7 +1,6 @@
 import * as Dialog from "../components/ui/Dialog";
 import { useMessages, msg } from "gt-react-native";
 
-import { isPlainQuestion } from "@t3tools/client-runtime/state/ask-options";
 import { useEnvironmentServerConfig } from "./entities";
 import {
   questionAttachmentDraftKey,
@@ -218,12 +217,7 @@ function collectAnsweredRequestDrafts(
   );
 }
 
-export function useSelectedThreadRequests({
-  plainQuestionsInChat = false,
-}: {
-  /** Fork: a captain's chat asks one plain question itself (fork/captains). */
-  readonly plainQuestionsInChat?: boolean;
-} = {}) {
+export function useSelectedThreadRequests() {
   const m = useMessages();
   const respondToApproval = useAtomCommand(
     threadEnvironment.respondToApproval,
@@ -246,10 +240,7 @@ export function useSelectedThreadRequests({
 
   const activePendingApprovals = pendingRequests?.approvals ?? EMPTY_PENDING_REQUESTS.approvals;
   const activePendingApproval = activePendingApprovals[0] ?? null;
-  const pendingUserInputs = pendingRequests?.userInputs ?? EMPTY_PENDING_REQUESTS.userInputs;
-  const activePendingUserInputs = plainQuestionsInChat
-    ? pendingUserInputs.filter((request) => !isPlainQuestion(request))
-    : pendingUserInputs;
+  const activePendingUserInputs = pendingRequests?.userInputs ?? EMPTY_PENDING_REQUESTS.userInputs;
   const activePendingUserInput = activePendingUserInputs[0] ?? null;
   const questionServerConfig = useEnvironmentServerConfig(
     activePendingUserInput ? (selectedThreadShell?.environmentId ?? null) : null,
@@ -529,10 +520,6 @@ export function useSelectedThreadRequests({
   };
 
   return {
-    asksPlainly:
-      plainQuestionsInChat &&
-      pendingUserInputs[0] !== undefined &&
-      isPlainQuestion(pendingUserInputs[0]),
     activePendingApproval,
     activePendingApprovals,
     activePendingUserInput,

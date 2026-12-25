@@ -10,7 +10,7 @@ import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
 import { ACCENT_TEXT } from "./accent";
 import { AskCount, CaptainPortrait } from "./CaptainPortrait";
-import { needText, useNeedsOfCaptain } from "./captainsState";
+import { askText } from "./captainsState";
 
 /** Native drag data, as project headers use, so it never mixes with thread or file drags. */
 const CAPTAIN_DRAG_TYPE = "application/x-t3-sidebar-captain";
@@ -79,7 +79,7 @@ function CaptainButton({
 export function CaptainTile(props: CaptainItemProps) {
   const { entry } = props;
   const gt = useGT();
-  const asks = useNeedsOfCaptain(entry).length;
+  const asks = entry.ownAsks.length;
   return (
     <CaptainButton {...props} className="flex flex-col items-center gap-1 pt-1.5 pb-1">
       <span className="relative block w-3/4 max-w-16 @min-[14rem]:w-5/6">
@@ -108,16 +108,16 @@ export function CaptainTile(props: CaptainItemProps) {
   );
 }
 
-/** What it needs, else what its crew does now, else its last reply. */
+/** What it asks, else what its crew does now, else its last reply. */
 function CaptainLine({ entry }: { entry: CaptainEntry }) {
   const m = useMessages();
-  const need = useNeedsOfCaptain(entry)[0];
-  const text = need ? needText(need, m) : captainStatusLine(entry);
+  const [ask] = entry.ownAsks;
+  const text = ask ? askText(ask, m) : captainStatusLine(entry);
   return (
     <span
       className={cn(
         "min-w-0 flex-1 overflow-hidden mask-r-from-85% whitespace-nowrap",
-        need ? ACCENT_TEXT : "text-sidebar-muted-foreground",
+        ask ? ACCENT_TEXT : "text-sidebar-muted-foreground",
       )}
       dir={textDirection(text)}
     >
@@ -138,7 +138,7 @@ function LastActive({ entry }: { entry: CaptainEntry }) {
 export function CaptainRow(props: CaptainItemProps) {
   const { entry } = props;
   const gt = useGT();
-  const asks = useNeedsOfCaptain(entry).length;
+  const asks = entry.ownAsks.length;
   return (
     <CaptainButton {...props} className="flex items-center gap-2.5 px-2 py-1.5 text-left">
       <span className="relative shrink-0">

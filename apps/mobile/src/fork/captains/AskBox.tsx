@@ -2,7 +2,7 @@ import type { AskBox as AskBoxState } from "@t3tools/client-runtime/state/ask-dr
 import type { Ask } from "@t3tools/client-runtime/state/asks";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { Platform, ScrollView, View } from "react-native";
 import Animated from "react-native-reanimated";
 
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
@@ -15,7 +15,6 @@ import {
   useComposerTextStyle,
 } from "../../components/ComposerSurface";
 import { ComposerActionButton } from "../../components/ComposerToolbar";
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useComposerTextRole } from "../../features/settings/appearance/useScaledTextRole";
@@ -33,8 +32,6 @@ const endOf = (words: string) => ({ start: words.length, end: words.length });
 export function AskBox(props: {
   readonly ask: Ask;
   readonly box: AskBoxState;
-  /** Makes it an ordinary message box again; it then names the question it answers. */
-  readonly onLeave?: () => void;
   /** An answer carries words only, so a pasted picture goes to the message box of a chat. */
   readonly onPasteImages: (uris: ReadonlyArray<string>) => void;
   /** The keyboard is open, or the user asked for it. */
@@ -45,7 +42,7 @@ export function AskBox(props: {
   readonly onFocusChange?: (focused: boolean) => void;
 }) {
   const gt = useGT();
-  const { ask, box, onLeave } = props;
+  const { ask, box } = props;
   const { picked } = box;
   const editor = useRef<ComposerEditorHandle>(null);
   const [focused, setFocused] = useState(false);
@@ -105,21 +102,6 @@ export function AskBox(props: {
             paddingVertical: chrome.paddingVertical,
           }}
         >
-          {onLeave ? (
-            <View className="-mb-1.5 flex-row items-center pl-3.5">
-              <Text numberOfLines={1} className="min-w-0 flex-1 text-sm text-foreground-muted">
-                {ask.question}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Message ${{ name: ask.by.name }} instead`}
-                onPress={onLeave}
-                className="h-[40px] w-[44px] shrink-0 items-center justify-center active:opacity-70"
-              >
-                <SymbolView name="xmark" size={14} tintColorClassName="accent-foreground-muted" />
-              </Pressable>
-            </View>
-          ) : null}
           {picked?.description ? (
             <ScrollView
               className="max-h-[120px] px-3.5 pt-1.5"
@@ -150,7 +132,7 @@ export function AskBox(props: {
                   selection={selection}
                   onSelectionChange={setSelection}
                   readOnly={!ask.allowWords || box.sending}
-                  placeholder={onLeave ? gt`Your answer` : gt`Message ${{ name: ask.by.name }}`}
+                  placeholder={gt`Message ${{ name: ask.by.name }}`}
                   onChangeText={box.write}
                   onPasteImages={props.onPasteImages}
                   onFocus={() => changeFocus(true)}

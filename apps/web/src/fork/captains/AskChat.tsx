@@ -2,11 +2,9 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AskBox as AskBoxState } from "@t3tools/client-runtime/state/ask-drafts";
 import type { AskOption } from "@t3tools/client-runtime/state/ask-options";
 import type { Ask, Speaker } from "@t3tools/client-runtime/state/asks";
-import { shellKey } from "@t3tools/client-runtime/state/captains";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { XIcon } from "lucide-react";
 import {
   type ClipboardEvent,
   type KeyboardEvent,
@@ -31,6 +29,7 @@ import { isEditableFocused } from "../../lib/editableFocus";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { useOpenPageLink } from "../pages/useOpenPageLink";
 import { ACCENT_FILL, ACCENT_TEXT } from "./accent";
 import { askAnswers } from "./answerAsk";
 import { CaptainPortrait } from "./CaptainPortrait";
@@ -39,16 +38,7 @@ const BUBBLE_CLASS =
   "w-fit max-w-full min-w-0 rounded-2xl bg-message px-3.5 py-2.5 text-sm leading-relaxed";
 
 /** One text of a captain, as its own chat shows it. */
-export function Said({
-  by,
-  onOpen,
-  children,
-}: {
-  by: Speaker;
-  /** Makes the text a way back to answering it. */
-  onOpen?: (() => void) | undefined;
-  children: ReactNode;
-}) {
+export function Said({ by, children }: { by: Speaker; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2.5 pe-12 sm:pe-24">
       <span
@@ -63,20 +53,7 @@ export function Said({
           className="col-start-1 row-start-2 size-8 self-end rounded-md"
         />
       )}
-      {onOpen ? (
-        <button
-          type="button"
-          onClick={onOpen}
-          className={cn(
-            BUBBLE_CLASS,
-            "col-start-2 row-start-2 cursor-pointer text-start hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-          )}
-        >
-          {children}
-        </button>
-      ) : (
-        <div className={cn(BUBBLE_CLASS, "col-start-2 row-start-2")}>{children}</div>
-      )}
+      <div className={cn(BUBBLE_CLASS, "col-start-2 row-start-2")}>{children}</div>
     </div>
   );
 }
@@ -169,17 +146,14 @@ export function AskQuestion(props: {
   /** Leaves a question that is over, with what was written for it. */
   readonly onDrop: () => void;
   readonly hasNext: boolean;
-  /** Set where the message box does not answer it now, but can. */
-  readonly onOpen?: (() => void) | undefined;
-  /** The key of the captain in whose chat it stands. */
-  readonly here?: string;
 }) {
   const { ask, box } = props;
   const { moreLink, thread } = ask;
   const [told, setTold] = useState(false);
+  const openPageLink = useOpenPageLink();
   return (
     <div className="flex flex-col gap-4" data-testid="ask">
-      <Said by={ask.by} onOpen={props.onOpen}>
+      <Said by={ask.by}>
         <Words text={ask.question} />
       </Said>
       {told ? (
@@ -191,6 +165,7 @@ export function AskQuestion(props: {
                 href={moreLink.url}
                 target="_blank"
                 rel="noreferrer"
+                onClick={(event) => openPageLink(event, moreLink.url)}
                 className="mt-2 inline-block text-xs text-muted-foreground underline hover:text-foreground"
               >
                 {moreLink.label}
@@ -239,7 +214,7 @@ export function AskQuestion(props: {
               <T>Tell me more</T>
             </InlineButton>
           ) : null}
-          {thread && shellKey(thread) !== props.here ? <OpenThread thread={thread} /> : null}
+          {thread ? <OpenThread thread={thread} /> : null}
           <InlineButton tone="muted" disabled={box.sending} onClick={props.onSkip}>
             <T>Not now</T>
           </InlineButton>
@@ -263,17 +238,11 @@ const focusAtEnd = (field: HTMLTextAreaElement | null) => {
   field.setSelectionRange(field.value.length, field.value.length);
 };
 
-/**
- * A question that comes by itself takes no keys from another field, but those of the ordinary box it
- * stands in for (`data-captain-box`). It opens no phone's keyboard.
- */
+/** A question that comes by itself takes no keys from another field, and opens no phone's keyboard. */
 const focusUnlessTyping = (form: HTMLFormElement | null) => {
   if (!form || window.matchMedia("(pointer: coarse)").matches) return;
   const active = form.ownerDocument.activeElement;
-  const replaced = form.closest("[data-captain-box]")?.nextElementSibling;
-  if (!isEditableFocused(active) || replaced?.contains(active)) {
-    focusAtEnd(form.querySelector("textarea"));
-  }
+  if (!isEditableFocused(active)) focusAtEnd(form.querySelector("textarea"));
 };
 
 /**
@@ -284,13 +253,11 @@ export function AskBox(props: {
   readonly ask: Ask;
   readonly box: AskBoxState;
   readonly ref?: Ref<AskBoxHandle>;
-  /** Makes it an ordinary message box again; it then names the question it answers. */
-  readonly onLeave?: (() => void) | undefined;
   /** An answer carries words only, so a pasted picture goes to the message box of a chat. */
   readonly onPictures: (files: File[]) => void;
 }) {
   const gt = useGT();
-  const { ask, box, onLeave } = props;
+  const { ask, box } = props;
   const { picked } = box;
   const field = useRef<HTMLTextAreaElement>(null);
   useImperativeHandle(props.ref, () => {
@@ -316,11 +283,6 @@ export function AskBox(props: {
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // Safari ends a composition before the Enter that confirms it, which then has this code.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Escape" && onLeave) {
-      // It would stop the captain's run.
-      event.preventDefault();
-      if (box.words === "") onLeave();
-    }
     if (event.key !== "Enter" || event.shiftKey) return;
     event.preventDefault();
     box.send();
@@ -337,21 +299,6 @@ export function AskBox(props: {
       <ComposerSurface.Shell>
         <ComposerSurface.Host>
           <div className={composerMainSurfaceClassName()}>
-            {onLeave ? (
-              <div className="-mb-1.5 flex items-center justify-between gap-2 ps-4 pe-2 pt-2 text-xs text-muted-foreground">
-                <span className="max-w-xs min-w-0 truncate" dir={textDirection(ask.question)}>
-                  {ask.question}
-                </span>
-                <button
-                  type="button"
-                  aria-label={gt`Message ${{ name: ask.by.name }} instead`}
-                  onClick={onLeave}
-                  className="flex h-7 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-                >
-                  <XIcon className="size-3.5" />
-                </button>
-              </div>
-            ) : null}
             <div className="px-4 pt-3.5 pb-2 sm:pt-4">
               {picked?.description ? (
                 <p
@@ -368,7 +315,7 @@ export function AskBox(props: {
                 rows={2}
                 dir="auto"
                 aria-label={gt`Your answer`}
-                placeholder={onLeave ? gt`Your answer` : gt`Message ${{ name: ask.by.name }}`}
+                placeholder={gt`Message ${{ name: ask.by.name }}`}
                 value={box.words}
                 readOnly={!ask.allowWords}
                 disabled={box.sending}

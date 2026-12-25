@@ -1,5 +1,4 @@
 import type { CaptainWork } from "@t3tools/client-runtime/state/captain-rows";
-import type { Answered } from "@t3tools/client-runtime/state/need-queue";
 import {
   isCompactionCommandMessage,
   type RunId,
@@ -43,8 +42,6 @@ export type PendingThreadFeedEntry = ThreadFeedEntry & {
   readonly faceless?: boolean;
   /** Fork: the first text of its day in a captain's chat, which shows the day above it. */
   readonly startsDay?: boolean;
-  /** Fork: what the user answered in a captain's chat before this text came. */
-  readonly answeredAbove?: ReadonlyArray<Answered> | undefined;
 };
 
 // An acknowledged row stops being pending once the thread catches up to it,

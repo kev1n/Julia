@@ -1,4 +1,4 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AskBox } from "@t3tools/client-runtime/state/ask-drafts";
 import type { AskOption } from "@t3tools/client-runtime/state/ask-options";
 import type { Ask } from "@t3tools/client-runtime/state/asks";
@@ -24,6 +24,7 @@ import { cn } from "../../lib/cn";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
+import { useOpenPageLink } from "../pages/useOpenPageLink";
 import { askAnswers } from "./answerAsk";
 import { Said, SaidWords, useReplyColor } from "./Texts";
 
@@ -47,6 +48,7 @@ export function QuietButton(props: {
 function More({ text, link }: { readonly text: string; readonly link: Ask["moreLink"] }) {
   const styles = useMarkdownPreviewStyles();
   const openLink = useOpenPullRequest();
+  const openPageLink = useOpenPageLink();
   return (
     <View className="gap-2">
       <SelectableMarkdownText
@@ -59,7 +61,9 @@ function More({ text, link }: { readonly text: string; readonly link: Ask["moreL
         <Pressable
           accessibilityRole="link"
           hitSlop={8}
-          onPress={() => void tryOpenWebLink(link.url)}
+          onPress={() => {
+            if (!openPageLink(link.url)) void tryOpenWebLink(link.url);
+          }}
           className="self-start active:opacity-70"
         >
           <Text className="text-sm text-foreground-muted underline">{link.label}</Text>
@@ -143,18 +147,14 @@ export function AskQuestion(props: {
   /** Leaves a question that is over, with what was written for it. */
   readonly onDrop: () => void;
   readonly hasNext: boolean;
-  /** Set where the message box does not answer it now, but can. */
-  readonly onOpen?: (() => void) | undefined;
   /** What it rests on is shown. */
   readonly told: boolean;
   readonly onTell: () => void;
   readonly onToldLayout?: (event: LayoutChangeEvent) => void;
   /** Where it is higher than this, it scrolls from its start. */
   readonly room?: number | undefined;
-  /** The key of the captain in whose chat it stands. */
-  readonly here?: string;
 }) {
-  const { ask, box, onOpen, told } = props;
+  const { ask, box, told } = props;
   const { approvals, by, options, thread } = ask;
   const color = useReplyColor();
   const ref = thread && scopeThreadRef(thread.environmentId, thread.id);
@@ -174,8 +174,8 @@ export function AskQuestion(props: {
       keyboardShouldPersistTaps="always"
     >
       <View className="pr-4">
-        <Said by={by} color={color} onPress={onOpen}>
-          <SaidWords text={ask.question} selectable={!onOpen} />
+        <Said by={by} color={color}>
+          <SaidWords text={ask.question} />
         </Said>
       </View>
       {told ? (
@@ -230,7 +230,7 @@ export function AskQuestion(props: {
           {ask.more && !told ? (
             <QuietButton label={<T>Tell me more</T>} onPress={props.onTell} />
           ) : null}
-          {ref && scopedThreadKey(ref) !== props.here ? <OpenThread thread={thread} /> : null}
+          {ref ? <OpenThread thread={thread} /> : null}
           <QuietButton label={<T>Not now</T>} disabled={box.sending} onPress={props.onSkip} />
         </View>
       )}
