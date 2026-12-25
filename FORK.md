@@ -1222,13 +1222,6 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   fork's own part is `accountStanding` in `hubRouteOpen` and, in `DelegateLaunches.ts`, `turnHubs`
   in place of the address comparison, and the hub read while a delegate waits
   (`fork/delegateHubs.test.ts`). Once upstream has merged it, drop everything but that part.
-
-**Commits.** The fork branch starts with one commit per area: scripts and notes, server, web and
-desktop, phone, and the rest. Each file is in exactly one of them, so an update can stop on a file
-only once. Later changes come on top, one commit each. Past 40 commits `sync.sh` folds them all into
-the areas again (`fork/scripts/fold.sh`), content unchanged. The single commits stay reachable: until
-2026-12-21 on the branch `history/2026-12-21`, after that through the release tags on `fork_repo`.
-
 - Fewer round trips to a distant machine:
   - `packages/client-runtime/src/authorization/service.ts`, `remote.ts`: over `https:` the identity
     check and the sign-in run side by side. Over plain `http:` the check still comes first, so an
@@ -1245,6 +1238,12 @@ the areas again (`fork/scripts/fold.sh`), content unchanged. The single commits 
   - `apps/web/vite/preloadStartup.ts` (new), `vite.config.ts`, `src/main.tsx`: the HTML names the
     startup chunks, and browsers load the chat route chunk beside the sign-in check too.
     `apps/web/scripts/verify-eager-chunks.ts` fails when a startup chunk is not named.
+
+**Commits.** The fork branch starts with one commit per area: scripts and notes, server, web and
+desktop, phone, and the rest. Each file is in exactly one of them, so an update can stop on a file
+only once. Later changes come on top, one commit each. Past 40 commits `sync.sh` folds them all into
+the areas again (`fork/scripts/fold.sh`), content unchanged. The single commits stay reachable: until
+2026-12-21 on the branch `history/2026-12-21`, after that through the release tags on `fork_repo`.
 
 ## Sync, build, deploy
 
