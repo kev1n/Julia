@@ -42,6 +42,31 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
   });
 
   it.effect(
+    "asks for the ws-ticket beside the descriptor only where a certificate names the host",
+    () => {
+      const https = Story.Host.define("env-auth-https", {
+        label: "Tailnet HTTPS Box",
+        httpBaseUrl: "https://box.example.ts.net",
+      });
+      const lan = Story.Host.define("env-auth-lan", {
+        label: "LAN Auth Box",
+        httpBaseUrl: "http://192.168.1.90:3773",
+      });
+      return Story.make({ name: "ws-ticket-beside-descriptor", hosts: [https, lan] })(
+        Story.Host.setHttpSilent(https, true),
+        Story.Host.setHttpSilent(lan, true),
+        Auth.rememberCounts(https),
+        Auth.rememberCounts(lan),
+        Auth.startAttempt(https, { as: "https", kind: "bearer", connectionMethod: "direct" }),
+        Auth.startAttempt(lan, { as: "lan", kind: "bearer", connectionMethod: "direct" }),
+        Story.advance("100 millis"),
+        Auth.expectCounts(https, { descriptorFetchesDelta: 1, wsTicketFetchesDelta: 1 }),
+        Auth.expectCounts(lan, { descriptorFetchesDelta: 1, wsTicketFetchesDelta: 0 }),
+      );
+    },
+  );
+
+  it.effect(
     "enforces checked-descriptor cache rules and blocks warm identity impersonation without fetching ws-ticket",
     () => {
       const lan = Story.Host.define("env-auth-lan", {

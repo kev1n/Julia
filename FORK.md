@@ -1218,6 +1218,22 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   fork's own part is `accountStanding` in `hubRouteOpen` and, in `DelegateLaunches.ts`, `turnHubs`
   in place of the address comparison, and the hub read while a delegate waits
   (`fork/delegateHubs.test.ts`). Once upstream has merged it, drop everything but that part.
+- Fewer round trips to a distant machine:
+  - `packages/client-runtime/src/authorization/service.ts`, `remote.ts`: over `https:` the identity
+    check and the sign-in run side by side. Over plain `http:` the check still comes first, so an
+    impostor on the network never receives a credential. `authorizeHeldDirectDpop` signs in on the
+    socket upgrade with the saved DPoP credential. Test in `stories/Authorization.story.ts`.
+  - `packages/client-runtime/src/connection/resolver.ts` (`prepareHeld`), `driver.ts`, `layer.ts`: a
+    reconnect tries that first, from the saved server configuration, and takes the full path when it
+    is refused. Test in `stories/ConnectionLifecycle.story.ts`.
+  - `apps/mobile/src/native/nativeWebSocket.ts`, `src/connection/runtime.ts`: the socket takes
+    headers, on Android only; iOS and `apps/mobile-nitro` keep the full path.
+  - `apps/web/index.html`, `src/lib/earlyRequests.ts` (new), `src/lib/runtime.ts`,
+    `src/environments/primary/httpLayer.ts`, `src/vite-env.d.ts`: the page starts its first two
+    requests before the app has loaded, and the app takes those answers.
+  - `apps/web/vite/preloadStartup.ts` (new), `vite.config.ts`, `src/main.tsx`: the HTML names the
+    startup chunks, and browsers load the chat route chunk beside the sign-in check too.
+    `apps/web/scripts/verify-eager-chunks.ts` fails when a startup chunk is not named.
 
 **Commits.** The fork branch starts with one commit per area: scripts and notes, server, web and
 desktop, phone, and the rest. Each file is in exactly one of them, so an update can stop on a file

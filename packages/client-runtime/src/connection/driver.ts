@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -79,6 +80,9 @@ const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // wait the full probe timeout for a LAN the device has already left. A route
 // that misses it connects over relay, then upgrades with a second reconnect.
 const ROUTE_CHECK_HEAD_START_MS = 500;
+
+// A refused upgrade answers within a few round trips; past this the host is not answering at all.
+const HELD_CONNECT_FALLBACK_MS = 5_000;
 
 export interface ConnectionConnectOptions {
   /** Cooled-down routes attempted only after every non-cooled route fails. */
@@ -426,6 +430,27 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  // The server closes a socket when its session expires, unless the same key renewed it.
+  const keepRenewed = (prepared: PreparedConnection) => {
+    const authorization = prepared.httpAuthorization;
+    if (authorization?._tag !== "Dpop") return Effect.void;
+    return remote
+      .renewDpopBeforeExpiry({
+        expectedEnvironmentId: prepared.environmentId,
+        expiresAtEpochMs: authorization.expiresAtEpochMs,
+        ...(authorization.directConnection
+          ? { directConnection: authorization.directConnection }
+          : {}),
+      })
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not renew the connection's credential.", { error }),
+        ),
+        Effect.forkScoped,
+        Effect.asVoid,
+      );
+  };
+
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
@@ -438,11 +463,92 @@ export const make = Effect.gen(function* () {
       "connection.route.count": connectionRoutes(entry).length,
     });
     yield* reportProgress({ stage: "preparing" });
-    return yield* connectOverRoutes(
+    const connectScope = yield* Scope.Scope;
+    // Opens the socket from what the device holds, which skips every request before it.
+    const dialHeld = Effect.fnUntraced(function* (route: ConnectionRoute) {
+      const prepared = Option.getOrUndefined(yield* resolver.prepareHeld(routeEntry(entry, route)));
+      if (prepared === undefined) return undefined;
+      const startedAt = yield* Clock.currentTimeMillis;
+      const session = yield* Effect.result(sessions.connect(prepared));
+      // Watched from here, so waiting on another address does not count as this host's silence.
+      const outcome = yield* Effect.gen(function* () {
+        const connected = yield* Effect.fromResult(session);
+        yield* connected.ready;
+        return { session: connected, environment: (yield* connected.initialConfig).environment };
+      }).pipe(
+        Effect.result,
+        Effect.zipWith(Clock.currentTimeMillis, (result, now) => ({
+          result,
+          tookMs: now - startedAt,
+        })),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      return { prepared, session, outcome };
+    });
+    // With several saved addresses, each is first asked whether it answers. The preferred one dials
+    // beside that question, so the answer only decides whether its socket is used.
+    const routes = usableRoutes(entry);
+    const preferred =
+      routes.find(
+        (route) => !(options?.cooledDownRouteIds?.has(connectionRouteId(route.target)) ?? false),
+      ) ?? routes[0];
+    const earlyScope = yield* Scope.fork(connectScope);
+    const early =
+      routes.length > 1 && preferred !== undefined
+        ? {
+            routeId: connectionRouteId(preferred.target),
+            dial: yield* dialHeld(preferred).pipe(
+              Scope.provide(earlyScope),
+              Effect.forkIn(earlyScope),
+            ),
+          }
+        : undefined;
+    let keepsEarly = false;
+    /** Undefined sends the attempt down the full path, whose own requests say what is wrong. */
+    const connectHeld = Effect.fnUntraced(function* (route: ConnectionRoute) {
+      const isEarly = early?.routeId === connectionRouteId(route.target);
+      const heldScope = isEarly ? earlyScope : yield* Scope.fork(connectScope);
+      const opened = yield* Effect.gen(function* () {
+        const dialed = yield* isEarly
+          ? Fiber.join(early.dial)
+          : dialHeld(route).pipe(Scope.provide(heldScope));
+        if (dialed === undefined) return undefined;
+        const { prepared, session, outcome } = dialed;
+        yield* reportProgress({ stage: "opening", prepared });
+        if (session._tag === "Success") {
+          yield* reportProgress({ stage: "synchronizing", prepared, session: session.success });
+        }
+        return { prepared, ...(yield* Fiber.join(outcome)) };
+      }).pipe(Effect.onError((cause) => Scope.close(heldScope, Exit.failCause(cause))));
+      if (opened === undefined || opened.result._tag === "Failure") {
+        yield* Scope.close(heldScope, Exit.void);
+        if (opened?.result._tag === "Failure") {
+          // A host that let the socket hang would only hang the full path as well.
+          if (opened.tookMs >= HELD_CONNECT_FALLBACK_MS) return yield* opened.result.failure;
+          yield* reportProgress({ stage: "preparing" });
+        }
+        return undefined;
+      }
+      if (isEarly) keepsEarly = true;
+      const { prepared } = opened;
+      yield* keepRenewed(prepared);
+      const { session, environment } = opened.result.success;
+      return {
+        // The host may have updated since the device saved what it said about itself.
+        prepared:
+          prepared.descriptor?.serverVersion === environment.serverVersion
+            ? prepared
+            : { ...prepared, descriptor: environment },
+        session,
+      } satisfies RouteConnection;
+    });
+    const lease = yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
+        const held = yield* connectHeld(route);
+        if (held !== undefined) return held;
         const prepared = yield* resolver.prepare(routeEntry(entry, route));
         const directBearerToken =
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
@@ -464,28 +570,15 @@ export const make = Effect.gen(function* () {
               probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
           ),
         );
-        // The server closes a socket when its session expires, unless the same key renewed it.
-        if (prepared.httpAuthorization?._tag === "Dpop") {
-          yield* remote
-            .renewDpopBeforeExpiry({
-              expectedEnvironmentId: prepared.environmentId,
-              expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
-              ...(prepared.httpAuthorization.directConnection
-                ? { directConnection: prepared.httpAuthorization.directConnection }
-                : {}),
-            })
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logWarning("Could not renew the connection's credential.", { error }),
-              ),
-              Effect.forkScoped,
-            );
-        }
+        yield* keepRenewed(prepared);
         return { prepared, session } satisfies RouteConnection;
       }),
       routeOrder,
       options,
-    );
+    ).pipe(Effect.onError((cause) => Scope.close(earlyScope, Exit.failCause(cause))));
+    // Another address won, or this one connected the long way.
+    if (!keepsEarly) yield* Scope.close(earlyScope, Exit.void);
+    return lease;
   });
 
   const preflight = (entry: ConnectionCatalogEntry, route: ConnectionRoute) =>
