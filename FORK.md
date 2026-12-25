@@ -577,7 +577,9 @@ Doing, Shipping, Done, or Waiting: nothing to do until time passes and the agent
 while a metric collects or a deploy soaks; Waiting on you is for what needs the user). T3's own
 agent instructions, which every provider gets with the T3 tools, ask for it on a thread's first
 turn, and ask that the last reply of every turn ends with a closing line: `Needs you (<kind>):
-<sentence>` for each open ask, else `Nothing needed from you.` The agent calls the tool again only
+<sentence>` for each open ask, else `Nothing needed from you.` They say what each kind means, because
+agents took "public" for a pull request on a public repository and stopped finished work to ask; the
+fork's `AGENTS.md` has them open that pull request, where upstream's says to wait. The agent calls the tool again only
 for Shipping or Waiting.
 
 The server moves the stage itself (owner decision, 2026-12-18; `triageAutoStage.ts`). When a run
@@ -994,6 +996,7 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   list; `apps/mobile/src/features/threads/ThreadChatTabsBar.tsx` likewise. Tests in `ws.test.ts`
   and `ThreadRouteView.browser.test.tsx`. Not covered: an open thread whose other tab was settled
   alone long ago still opens without that tab.
+- `AGENTS.md`: the pull request for finished work is opened without asking (see Thread triage).
 - `apps/desktop/src/main.ts`: imports `fork/keychain.ts` first (see Keychain).
 - `apps/desktop/src/app/DesktopStatePaths.ts`: the fork app's state directory.
 - `apps/desktop/src/app/DesktopUserData.ts`: the fork app's Electron profile directory.
