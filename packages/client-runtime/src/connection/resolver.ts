@@ -19,6 +19,7 @@ import {
 } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import * as Persistence from "../platform/persistence.ts";
 import {
   BearerConnectionCredential,
   BearerConnectionProfile,
@@ -59,6 +60,13 @@ export class ConnectionResolver extends Context.Service<
     readonly prepare: (
       entry: ConnectionCatalogEntry,
     ) => Effect.Effect<PreparedConnection, ConnectionAttemptError>;
+    /**
+     * Prepares a connection from what the device holds, without asking the host who it is.
+     * The session still checks that in the host's first answer. None when that cannot work.
+     */
+    readonly prepareHeld: (
+      entry: ConnectionCatalogEntry,
+    ) => Effect.Effect<Option.Option<PreparedConnection>>;
     /**
      * Authorizes a socket without the orchestration protocol gate, for hosts
      * too old to connect normally. Only update RPCs may run over it.
@@ -337,7 +345,52 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  return ConnectionResolver.of({ prepare, prepareForUpdate: authorize });
+  const cacheStore = yield* Effect.serviceOption(Persistence.EnvironmentCacheStore);
+  const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+  const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+
+  const prepareHeld = Effect.fn("clientRuntime.connection.broker.prepareHeld")(
+    function* (entry: ConnectionCatalogEntry) {
+      const target = entry.target;
+      const profile = Option.getOrUndefined(entry.profile);
+      if (
+        Option.isNone(cacheStore) ||
+        target._tag !== "BearerConnectionTarget" ||
+        profile === undefined ||
+        !isBearerProfile(profile) ||
+        profile.authorization === "t3-connect"
+      ) {
+        return Option.none();
+      }
+      const connectionId = credentialConnectionId(target.connectionId);
+      const held = Option.getOrUndefined(yield* credentials.get(connectionId));
+      if (held?._tag !== "DpopConnectionCredential") return Option.none();
+      const config = Option.getOrUndefined(
+        yield* cacheStore.value.loadServerConfig(target.environmentId),
+      );
+      const descriptor = config?.environment;
+      if (
+        descriptor?.environmentId !== target.environmentId ||
+        orchestrationProtocolCompatibilityError(descriptor) !== null
+      ) {
+        return Option.none();
+      }
+      const authorized = yield* remote.authorizeHeldDirectDpop({
+        descriptor,
+        connectionId,
+        httpBaseUrl: profile.httpBaseUrl,
+        wsBaseUrl: profile.wsBaseUrl,
+      });
+      return Option.map(authorized, (connection): PreparedConnection => ({
+        ...connection,
+        target,
+        socketUrl: appendOrchestrationProtocol(connection.socketUrl),
+      }));
+    },
+    Effect.orElseSucceed(() => Option.none<PreparedConnection>()),
+  );
+
+  return ConnectionResolver.of({ prepare, prepareHeld, prepareForUpdate: authorize });
 });
 
 export const layer = Layer.effect(ConnectionResolver, make);

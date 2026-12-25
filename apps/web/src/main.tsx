@@ -31,13 +31,11 @@ const managedAuthShellModule = hasCloudPublicConfig(cloudConfig)
   : null;
 
 const initialRouteLoad = router.load();
-if (isElectron) {
-  // Preload the /_chat route chunk while Electron's root auth check waits on the local server.
-  const chatRoute = router.routesById["/_chat"];
-  const { matchedRoutes } = router.getMatchedRoutes(router.state.location.pathname);
-  if (matchedRoutes.includes(chatRoute)) {
-    void router.loadRouteChunk(chatRoute)?.catch(() => undefined);
-  }
+// Download the /_chat route chunk while the root auth check waits on the server, instead of after.
+const chatRoute = router.routesById["/_chat"];
+const { matchedRoutes } = router.getMatchedRoutes(router.state.location.pathname);
+if (matchedRoutes.includes(chatRoute)) {
+  void router.loadRouteChunk(chatRoute)?.catch(() => undefined);
 }
 
 export const startup = Promise.all([

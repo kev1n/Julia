@@ -1229,6 +1229,23 @@ only once. Later changes come on top, one commit each. Past 40 commits `sync.sh`
 the areas again (`fork/scripts/fold.sh`), content unchanged. The single commits stay reachable: until
 2026-12-21 on the branch `history/2026-12-21`, after that through the release tags on `fork_repo`.
 
+- Fewer round trips to a distant machine:
+  - `packages/client-runtime/src/authorization/service.ts`, `remote.ts`: over `https:` the identity
+    check and the sign-in run side by side. Over plain `http:` the check still comes first, so an
+    impostor on the network never receives a credential. `authorizeHeldDirectDpop` signs in on the
+    socket upgrade with the saved DPoP credential. Test in `stories/Authorization.story.ts`.
+  - `packages/client-runtime/src/connection/resolver.ts` (`prepareHeld`), `driver.ts`, `layer.ts`: a
+    reconnect tries that first, from the saved server configuration, and takes the full path when it
+    is refused. Test in `stories/ConnectionLifecycle.story.ts`.
+  - `apps/mobile/src/native/nativeWebSocket.ts`, `src/connection/runtime.ts`: the socket takes
+    headers, on Android only; iOS and `apps/mobile-nitro` keep the full path.
+  - `apps/web/index.html`, `src/lib/earlyRequests.ts` (new), `src/lib/runtime.ts`,
+    `src/environments/primary/httpLayer.ts`, `src/vite-env.d.ts`: the page starts its first two
+    requests before the app has loaded, and the app takes those answers.
+  - `apps/web/vite/preloadStartup.ts` (new), `vite.config.ts`, `src/main.tsx`: the HTML names the
+    startup chunks, and browsers load the chat route chunk beside the sign-in check too.
+    `apps/web/scripts/verify-eager-chunks.ts` fails when a startup chunk is not named.
+
 ## Sync, build, deploy
 
 One Mac is the build Mac: it holds a clone of your fork at `~/src/t3code-fork` (with `origin` =

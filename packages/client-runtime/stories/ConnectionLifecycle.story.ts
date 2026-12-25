@@ -154,6 +154,80 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
+    "reopens a DPoP connection from what the device holds, and sends a refused one down the full path",
+    () => {
+      const box = Story.Host.define("env-held", {
+        label: "Held Box",
+        httpBaseUrl: "https://held.example.ts.net",
+        dpopEnabled: true,
+      });
+      const connectionId = `bearer:${box.environmentId}:https://held.example.ts.net`;
+      const held = (expiresInMs: number) =>
+        Auth.seedDirectDpop(box, { connectionId, accessToken: "held-token", expiresInMs });
+      const reconnect = (minGeneration: number) => [
+        Auth.rememberCounts(box),
+        Story.Client.reconnect(box),
+        Story.advance("2 seconds"),
+        Story.Client.awaitConnected(box, { minGeneration }),
+      ];
+
+      return Story.make({
+        name: "held-dpop-reconnect",
+        connection: { dpopWebSocketHeaders: true },
+        hosts: [box],
+      })(
+        Story.Client.registerBearer(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Connection.seedServerConfigCache(box),
+
+        // Nothing goes out before the socket.
+        held(30 * 60_000),
+        ...reconnect(2),
+        Auth.expectCounts(box, {
+          descriptorFetchesDelta: 0,
+          wsTicketFetchesDelta: 0,
+          tokenExchangesDelta: 0,
+          socketsDelta: 1,
+        }),
+
+        // An expired token renews first, and that is all.
+        held(-1_000),
+        ...reconnect(3),
+        Auth.expectCounts(box, {
+          descriptorFetchesDelta: 0,
+          wsTicketFetchesDelta: 0,
+          tokenExchangesDelta: 1,
+          socketsDelta: 1,
+        }),
+
+        // A refused socket sends the same attempt down the full path.
+        held(30 * 60_000),
+        Connection.setEndpoint(box, { failSocketOpen: true }),
+        Story.Client.setEnabled(box, false),
+        Story.Client.awaitPhase(box, "available"),
+        Auth.rememberCounts(box),
+        Story.Client.setEnabled(box, true),
+        Story.Client.awaitPhase(box, "backoff"),
+        Auth.expectCounts(box, {
+          descriptorFetchesDelta: 1,
+          wsTicketFetchesDelta: 1,
+          socketsDelta: 2,
+        }),
+        Connection.setEndpoint(box, { failSocketOpen: false }),
+
+        // Another machine behind the same name is still refused.
+        Auth.setIdentity(box, "impostor-env"),
+        Story.Client.retryNow(box),
+        Story.Client.awaitPhase(box, "blocked"),
+        Connection.expectState(box, {
+          phase: "blocked",
+          failure: { tag: "ConnectionBlockedError", reason: "configuration" },
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "probes on foreground wakeups, reconnects on failed probe, and seamlessly swaps on slow mobile resume",
     () => {
       const box = Story.Host.define("env-wakeups", {

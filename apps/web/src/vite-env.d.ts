@@ -26,6 +26,8 @@ interface ImportMeta {
 declare global {
   interface Window {
     desktopBridge?: DesktopBridge;
+    /** Requests index.html started before the app loaded. */
+    t3EarlyRequests?: ReadonlyArray<import("./lib/earlyRequests").EarlyRequest>;
     /** Dev builds only, from DevReplayHost. Agents call these from the browser console. */
     t3dev?: {
       readonly replayScenarios: () => ReadonlyArray<string>;

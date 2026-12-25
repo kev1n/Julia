@@ -11,6 +11,31 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <script>
+      // Startup needs these two answers and nothing else to ask for them. Asked here, they travel
+      // beside the app's code instead of after it. src/lib/earlyRequests.ts hands them out.
+      if (
+        !window.desktopBridge &&
+        location.protocol.startsWith("http") &&
+        location.pathname !== "/pair" &&
+        location.pathname !== "/guest"
+      ) {
+        window.t3EarlyRequests = [
+          ["/api/auth/session", 1],
+          ["/.well-known/t3/environment", 2],
+        ].map(([path, readers]) => {
+          const request = {
+            url: location.origin + path,
+            at: performance.now(),
+            readers,
+            uses: readers,
+          };
+          request.response = fetch(path).catch(() => null);
+          request.response.then(() => (request.settled = true));
+          return request;
+        });
+      }
+    </script>
+    <script>
       (() => {
         const LIGHT_BACKGROUND = "#ffffff";
         const DARK_BACKGROUND = "#000000";
