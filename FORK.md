@@ -771,6 +771,10 @@ the list to signed-in clients; no agent tool or instruction mentions it.
 - Way back: there is no toolbar. The row of the open page loads it from its own address again. In the
   desktop app the user's Back shortcut and the mouse's back button go back in the page first, and in
   the app once the page has no way back.
+- A link to a page, or to an address under it, opens in the app from a chat and from a captain's
+  question, at `/pages/<id>?at=<path>` (`useOpenPageLink.ts` on web and phone); Back leads to the chat.
+  A click with a key held, and any other path of the same site, go to the browser: a page that needs
+  one, for push say, can live beside the others.
 - Links between pages stay in the window (the app hands their origins to the main process); any other
   opens in the default browser, a sign-in on another origin too. Pages get clipboard and
   notifications, and no other permission.
@@ -1154,12 +1158,12 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
 - Outside pages: `packages/contracts/src/forkPages.ts` (new), `index.ts`, `rpc.ts`, `ipc.ts`
   (`setOutsidePages`); `packages/client-runtime/package.json` (the export); `ws.ts`,
   `auth/RpcAuthorization.ts` and `observability/RpcInstrumentation.ts` in `apps/server/src/`: the RPC;
-  in `apps/web/src/`, `components/CommandPalette.tsx`: the pages, `components/sidebar/mainAppLocation.ts`:
+  in `apps/web/src/`, `components/CommandPalette.tsx`: the pages, `components/ChatMarkdown.tsx`: links to them, `components/sidebar/mainAppLocation.ts`:
   a page is no place Back leads to, `routes/_chat.pages.$pageId.tsx` (new), `routeTree.gen.ts`;
   in `apps/desktop/src/`, `window/DesktopWindow.ts`, `preview/Manager.ts` and `preview/CdpRelay.ts`: the
   partition's rules, `preload.ts`, `ipc/channels.ts` and `ipc/DesktopIpcHandlers.ts`: `setOutsidePages`; tests
   in `DesktopWindow.test.ts`, `Manager.test.ts` and `CdpRelay.test.ts`; in `apps/mobile/src/`,
-  `Stack.tsx`: the screen, `components/ui/AppSymbol.android.tsx`: three icons; the translations of both.
+  `Stack.tsx`: the screen, `native/useOpenPullRequest.ts`: links to them, `components/ui/AppSymbol.android.tsx`: three icons; the translations of both.
 - `packages/provider-core/src/server/ProviderAdapter.ts` (`crewInstructions` on the runtime policy),
   `runtimeInstructions.ts` (adds it to the block) and `orchestrationInstructions.ts` (takes it off an
   echoed prompt); `packages/shared/src/t3McpToolPresentation.ts`: the tools' labels;

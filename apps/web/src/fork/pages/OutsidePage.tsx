@@ -1,4 +1,5 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
+import { pagePlace } from "@t3tools/client-runtime/state/fork-pages";
 import { T, useGT } from "gt-react";
 import { useEffect, useState } from "react";
 
@@ -19,14 +20,20 @@ function ControlsStrip() {
 }
 
 /** Fork: one of the user's own web apps, over the whole main area (FORK.md "Outside pages"). */
-export function OutsidePage({ pageId }: { readonly pageId: string }) {
+export function OutsidePage(props: {
+  readonly pageId: string;
+  /** A place in the page that a link led to. */
+  readonly at: string | undefined;
+}) {
+  const { pageId, at } = props;
   const gt = useGT();
   const { pages, error, loading } = useAtomValue(pagesAtom);
   const page = pages.find(({ id }) => id === pageId);
+  const url = page && pagePlace(page, at);
   const [loads, setLoads] = useAtom(pageLoadsAtom);
   const [failedLoad, setFailedLoad] = useState<string | null>(null);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const frameKey = page ? `${loads} ${page.id} ${page.url}` : null;
+  const frameKey = page ? `${loads} ${page.id} ${url}` : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the desktop's main process decides which links stay in the window, and hears a page's keys
   useEffect(() => {
     void window.desktopBridge?.setOutsidePages?.({
@@ -61,10 +68,10 @@ export function OutsidePage({ pageId }: { readonly pageId: string }) {
               </EmptyContent>
             ) : null}
           </Empty>
-        ) : page ? (
+        ) : page && url ? (
           <Frame
             key={frameKey}
-            url={page.url}
+            url={url}
             label={page.label}
             onFailed={() => setFailedLoad(frameKey)}
           />

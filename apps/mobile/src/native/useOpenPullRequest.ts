@@ -6,6 +6,7 @@ import {
 } from "../lib/pullRequestNavigation";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { useOpenPageLink } from "../fork/pages/useOpenPageLink";
 import { useProjects, useThreadShell } from "../state/entities";
 import { tryOpenWebLink } from "../lib/openExternalUrl";
 import { appAtomRegistry } from "../state/atom-registry";
@@ -32,6 +33,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
   const navigation = useNavigation();
   const projects = useProjects();
   const replace = options?.replace;
+  const openPageLink = useOpenPageLink();
   const readPreview = useAtomQueryRunner(composerPullRequests.preview, {
     reportFailure: false,
     reportDefect: false,
@@ -48,6 +50,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
       serverConfigs.has(environmentId),
     );
     if (!destination) {
+      if (openPageLink(url)) return true;
       // An issue link from the same text opens the issue; anything else leaves for the browser.
       const environmentId = context && EnvironmentId.make(context.environmentId);
       const issuesEnabled =

@@ -31,6 +31,7 @@ import { isEditableFocused } from "../../lib/editableFocus";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { useOpenPageLink } from "../pages/useOpenPageLink";
 import { ACCENT_FILL, ACCENT_TEXT } from "./accent";
 import { askAnswers } from "./answerAsk";
 import { CaptainPortrait } from "./CaptainPortrait";
@@ -177,6 +178,7 @@ export function AskQuestion(props: {
   const { ask, box } = props;
   const { moreLink, thread } = ask;
   const [told, setTold] = useState(false);
+  const openPageLink = useOpenPageLink();
   return (
     <div className="flex flex-col gap-4" data-testid="ask">
       <Said by={ask.by} onOpen={props.onOpen}>
@@ -191,6 +193,7 @@ export function AskQuestion(props: {
                 href={moreLink.url}
                 target="_blank"
                 rel="noreferrer"
+                onClick={(event) => openPageLink(event, moreLink.url)}
                 className="mt-2 inline-block text-xs text-muted-foreground underline hover:text-foreground"
               >
                 {moreLink.label}
