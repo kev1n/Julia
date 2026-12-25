@@ -3,9 +3,12 @@
  * this one (FORK.md "Outside pages"). What a page reads, its address and the message, is a contract
  * with pages built elsewhere.
  */
-import { type EnvironmentId, type ForkPage, ForkPages, WS_METHODS } from "@t3tools/contracts";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ForkPage, ForkPages } from "@t3tools/contracts/forkPages";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { persistQuery } from "./queryPersistence.ts";
@@ -68,6 +71,36 @@ export function createForkPagesAtom<R, E>(
     const previous = Option.getOrNull(get.self<OutsidePages>());
     return previous !== null && samePages(previous, next) ? previous : next;
   }).pipe(Atom.withLabel("fork-pages"));
+}
+
+/**
+ * The page a web address belongs to: its own address, or one under it. `at` is the place in that
+ * page, unset for its start. Null for any other address, another path of the same site included.
+ */
+export function pageForLink(
+  pages: ReadonlyArray<ForkPage>,
+  href: string,
+): { readonly pageId: string; readonly at?: string } | null {
+  const link = URL.parse(href);
+  if (link === null) return null;
+  let found: { readonly pageId: string; readonly home: URL; readonly path: string } | null = null;
+  for (const page of pages) {
+    const home = new URL(page.url);
+    const path = home.pathname.replace(/\/$/, "");
+    if (home.origin !== link.origin || !`${link.pathname}/`.startsWith(`${path}/`)) continue;
+    if (found === null || path.length > found.path.length) found = { pageId: page.id, home, path };
+  }
+  if (found === null) return null;
+  const { home, pageId } = found;
+  return link.href === home.href
+    ? { pageId }
+    : { pageId, at: `${link.pathname}${link.search}${link.hash}` };
+}
+
+/** The address of a place in a page; its start where `at` leads out of it. */
+export function pagePlace(page: ForkPage, at: string | undefined): string {
+  const place = at === undefined ? null : URL.parse(at, page.url);
+  return place !== null && pageForLink([page], place.href) !== null ? place.href : page.url;
 }
 
 export const PAGE_THEME_COLORS = [

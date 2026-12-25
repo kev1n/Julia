@@ -3,10 +3,10 @@ import type { StaticScreenProps } from "@react-navigation/native";
 import {
   type PageLook,
   pageAddress,
+  pagePlace,
   type PageTheme,
   pageThemeScript,
 } from "@t3tools/client-runtime/state/fork-pages";
-import type { ForkPage } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, View } from "react-native";
@@ -53,13 +53,12 @@ function usePageLook(): PageLook {
 const originOf = (url: string) => URL.parse(url)?.origin;
 
 function PageWebView(props: {
-  readonly page: ForkPage;
+  readonly url: string;
   readonly look: PageLook;
   readonly origins: ReadonlySet<string | undefined>;
   readonly onFailed: () => void;
 }) {
-  const { look, onFailed } = props;
-  const { url } = props.page;
+  const { look, onFailed, url } = props;
   const webView = useRef<WebView<object>>(null);
   const [canGoBack, setCanGoBack] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -109,15 +108,22 @@ function PageWebView(props: {
 }
 
 /** Fork: one of the user's own web apps, over the whole screen (FORK.md "Outside pages"). */
-export function OutsidePageScreen({ route }: StaticScreenProps<{ readonly pageId: string }>) {
+export function OutsidePageScreen({
+  route,
+}: StaticScreenProps<{
+  readonly pageId: string;
+  /** A place in the page that a link led to. */
+  readonly at?: string;
+}>) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const look = usePageLook();
   const { pages, error, loading } = useAtomValue(pagesAtom);
   const page = pages.find(({ id }) => id === route.params.pageId);
+  const url = page && pagePlace(page, route.params.at);
   const [attempt, setAttempt] = useState(0);
   const [failedAttempt, setFailedAttempt] = useState<string | null>(null);
-  const viewKey = page ? `${attempt} ${page.id} ${page.url}` : null;
+  const viewKey = page ? `${attempt} ${page.id} ${url}` : null;
   const problem = page
     ? failedAttempt === viewKey
       ? gt`${{ page: page.label }} could not be loaded.`
@@ -150,10 +156,10 @@ export function OutsidePageScreen({ route }: StaticScreenProps<{ readonly pageId
               />
             ) : null}
           </View>
-        ) : page ? (
+        ) : url ? (
           <PageWebView
             key={viewKey}
-            page={page}
+            url={url}
             look={look}
             origins={new Set(pages.map(({ url }) => originOf(url)))}
             onFailed={() => setFailedAttempt(viewKey)}
