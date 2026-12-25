@@ -463,38 +463,76 @@ export const make = Effect.gen(function* () {
       "connection.route.count": connectionRoutes(entry).length,
     });
     yield* reportProgress({ stage: "preparing" });
-    /**
-     * Opens the socket from what the device holds, which skips every request before it. Undefined
-     * sends the attempt down the full path, whose own requests say what is wrong with the host.
-     */
-    const connectHeld = Effect.fnUntraced(function* (route: ConnectionRoute) {
+    const connectScope = yield* Scope.Scope;
+    // Opens the socket from what the device holds, which skips every request before it.
+    const dialHeld = Effect.fnUntraced(function* (route: ConnectionRoute) {
       const prepared = Option.getOrUndefined(yield* resolver.prepareHeld(routeEntry(entry, route)));
       if (prepared === undefined) return undefined;
       const startedAt = yield* Clock.currentTimeMillis;
-      const attemptScope = yield* Scope.Scope;
-      const heldScope = yield* Scope.fork(attemptScope);
-      const opened = yield* Effect.gen(function* () {
-        yield* reportProgress({ stage: "opening", prepared });
-        const session = yield* sessions.connect(prepared);
-        yield* reportProgress({ stage: "synchronizing", prepared, session });
-        yield* session.ready;
-        const { environment } = yield* session.initialConfig;
-        return { session, environment };
+      const session = yield* Effect.result(sessions.connect(prepared));
+      // Watched from here, so waiting on another address does not count as this host's silence.
+      const outcome = yield* Effect.gen(function* () {
+        const connected = yield* Effect.fromResult(session);
+        yield* connected.ready;
+        return { session: connected, environment: (yield* connected.initialConfig).environment };
       }).pipe(
-        Scope.provide(heldScope),
-        Effect.onError((cause) => Scope.close(heldScope, Exit.failCause(cause))),
         Effect.result,
+        Effect.zipWith(Clock.currentTimeMillis, (result, now) => ({
+          result,
+          tookMs: now - startedAt,
+        })),
+        Effect.forkScoped({ startImmediately: true }),
       );
-      if (opened._tag === "Failure") {
-        // A host that let the socket hang would only hang the full path as well.
-        if ((yield* Clock.currentTimeMillis) - startedAt >= HELD_CONNECT_FALLBACK_MS) {
-          return yield* opened.failure;
+      return { prepared, session, outcome };
+    });
+    // With several saved addresses, each is first asked whether it answers. The preferred one dials
+    // beside that question, so the answer only decides whether its socket is used.
+    const routes = usableRoutes(entry);
+    const preferred =
+      routes.find(
+        (route) => !(options?.cooledDownRouteIds?.has(connectionRouteId(route.target)) ?? false),
+      ) ?? routes[0];
+    const earlyScope = yield* Scope.fork(connectScope);
+    const early =
+      routes.length > 1 && preferred !== undefined
+        ? {
+            routeId: connectionRouteId(preferred.target),
+            dial: yield* dialHeld(preferred).pipe(
+              Scope.provide(earlyScope),
+              Effect.forkIn(earlyScope),
+            ),
+          }
+        : undefined;
+    let keepsEarly = false;
+    /** Undefined sends the attempt down the full path, whose own requests say what is wrong. */
+    const connectHeld = Effect.fnUntraced(function* (route: ConnectionRoute) {
+      const isEarly = early?.routeId === connectionRouteId(route.target);
+      const heldScope = isEarly ? earlyScope : yield* Scope.fork(connectScope);
+      const opened = yield* Effect.gen(function* () {
+        const dialed = yield* isEarly
+          ? Fiber.join(early.dial)
+          : dialHeld(route).pipe(Scope.provide(heldScope));
+        if (dialed === undefined) return undefined;
+        const { prepared, session, outcome } = dialed;
+        yield* reportProgress({ stage: "opening", prepared });
+        if (session._tag === "Success") {
+          yield* reportProgress({ stage: "synchronizing", prepared, session: session.success });
         }
-        yield* reportProgress({ stage: "preparing" });
+        return { prepared, ...(yield* Fiber.join(outcome)) };
+      }).pipe(Effect.onError((cause) => Scope.close(heldScope, Exit.failCause(cause))));
+      if (opened === undefined || opened.result._tag === "Failure") {
+        yield* Scope.close(heldScope, Exit.void);
+        if (opened?.result._tag === "Failure") {
+          // A host that let the socket hang would only hang the full path as well.
+          if (opened.tookMs >= HELD_CONNECT_FALLBACK_MS) return yield* opened.result.failure;
+          yield* reportProgress({ stage: "preparing" });
+        }
         return undefined;
       }
+      if (isEarly) keepsEarly = true;
+      const { prepared } = opened;
       yield* keepRenewed(prepared);
-      const { session, environment } = opened.success;
+      const { session, environment } = opened.result.success;
       return {
         // The host may have updated since the device saved what it said about itself.
         prepared:
@@ -504,7 +542,7 @@ export const make = Effect.gen(function* () {
         session,
       } satisfies RouteConnection;
     });
-    return yield* connectOverRoutes(
+    const lease = yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
@@ -537,7 +575,10 @@ export const make = Effect.gen(function* () {
       }),
       routeOrder,
       options,
-    );
+    ).pipe(Effect.onError((cause) => Scope.close(earlyScope, Exit.failCause(cause))));
+    // Another address won, or this one connected the long way.
+    if (!keepsEarly) yield* Scope.close(earlyScope, Exit.void);
+    return lease;
   });
 
   const preflight = (entry: ConnectionCatalogEntry, route: ConnectionRoute) =>

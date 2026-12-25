@@ -228,6 +228,90 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
+    "dials the preferred address from what the device holds while several addresses are checked",
+    () => {
+      const preferred = "https://held-routes.example.ts.net";
+      const other = "https://held-routes-other.example.ts.net";
+      const box = Story.Host.define("env-held-routes", {
+        label: "Held Routes Box",
+        httpBaseUrl: preferred,
+        aliasOrigins: [other],
+        dpopEnabled: true,
+      });
+      const connectionId = `bearer:${box.environmentId}:${preferred}`;
+
+      return Story.make({
+        name: "held-dpop-several-addresses",
+        connection: { dpopWebSocketHeaders: true },
+        hosts: [box],
+      })(
+        Story.Client.registerBearer(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Connection.pushDiscovery(box, {
+          directEndpoints: [{ httpBaseUrl: other, kind: "tailnet" }],
+        }),
+        Story.settle(12),
+        Connection.expectStorage(box, { learnedProfile: { httpBaseUrlPrefix: other } }),
+        Connection.seedServerConfigCache(box),
+        Auth.seedDirectDpop(box, {
+          connectionId,
+          accessToken: "held-token",
+          expiresInMs: 30 * 60_000,
+        }),
+
+        // The socket is open before either address has answered its check, and it is the one used.
+        Connection.setEndpoint(box, { origin: preferred, httpDelay: "300 millis" }),
+        Connection.setEndpoint(box, { origin: other, httpDelay: "400 millis" }),
+        Story.Client.setEnabled(box, false),
+        Story.Client.awaitPhase(box, "available"),
+        Auth.rememberCounts(box),
+        Story.Client.setEnabled(box, true),
+        Story.settle(12),
+        Auth.expectCounts(box, { socketsDelta: 1, wsTicketFetchesDelta: 0 }),
+        Story.advance("350 millis"),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+        Auth.expectCounts(box, { socketsDelta: 1, wsTicketFetchesDelta: 0 }),
+
+        // An address that stopped answering still loses to the next one.
+        Connection.setEndpoint(box, { origin: preferred, httpSilent: true }),
+        Connection.setEndpoint(box, { origin: other, httpDelay: null }),
+        Story.Client.setEnabled(box, false),
+        Story.Client.awaitPhase(box, "available"),
+        Story.Client.setEnabled(box, true),
+        Story.advance("1 second"),
+        Story.Client.awaitConnected(box, { minGeneration: 3 }),
+        Connection.expectState(box, { prepared: { httpBaseUrl: `${other}/` } }),
+
+        // A sign-in both addresses refuse is reported as that, however long the other one took.
+        Connection.setEndpoint(box, {
+          origin: preferred,
+          httpSilent: false,
+          httpDelay: "600 millis",
+          failSocketOpen: true,
+        }),
+        Connection.setEndpoint(box, { origin: other, failSocketOpen: true }),
+        Auth.setHostFault(box, {
+          wsTicket: {
+            status: 401,
+            credentialFailureReason: "session_revoked",
+            traceId: "trace-held-refused",
+          },
+        }),
+        Story.Client.setEnabled(box, false),
+        Story.Client.awaitPhase(box, "available"),
+        Story.Client.setEnabled(box, true),
+        Story.advance("300 millis"),
+        Connection.setEndpoint(box, { origin: other, httpDelay: "5500 millis" }),
+        Story.advance("10 seconds"),
+        Connection.expectState(box, {
+          phase: "blocked",
+          failure: { tag: "ConnectionBlockedError", reason: "authentication" },
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "probes on foreground wakeups, reconnects on failed probe, and seamlessly swaps on slow mobile resume",
     () => {
       const box = Story.Host.define("env-wakeups", {
