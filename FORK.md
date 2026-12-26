@@ -528,7 +528,8 @@ and Usage > Machines and the usage line in the new task Environment picker (abov
 is agent-side, so the phone sees it only in the agents' transcripts. Not on the phone, because it
 has no matching screen: the Auto chip (the phone's new-thread flow has no machine balancing at all),
 the large environment-list pictures (the phone's environment rows draw the glyph at 14 pt, and the
-picture keeps that height). No push notifications (the fork build has no Firebase project) and no T3
+picture keeps that height). No push notifications about threads (the fork build has no Firebase
+project; alerts of your own web apps do arrive, see Outside pages) and no T3
 Connect (no Clerk keys); pairing is direct, for example over a tailnet.
 
 The phone stays current without reinstalling. The app is Expo with `expo-updates`, and its runtime
@@ -782,6 +783,18 @@ the list to signed-in clients; no agent tool or instruction mentions it.
   question, at `/pages/<id>?at=<path>` (`useOpenPageLink.ts` on web and phone); Back leads to the chat.
   A click with a key held, and any other path of the same site, go to the browser: a page that needs
   one, for push say, can live beside the others.
+- Alerts, on Android only (`apps/mobile/src/fork/pages/pageAlerts.ts`,
+  `apps/mobile/modules/fork-page-alerts/`): a page's `alerts` names two paths on its origin.
+  `GET <subscribe>` answers `{publicKey}`, the VAPID key; `POST <subscribe>` takes `{endpoint, p256dh,
+  auth}` with the page's origin as `Origin`, any 2xx meaning kept. The app asks once for the
+  notification permission and subscribes by itself. It posts only a new or changed subscription,
+  since the service may greet each with a test alert, and tries a failure again at its next start.
+  The service sends standard Web Push whose text is JSON `{title, body, tag, text}`; one with an
+  earlier one's `tag` replaces it and alerts again. A tap opens `<show>#<encodeURIComponent of
+  {title, text, at}>`, `at` in epoch ms, on the page's screen. Google's push service delivers it through UnifiedPush's embedded
+  distributor, which needs Google Play services and no Firebase project; other distributor apps are
+  never used. To stop alerts, turn off the channel Alerts in Android's settings for the app: taking
+  `alerts` out of the file only stops new subscriptions.
 - Links between pages stay in the window (the app hands their origins to the main process); any other
   opens in the default browser, a sign-in on another origin too. Pages get clipboard and
   notifications, and no other permission.
@@ -892,7 +905,9 @@ branch and the rest of the message are still checked.
 - `fork-pages.json`: the user's own web apps (Outside pages), in the order of their rows:
   `[{"id": "mail", "label": "Mail", "icon": "mail", "url": "https://tools.example.com/mail"}]`. `icon`
   is `mail`, `users`, `shop` or `banknotes`; any other, or none, gets a plain window. A page whose
-  address is not http or https is left out. Clients notice a change within a minute. Without the file
+  address is not http or https is left out. Optional: `"alerts": {"subscribe": "/api/alerts", "show":
+  "/alerts"}`, paths on the page's own origin where the phone app subscribes to its alerts and shows one
+  (Outside pages). Clients notice a change within a minute. Without the file
   there are none.
 - `fork-thread-history.json` (mode 600): offloading settled threads.
   `{"store": "azure-keyvault", "keyVault": "<vault name>", "secret": "<secret name>"}`, the same on
@@ -1168,7 +1183,8 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   in `apps/desktop/src/`, `window/DesktopWindow.ts`, `preview/Manager.ts` and `preview/CdpRelay.ts`: the
   partition's rules, `preload.ts`, `ipc/channels.ts` and `ipc/DesktopIpcHandlers.ts`: `setOutsidePages`; tests
   in `DesktopWindow.test.ts`, `Manager.test.ts` and `CdpRelay.test.ts`; in `apps/mobile/src/`,
-  `Stack.tsx`: the screen, `native/useOpenPullRequest.ts`: links to them, `components/ui/AppSymbol.android.tsx`: three icons; the translations of both.
+  `Stack.tsx`: the screen, `native/useOpenPullRequest.ts`: links to them, `components/ui/AppSymbol.android.tsx`: three icons, `App.tsx`: mounts `PageAlertsSubscriber`; the
+  translations of both. `apps/mobile/modules/fork-page-alerts/` (new) is the alerts' native part.
 - `packages/provider-core/src/server/ProviderAdapter.ts` (`crewInstructions` on the runtime policy),
   `runtimeInstructions.ts` (adds it to the block) and `orchestrationInstructions.ts` (takes it off an
   echoed prompt); `packages/shared/src/t3McpToolPresentation.ts`: the tools' labels;
