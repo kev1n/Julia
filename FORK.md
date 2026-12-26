@@ -201,6 +201,18 @@ lose what needs it. On the fork a client paired by link or QR with run access
 (`providers:manage`); read-only pairings, agent MCP tokens and CLI-issued sessions keep exactly
 their grant.
 
+**A new machine joins the phone by itself** (`apps/mobile/src/fork/newMachines.ts`,
+`installNewMachines.ts`). Without T3 Connect, upstream's phone app shows a machine only after a
+pairing there: by QR code, by typed code or by **Connect to interact** on one of its threads. On
+the fork the app asks each machine it connects to, at the start and on each return to the front,
+which machines that one links to, and pairs itself with any it lacks, the way **Connect to
+interact** does: the new machine issues the one-time code only over a full-access link, only for a
+client that may manage access, and with no more permissions than the phone has on the linking
+machine. So linking a new machine to the others (Link another environment in
+`docs/user/remote-access.md`) is all it needs. A machine removed from the app stays removed until
+it is paired by hand (the app's own record of removals, which it also keeps for T3 Connect). A
+machine that is off is tried once on each return. The web and desktop apps still ask for a pairing.
+
 **Fleet awareness** (`apps/server/src/fork/fleet/`). Agents can list, read and message the threads
 on the other machines, and delegate tasks to those machines. Each server rebuilds a snapshot of its
 own threads from its projections (never from the live-tail event stream, so a restart or reconnect
@@ -990,6 +1002,7 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   and `ThreadRouteView.browser.test.tsx`. Not covered: an open thread whose other tab was settled
   alone long ago still opens without that tab.
 - `AGENTS.md`: the pull request for finished work is opened without asking (see Thread triage).
+- `apps/mobile/src/App.tsx`: starts `fork/installNewMachines.ts` with the app's other services.
 - `apps/desktop/src/main.ts`: imports `fork/keychain.ts` first (see Keychain).
 - `apps/desktop/src/app/DesktopStatePaths.ts`: the fork app's state directory.
 - `apps/desktop/src/app/DesktopUserData.ts`: the fork app's Electron profile directory.
