@@ -31,6 +31,8 @@ gh() {
   esac
 }
 curl() {
+  # A server that accepts and never answers holds a request without a limit for good.
+  case "$*" in *--speed-time*) ;; *) return 28 ;; esac
   local args=("$@") i to=""
   for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" = --output ] && to="${args[i + 1]}"; done
   local file="$STUB_TMP/served/${args[${#args[@]} - 1]#https://build.example:8444/}"

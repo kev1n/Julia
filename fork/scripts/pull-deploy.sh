@@ -43,7 +43,7 @@ if [ ! -f "$dir/VERSION" ]; then
   v=$(cat "$dir.partial/VERSION")
   fork_release_files "$dir.partial/SHA256SUMS" > "$dir.partial/SHA256SUMS.here" || exit 1
   for file in $(awk '{print $2}' "$dir.partial/SHA256SUMS.here"); do
-    curl -fsS --output "$dir.partial/$file" "$artifacts_url/$v/$file" || exit 1
+    fork_fetch --output "$dir.partial/$file" "$artifacts_url/$v/$file" || exit 1
   done
   (cd "$dir.partial" && fork_sha256_check SHA256SUMS.here) || exit 1
   mv "$dir.partial" "$dir"

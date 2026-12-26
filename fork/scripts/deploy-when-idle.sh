@@ -168,9 +168,7 @@ if [ ! -f "$dir/VERSION" ]; then
   target=$(cat "$partial/VERSION")
   fork_release_files "$partial/SHA256SUMS" > "$partial/SHA256SUMS.here"
   while read -r checksum filename; do
-    # Stops when nothing arrives for a minute, not after a total time: 200 MB over a slow Wi-Fi
-    # took longer than any limit guessed here, and every run then began again.
-    curl -fsS --speed-limit 1000 --speed-time 60 --retry 2 --output "$partial/$filename" "$artifacts_url/$target/$filename"
+    fork_fetch --retry 2 --output "$partial/$filename" "$artifacts_url/$target/$filename"
   done < "$partial/SHA256SUMS.here"
   (cd "$partial" && fork_sha256_check SHA256SUMS.here)
   mv "$partial" "$dir"
