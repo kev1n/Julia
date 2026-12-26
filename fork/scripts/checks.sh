@@ -15,13 +15,18 @@ touched=($(git diff --name-only --diff-filter=AMR "$base"...HEAD -- '*.ts' '*.ts
 # Upstream dropped the per-package typecheck tasks; this is CI's typecheck and lint in one.
 vp exec effect-tsgo vp check --no-fmt
 tests=()
-for file in "${touched[@]}"; do
+# bash 3.2 calls an empty array unset, so a change without TypeScript needs the longer form.
+for file in ${touched[@]+"${touched[@]}"}; do
   case "$file" in
     *.test.ts | *.test.tsx) tests+=("$file") ;;
     *.tsx) [ -f "${file%.tsx}.test.tsx" ] && tests+=("${file%.tsx}.test.tsx") ;;
     *.ts) [ -f "${file%.ts}.test.ts" ] && tests+=("${file%.ts}.test.ts") ;;
   esac
 done
+if [ "${#tests[@]}" = 0 ]; then
+  echo "No test file beside what changed."
+  exit 0
+fi
 tests=($(printf '%s\n' "${tests[@]}" | sort -u))
 # macOS's TMPDIR is a symlink (/var -> /private/var); upstream tests that compare
 # temp paths fail on it even on a pristine upstream checkout, so use the real path.

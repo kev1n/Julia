@@ -48,6 +48,8 @@ gh() {
 }
 # The drain records each request. Peek and start use the configured reply, while cancel succeeds.
 curl() {
+  # A server that accepts and never answers holds a request without a limit for good.
+  case "$*" in *build.example:8444*) case "$*" in *--speed-time*) ;; *) return 28 ;; esac ;; esac
   case "$*" in
     *--output*)
       # A total time limit makes a slow connection start over for ever.
