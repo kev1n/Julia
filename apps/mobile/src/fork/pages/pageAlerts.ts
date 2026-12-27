@@ -1,20 +1,18 @@
 /**
- * Fork: subscribes this phone to the alerts of the user's own web apps (FORK.md "Outside pages").
- * The service answers every subscription it takes with a test alert, so one is sent only when it
- * is new or has changed.
+ * Fork: keeps this phone subscribed to the alerts of the user's own web apps (FORK.md "Outside
+ * pages"). The service greets a subscription with a test alert, so the native side sends one only
+ * when it is new, has changed, or the service no longer has it.
  */
+import type { NetworkStatus } from "@t3tools/client-runtime/connection";
 import type { ForkPage } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as Semaphore from "effect/Semaphore";
 
-const PushSubscription = Schema.Struct({
-  endpoint: Schema.String,
-  p256dh: Schema.String,
-  auth: Schema.String,
-});
-export type PushSubscription = typeof PushSubscription.Type;
-const encodeSubscription = Schema.encodeEffect(Schema.fromJsonString(PushSubscription));
+/** The service may forget a phone, so a kept subscription is checked again. */
+const CHECK_AGAIN_MS = 5 * 60_000;
+const RETRY_MS = 60_000;
 
 class AlertsDeviceError extends Schema.TaggedError<AlertsDeviceError>()("AlertsDeviceError", {
   cause: Schema.Defect(),
@@ -24,54 +22,83 @@ const ask = <A>(answer: () => Promise<A>) =>
   Effect.tryPromise({ try: answer, catch: (cause) => new AlertsDeviceError({ cause }) });
 
 export interface AlertsDevice {
+  /** This app's own link scheme. */
+  readonly scheme: string;
   readonly mayNotify: () => Promise<boolean>;
+  /** What a service answers at its address, never by way of another one. */
+  readonly offer: (address: string) => Promise<string>;
+  /**
+   * Resolves once the service at `address` has this phone. `phones` are those it says it has;
+   * `link` opens an alert, whose text goes at its end.
+   */
   readonly subscribe: (
-    pageId: string,
+    address: string,
     publicKey: string,
-    show: string,
-  ) => Promise<PushSubscription>;
-  /** Notes that stay on the phone for as long as the app is installed. */
-  readonly read: (key: string) => string | null;
-  readonly write: (key: string, value: string) => void;
+    phones: ReadonlyArray<string> | null,
+    link: string,
+  ) => Promise<unknown>;
 }
 
-const Offer = Schema.Struct({ publicKey: Schema.String });
+const Offer = Schema.fromJsonString(
+  Schema.Struct({
+    publicKey: Schema.String,
+    /** Hashes of the endpoints it sends to; an older service does not say. */
+    phones: Schema.optional(Schema.Array(Schema.String)),
+  }),
+);
 
-/** `tried` holds the addresses this run of the app has asked: a failure waits for the next start. */
-export const subscribeToPageAlerts = Effect.fn("pageAlerts.subscribe")(function* (
-  pages: ReadonlyArray<ForkPage>,
-  device: AlertsDevice,
-  tried: Set<string>,
-) {
-  const offered = pages.flatMap(({ alerts, id, url }) => {
-    if (alerts === undefined) return [];
-    const { href, origin } = new URL(alerts.subscribe, url);
-    return tried.has(href) ? [] : [{ href, id, origin, show: alerts.show }];
-  });
-  if (offered.length === 0 || !(yield* ask(device.mayNotify))) return;
-  const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
-  for (const { href, id, origin, show } of offered) {
-    if (tried.has(href)) continue;
-    tried.add(href);
-    yield* Effect.gen(function* () {
-      const { publicKey } = yield* (
-        client
-          // Otherwise Android may answer from its own cache.
-          .get(href, { headers: { "cache-control": "no-cache" } })
-          .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Offer)))
-      );
-      const subscription = yield* ask(() => device.subscribe(id, publicKey, show)).pipe(
-        Effect.flatMap(encodeSubscription),
-      );
-      if (device.read(`sent:${href}`) === subscription) return;
-      yield* HttpClientRequest.post(href, { headers: { origin } }).pipe(
-        HttpClientRequest.bodyText(subscription, "application/json"),
-        client.execute,
-      );
-      device.write(`sent:${href}`, subscription);
-    }).pipe(
-      Effect.timeout("30 seconds"),
-      Effect.catchCause((cause) => Effect.logDebug("page alerts: not subscribed", cause)),
+const isFinal = (error: { readonly _tag: string; readonly cause?: unknown }) =>
+  error._tag === "AlertsDeviceError" &&
+  (error.cause as { readonly code?: unknown } | null)?.code === "ERR_PAGE_ALERTS_FINAL";
+
+/** The check to run at the start, at each return to the front, and when the connection changes. */
+export function makePageAlerts(device: AlertsDevice) {
+  /** When each address may be asked again, and whether the last try failed. */
+  const next = new Map<string, { readonly at: number; readonly failed: boolean }>();
+  const oneAtATime = Semaphore.makeUnsafe(1);
+  let wasOffline = false;
+
+  const check = Effect.fn("pageAlerts.check")(function* (page: ForkPage) {
+    if (page.alerts === undefined) return;
+    const { href } = new URL(page.alerts.subscribe, page.url);
+    if ((next.get(href)?.at ?? 0) > (yield* Clock.currentTimeMillis)) return;
+    // The whole address: by the time of a tap the page's id may mean another origin.
+    const place = `${new URL(page.alerts.show, page.url).href}#`;
+    const link = `${device.scheme}://pages/${encodeURIComponent(page.id)}?at=${encodeURIComponent(place)}`;
+    const wait = yield* ask(() => device.offer(href)).pipe(
+      Effect.flatMap(Schema.decodeEffect(Offer)),
+      Effect.flatMap(({ phones, publicKey }) =>
+        ask(() => device.subscribe(href, publicKey, phones ?? null, link)),
+      ),
+      Effect.timeout("45 seconds"),
+      Effect.as(CHECK_AGAIN_MS),
+      Effect.catch((error) =>
+        Effect.logDebug("page alerts: not subscribed", error).pipe(
+          Effect.as(isFinal(error) ? Infinity : RETRY_MS),
+        ),
+      ),
     );
-  }
-});
+    next.set(href, {
+      at: (yield* Clock.currentTimeMillis) + wait,
+      failed: wait === RETRY_MS,
+    });
+  });
+
+  return Effect.fn("pageAlerts.checkAll")(function* (
+    pages: ReadonlyArray<ForkPage>,
+    network: NetworkStatus,
+  ) {
+    const returned = network === "online" && wasOffline;
+    if (network !== "unknown") wasOffline = network === "offline";
+    if (network === "offline" || !pages.some(({ alerts }) => alerts !== undefined)) return;
+    if (!(yield* ask(device.mayNotify))) return;
+    yield* oneAtATime.withPermits(1)(
+      Effect.gen(function* () {
+        if (returned) {
+          for (const [href, { failed }] of next) if (failed) next.delete(href);
+        }
+        yield* Effect.forEach(pages, check, { discard: true });
+      }),
+    );
+  });
+}

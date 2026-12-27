@@ -785,12 +785,18 @@ the list to signed-in clients; no agent tool or instruction mentions it.
   one, for push say, can live beside the others.
 - Alerts, on Android only (`apps/mobile/src/fork/pages/pageAlerts.ts`,
   `apps/mobile/modules/fork-page-alerts/`): a page's `alerts` names two paths on its origin.
-  `GET <subscribe>` answers `{publicKey}`, the VAPID key; `POST <subscribe>` takes `{endpoint, p256dh,
-  auth}` with the page's origin as `Origin`, any 2xx meaning kept. The app asks once for the
-  notification permission and subscribes by itself. It posts only a new or changed subscription,
-  since the service may greet each with a test alert, and tries a failure again at its next start.
-  The service sends standard Web Push whose text is JSON `{title, body, tag, text}`; one with an
-  earlier one's `tag` replaces it and alerts again. A tap opens `<show>#<encodeURIComponent of
+  `GET <subscribe>` answers `{publicKey, phones}`: the VAPID key, and the lowercase hex SHA-256 of each
+  endpoint the service sends to; without `phones` the app trusts its own note of what it sent. `POST
+  <subscribe>` takes `{endpoint, p256dh, auth}` with the page's origin as `Origin`, any 2xx meaning kept;
+  each phone is one more. Neither is asked with cookies or followed through a redirect. The app asks once
+  for the notification permission and subscribes by itself. It posts only a subscription that is new, has
+  changed or is missing from `phones`, since the service may greet each with a test alert, and checks at
+  its start and at a return to the front, at most every five minutes. A failure is tried again after a
+  minute or when the connection returns, a 404 or 410 at the next start. An endpoint Google renews is
+  posted at once, without the app being open. Registrations and links go by the address, not the page's
+  `id`, which another machine may give to another origin.
+  The service sends standard Web Push whose text is JSON `{title, body, tag, text}`; one with the
+  `tag` of an earlier one of that page replaces it and alerts again. A tap opens `<show>#<encodeURIComponent of
   {title, text, at}>`, `at` in epoch ms, on the page's screen. Google's push service delivers it through UnifiedPush's embedded
   distributor, which needs Google Play services and no Firebase project; other distributor apps are
   never used. To stop alerts, turn off the channel Alerts in Android's settings for the app: taking

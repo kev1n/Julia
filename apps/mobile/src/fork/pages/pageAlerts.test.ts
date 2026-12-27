@@ -1,8 +1,9 @@
 import { expect, it } from "@effect/vitest";
+import { pagePlace } from "@t3tools/client-runtime/state/fork-pages";
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
 
-import { type AlertsDevice, subscribeToPageAlerts } from "./pageAlerts";
+import { type AlertsDevice, makePageAlerts } from "./pageAlerts";
 
 const page = {
   id: "mail",
@@ -10,77 +11,93 @@ const page = {
   url: "https://tools.example.com/mail",
   alerts: { subscribe: "/api/alerts", show: "/alerts" },
 };
+const pages = [page];
 
 function setup() {
-  const notes = new Map<string, string>();
-  const posts: Array<string | undefined> = [];
-  const phone = { allowed: true, endpoint: "https://push.example.com/1", status: 201 };
-  const device: AlertsDevice = {
-    mayNotify: async () => phone.allowed,
-    subscribe: async (_pageId, publicKey) => ({
-      endpoint: phone.endpoint,
-      p256dh: publicKey,
-      auth: "auth",
-    }),
-    read: (key) => notes.get(key) ?? null,
-    write: (key, value) => void notes.set(key, value),
+  const asked: Array<Parameters<AlertsDevice["subscribe"]>> = [];
+  const phone = {
+    allowed: true,
+    answer: `{"publicKey":"k","phones":["aa"]}`,
+    failure: null as { readonly code: string } | null,
   };
-  const client = HttpClient.make((request) => {
-    if (request.method === "GET")
-      return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ publicKey: "k" })));
-    posts.push(request.headers.origin);
-    return Effect.succeed(
-      HttpClientResponse.fromWeb(request, new Response(null, { status: phone.status })),
-    );
+  const check = makePageAlerts({
+    scheme: "app",
+    mayNotify: async () => phone.allowed,
+    offer: async () => phone.answer,
+    subscribe: async (...args) => {
+      asked.push(args);
+      if (phone.failure !== null) throw phone.failure;
+    },
   });
-  const open = (
-    tried = new Set<string>(),
-    pages: Parameters<typeof subscribeToPageAlerts>[0] = [page],
-  ) =>
-    subscribeToPageAlerts(pages, device, tried).pipe(
-      Effect.provideService(HttpClient.HttpClient, client),
-    );
-  return { open, phone, posts };
+  return { asked, check, phone };
 }
 
-it.effect("sends a subscription once, and again only when it changes", () =>
+it.effect("asks nothing without permission or an offer, and does once allowed", () =>
   Effect.gen(function* () {
-    const { open, phone, posts } = setup();
-    yield* open();
-    expect(posts).toEqual(["https://tools.example.com"]);
-    yield* open();
-    expect(posts).toHaveLength(1);
-    phone.endpoint = "https://push.example.com/2";
-    yield* open();
-    expect(posts).toHaveLength(2);
-  }),
-);
-
-it.effect("tries a refused subscription again at the next start, not before", () =>
-  Effect.gen(function* () {
-    const { open, phone, posts } = setup();
-    const run = new Set<string>();
-    phone.status = 502;
-    yield* open(run);
-    yield* open(run);
-    expect(posts).toHaveLength(1);
-    phone.status = 201;
-    yield* open();
-    expect(posts).toHaveLength(2);
-  }),
-);
-
-it.effect("sends nothing without permission or an offer, and does once allowed", () =>
-  Effect.gen(function* () {
-    const { open, phone, posts } = setup();
-    const run = new Set<string>();
+    const { asked, check, phone } = setup();
     const { alerts: _, ...plain } = page;
-    yield* open(run, [plain]);
+    yield* check([plain], "online");
     phone.allowed = false;
-    yield* open(run);
-    expect(posts).toHaveLength(0);
+    yield* check(pages, "online");
+    expect(asked).toHaveLength(0);
     phone.allowed = true;
-    yield* open(run);
-    expect(posts).toHaveLength(1);
+    yield* check(pages, "online");
+    expect(asked).toHaveLength(1);
+  }),
+);
+
+it.effect("checks a kept subscription again after some minutes, with the phones it hears of", () =>
+  Effect.gen(function* () {
+    const { asked, check, phone } = setup();
+    yield* check(pages, "online");
+    yield* check(pages, "online");
+    expect(asked.map(([, , phones]) => phones)).toEqual([["aa"]]);
+    phone.answer = `{"publicKey":"k"}`;
+    yield* TestClock.adjust("5 minutes");
+    yield* check(pages, "online");
+    expect(asked.map(([, , phones]) => phones)).toEqual([["aa"], null]);
+  }),
+);
+
+it.effect("tries a failure again after a minute, or at once when the connection returns", () =>
+  Effect.gen(function* () {
+    const { asked, check, phone } = setup();
+    phone.failure = { code: "ERR_PAGE_ALERTS" };
+    yield* check(pages, "online");
+    yield* check(pages, "online");
+    expect(asked).toHaveLength(1);
+    yield* TestClock.adjust("1 minute");
+    yield* check(pages, "online");
+    expect(asked).toHaveLength(2);
+    yield* check(pages, "offline");
+    expect(asked).toHaveLength(2);
+    phone.failure = null;
+    yield* check(pages, "online");
+    expect(asked).toHaveLength(3);
+  }),
+);
+
+it.effect("does not try again what will never work", () =>
+  Effect.gen(function* () {
+    const { asked, check, phone } = setup();
+    phone.failure = { code: "ERR_PAGE_ALERTS_FINAL" };
+    yield* check(pages, "online");
+    yield* check(pages, "offline");
+    yield* TestClock.adjust("1 day");
+    yield* check(pages, "online");
+    expect(asked).toHaveLength(1);
+  }),
+);
+
+it.effect("links an alert to its own origin, not to another page that took over the id", () =>
+  Effect.gen(function* () {
+    const { asked, check } = setup();
+    yield* check(pages, "online");
+    const [address, , , link] = asked[0]!;
+    expect(address).toBe("https://tools.example.com/api/alerts");
+    const at = `${new URL(link).searchParams.get("at")}secret`;
+    expect(pagePlace(page, at)).toBe("https://tools.example.com/alerts#secret");
+    const other = { ...page, url: "https://other.example.com/mail" };
+    expect(pagePlace(other, at)).toBe(other.url);
   }),
 );
