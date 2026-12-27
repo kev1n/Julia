@@ -25,6 +25,8 @@ import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { textDirection } from "../../textDirection";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { RowWithTickets } from "../tickets/RowWithTickets";
+import { TicketText } from "../tickets/TicketText";
 import { ACCENT_TEXT } from "./accent";
 import { removeFromCrew } from "./captainActions";
 import { askText, useCaptainOfChat } from "./captainsState";
@@ -49,7 +51,7 @@ function useMemberLine(member: CrewMember): { readonly text: string; readonly as
   };
 }
 
-function CrewRow({ member }: { member: CrewMember }) {
+function CrewRow({ member, panel }: { member: CrewMember; panel: ScopedThreadRef }) {
   const gt = useGT();
   const navigate = useNavigate();
   const { thread, job } = member;
@@ -77,18 +79,19 @@ function CrewRow({ member }: { member: CrewMember }) {
     })();
   return (
     <li className="list-none">
-      <button
-        type="button"
+      <RowWithTickets
+        label={[thread.title, line.text].join(" ")}
+        place={{ environmentId: thread.environmentId, panel }}
         onClick={open}
         onContextMenu={(event) => {
           event.preventDefault();
           showMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
         }}
-        className="flex w-full min-w-0 cursor-pointer flex-col rounded-lg px-2.5 py-2 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+        className="flex flex-col rounded-lg px-2.5 py-2"
       >
         <span className="flex w-full min-w-0 items-center gap-2 text-sm">
           <span className="min-w-0 flex-1 truncate font-medium" dir={textDirection(thread.title)}>
-            {thread.title}
+            <TicketText text={thread.title} />
           </span>
           {pullRequest ? (
             <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground tabular-nums">
@@ -124,11 +127,11 @@ function CrewRow({ member }: { member: CrewMember }) {
               className={cn("min-w-0 flex-1 truncate", line.asks && ACCENT_TEXT)}
               dir={textDirection(line.text)}
             >
-              {line.text}
+              <TicketText text={line.text} />
             </span>
           ) : null}
         </span>
-      </button>
+      </RowWithTickets>
     </li>
   );
 }
@@ -184,7 +187,7 @@ export function CrewPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
               {folded.has(group) ? null : (
                 <ul className="flex flex-col gap-px">
                   {members.map((member) => (
-                    <CrewRow key={member.key} member={member} />
+                    <CrewRow key={member.key} member={member} panel={threadRef} />
                   ))}
                 </ul>
               )}

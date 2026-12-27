@@ -6,6 +6,7 @@ import {
 } from "../lib/pullRequestNavigation";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { useOpenTicket } from "../fork/tickets/ticketService";
 import { useOpenPageLink } from "../fork/pages/useOpenPageLink";
 import { useProjects, useThreadShell } from "../state/entities";
 import { tryOpenWebLink } from "../lib/openExternalUrl";
@@ -38,6 +39,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
     reportFailure: false,
     reportDefect: false,
   });
+  const openTicket = useOpenTicket({ replace });
   const readTrackerConnections = useAtomQueryRunner(issueTrackerEnvironment.connections, {
     reportFailure: false,
     reportDefect: false,
@@ -50,8 +52,13 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
       serverConfigs.has(environmentId),
     );
     if (!destination) {
-      if (openPageLink(url)) return true;
       // An issue link from the same text opens the issue; anything else leaves for the browser.
+      const from = {
+        environmentId: context?.environmentId ?? null,
+        projectId: context?.projectId,
+      };
+      if (await openTicket(url, from, isLatestPress)) return true;
+      if (!isLatestPress()) return true;
       const environmentId = context && EnvironmentId.make(context.environmentId);
       const issuesEnabled =
         environmentId !== null &&
@@ -71,7 +78,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
               trackers: connections?._tag === "Success" ? connections.value : undefined,
             })
           : null;
-      if (!issue || !environmentId) return tryOpenWebLink(url, "pull-request");
+      if (!issue || !environmentId) return openPageLink(url) || tryOpenWebLink(url, "pull-request");
       const candidate = pullRequestCandidateForIssueLink(url, issue.ref);
       if (candidate) {
         const preview = await readPreview({ environmentId, input: candidate.target });

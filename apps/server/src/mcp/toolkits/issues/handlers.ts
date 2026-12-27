@@ -11,6 +11,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { calledByAgent, linksForAgent } from "../../../fork/tickets/issueCaller.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
@@ -58,7 +59,7 @@ function listThreadIssues(
 
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
-  const issues = yield* IssueService.IssueService;
+  const issues = calledByAgent(yield* IssueService.IssueService);
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
 
   /** The caller's own thread, read when a tool defaults to it. */
@@ -314,7 +315,10 @@ const make = Effect.gen(function* () {
       }),
     ),
     list_thread_issues: McpToolAccess.reads((input) =>
-      requireThread(input.threadId).pipe(Effect.map(listThreadIssues)),
+      requireThread(input.threadId).pipe(
+        Effect.flatMap((thread) => linksForAgent(issues, thread.issues ?? [])),
+        Effect.map((links) => listThreadIssues({ issues: links })),
+      ),
     ),
   } satisfies McpToolAccess.Handlers<typeof IssuesToolkit.tools>;
 });

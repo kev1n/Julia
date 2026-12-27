@@ -162,6 +162,8 @@ import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
 import { useOpenIssueLink } from "../lib/openIssueLink";
+import { withTickets } from "../fork/tickets/markdownTickets";
+import { ticketTarget, useTicketService } from "../fork/tickets/ticketService";
 import {
   preloadIssueDetailPanel,
   preloadPullRequestDetailPanel,
@@ -950,9 +952,10 @@ function useChatMarkdownState(
   const issueTrackers =
     useEnvironmentQuery(
       hasStandaloneIssueLink && environmentId !== null
-        ? issueTrackerEnvironment.connections({ environmentId, input: {} })
+        ? issueTrackerEnvironment.mentions({ environmentId, input: {} })
         : null,
     ).data ?? undefined;
+  const ticketService = useTicketService(environmentId, hasStandaloneIssueLink);
   const [preferredEditor] = usePreferredEditor(availableEditors);
   const preferredEditorMenuLabel = openInEditorMenuLabel(preferredEditor, messages);
   const openInPreferredEditor = useOpenInPreferredEditor(environmentId, availableEditors, cwd);
@@ -998,6 +1001,8 @@ function useChatMarkdownState(
   const startDeferredLinkOpen = () =>
     startDeferredChangeRequestLinkOpen(pullRequestPanelRef ?? threadRef);
   const openIssueLink = useOpenIssueLink(threadRef, pullRequestPanelRef);
+  // Fork: a ticket can be read on another machine than the thread's.
+  const openOnMachine = useOpenIssueLink(undefined, pullRequestPanelRef ?? threadRef);
   const openDeferredMarkdownLink = useOpenLink(threadRef);
   const openPageLink = useOpenPageLink();
   const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
@@ -1390,6 +1395,8 @@ function useChatMarkdownState(
     openChangeRequestLink,
     startDeferredLinkOpen,
     openIssueLink,
+    openOnMachine,
+    ticketService,
     openPageLink,
     openDeferredMarkdownLink,
     openExternalLink,
@@ -1618,6 +1625,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
       openChangeRequestLink,
       startDeferredLinkOpen,
       openIssueLink,
+      openOnMachine,
+      ticketService,
       openPageLink,
       openDeferredMarkdownLink,
       linkTargetPreference,
@@ -1718,8 +1727,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
             projectId: threadRef ? readThreadShell(threadRef)?.projectId : undefined,
           })
         : null;
+      const ticket = href ? ticketTarget(href, ticketService, projects) : null;
       const issueTarget =
-        issuesEnabled && environmentId !== null && href
+        ticket === null && issuesEnabled && environmentId !== null && href
           ? resolveIssueLinkTarget({
               url: href,
               projects: issueProjects,
@@ -1727,9 +1737,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
             })
           : null;
       const issuePreviewTarget =
-        issueTarget === null || environmentId === null
+        ticket ??
+        (issueTarget === null || environmentId === null
           ? null
-          : { environmentId, input: issueTarget.ref };
+          : { environmentId, input: issueTarget.ref });
       const isSameDocumentLink = href?.startsWith("#") ?? false;
       const onClick = props.onClick;
       const onPointerEnter = props.onPointerEnter;
@@ -1809,6 +1820,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
             }
             if (
               !href ||
+              (ticket !== null &&
+                openOnMachine(event, href, ticket.environmentId, ticketService?.trackers)) ||
               openChangeRequestLink(event, href, undefined, environmentId ?? undefined) ||
               openIssueLink(event, href, environmentId ?? undefined, issueTrackers)
             ) {
@@ -1881,7 +1894,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
               canOpenInPreview,
               threadLinkAction,
               position: { x: event.clientX, y: event.clientY },
-              showContextMenu: (items, position) => api.contextMenu.show(items, position, source),
+              showContextMenu: (items, position) =>
+                api.contextMenu.show(
+                  ticket === null ? items : items.filter(({ id }) => id === "copy-link"),
+                  position,
+                  source,
+                ),
               openInPreview: async (target) => {
                 const result = await openExternalLinkInPreview(target);
                 if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -2609,7 +2627,7 @@ function ChatMarkdown({
   const bindMarkdownRef = (node: HTMLElement | null) => {
     markdownRef.current = node;
   };
-  const markdown = parseOptions(extensions, {
+  const markdown = parseOptions(withTickets(extensions, componentState.ticketService), {
     math: componentState.mathEnabled,
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,

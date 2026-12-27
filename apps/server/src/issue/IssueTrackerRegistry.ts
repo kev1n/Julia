@@ -22,8 +22,21 @@ export class IssueTrackerRegistry extends Context.Service<
     /** The trackers a user connects with a credential of their own, in registration order. */
     readonly standalone: Effect.Effect<ReadonlyArray<StandaloneIssueTrackerApi>>;
     readonly standaloneKinds: ReadonlyArray<IssueTrackerKind>;
+    readonly credentialChanges: CredentialChanges;
   }
 >()("t3/issue/IssueTrackerRegistry") {}
+
+/** Fork: how often a tracker's credential changed. Reads made with an earlier one are kept apart. */
+export interface CredentialChanges {
+  readonly count: (kind: IssueTrackerKind) => number;
+  readonly note: (kind: IssueTrackerKind) => void;
+}
+
+const makeCredentialChanges = (): CredentialChanges => {
+  const counts = new Map<IssueTrackerKind, number>();
+  const count = (kind: IssueTrackerKind) => counts.get(kind) ?? 0;
+  return { count, note: (kind) => void counts.set(kind, count(kind) + 1) };
+};
 
 /** Exported for tests, which stand a registry up from trackers they supply themselves. */
 export function fromTrackers(
@@ -34,6 +47,7 @@ export function fromTrackers(
     get: (kind) => Effect.succeed(byKind.get(kind) ?? null),
     standalone: Effect.succeed(trackers.filter(isStandaloneIssueTracker)),
     standaloneKinds: trackers.filter(isStandaloneIssueTracker).map((tracker) => tracker.kind),
+    credentialChanges: makeCredentialChanges(),
   };
 }
 
@@ -41,6 +55,7 @@ export function fromTrackers(
 const STANDALONE_TRACKERS = new Map([
   [IssueTrackerKind.make("linear"), () => import("@t3tools/issue-tracker-linear/server/driver")],
   [IssueTrackerKind.make("jira"), () => import("@t3tools/issue-tracker-jira/server/driver")],
+  [IssueTrackerKind.make("tickets"), () => import("@t3tools/issue-tracker-tickets/server/driver")],
 ]);
 
 const make = Effect.gen(function* () {
@@ -65,6 +80,7 @@ const make = Effect.gen(function* () {
     ),
     standalone: Effect.forEach(standaloneKinds, (kind) => Cache.get(trackers, kind)),
     standaloneKinds,
+    credentialChanges: makeCredentialChanges(),
   });
 });
 

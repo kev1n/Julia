@@ -15,6 +15,7 @@ export const IssueGlyph = { issue: CircleDotIcon } as const;
 const STANDALONE_TRACKERS: Partial<Record<string, { providerName: string; Icon: Icon }>> = {
   linear: { providerName: "Linear", Icon: LinearIcon },
   jira: { providerName: "Jira", Icon: JiraIcon },
+  tickets: { providerName: "Tickets", Icon: TicketIcon },
 };
 
 /** A git host's tracker wears the host's own icon and name; a standalone tracker wears its kind. */
@@ -31,7 +32,15 @@ export function issueTrackerPresentation(tracker: IssueTrackerKind | string) {
  * draft's grey, because work that stopped must not look like work that finished. The tracker's own state name is the label,
  * so a workflow tracker's "In Review" reads as itself.
  */
-export function issueStatePresentation(state: IssueState) {
+export function issueStatePresentation(state: IssueState, tracker: string) {
+  const presentation = categoryPresentation(state);
+  // Fork: the user's own tickets say their state in words, without a colour for it.
+  return tracker === "tickets"
+    ? { ...presentation, toneClassName: "text-muted-foreground" }
+    : presentation;
+}
+
+function categoryPresentation(state: IssueState) {
   if (state.category === "open") {
     return {
       ...PULL_REQUEST_STATE_PRESENTATION.open,
@@ -53,8 +62,16 @@ export function issueStatePresentation(state: IssueState) {
   };
 }
 
-export function IssueStateGlyph({ state, className }: { state: IssueState; className?: string }) {
-  const presentation = issueStatePresentation(state);
+export function IssueStateGlyph({
+  state,
+  tracker,
+  className,
+}: {
+  state: IssueState;
+  tracker: string;
+  className?: string;
+}) {
+  const presentation = issueStatePresentation(state, tracker);
   return (
     <Tooltip>
       {/* The list row is itself a button, so the trigger stays a span. */}

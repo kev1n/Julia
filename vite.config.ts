@@ -895,6 +895,7 @@ export default defineConfig({
       {
         // ESNext types allow APIs absent from Hermes; restrict shared client code, exempting Node tests.
         files: [
+          "packages/issue-tracker-tickets/src/shared/**",
           "apps/mobile/src/**",
           "packages/client-runtime/src/**",
           "packages/contracts/src/**",

@@ -21,6 +21,14 @@ describe("nativePullRequestMarkdown", () => {
     expect(nativePullRequestMarkdown(text, github, false).markdown).toBe(text);
   });
 
+  it("links inline code that is a reference and nothing else, where it is told how", () => {
+    const url = (code: string) => (code === "ABC-1" ? "https://desk.test/tickets/ABC-1" : null);
+    expect(
+      nativePullRequestMarkdown("`ABC-1`, `use ABC-1`, [`ABC-1`](x)", () => [], false, url)
+        .markdown,
+    ).toBe("[`ABC-1`](https://desk.test/tickets/ABC-1), `use ABC-1`, [`ABC-1`](x)");
+  });
+
   it("does not nest links inside HTML anchors or code", () => {
     const text = 'See <a href="https://example.com">#12</a> and <code>#13</code>, then #14.';
     expect(nativePullRequestMarkdown(text, github, false).markdown).toBe(

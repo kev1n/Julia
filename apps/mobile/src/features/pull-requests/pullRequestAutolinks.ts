@@ -40,6 +40,8 @@ export function nativePullRequestMarkdown(
   markdown: string,
   autolinks: ReferenceAutolinker | null,
   githubEmoji: boolean,
+  /** Fork: where inline code leads that is a reference and nothing else. */
+  codeUrl?: (code: string) => string | null,
 ): { readonly markdown: string; readonly sourceOffset: (offset: number) => number } {
   const [bom, source] = splitLeadingBom(markdown);
   const unchanged = { markdown: source, sourceOffset: (offset: number) => bom.length + offset };
@@ -51,6 +53,14 @@ export function nativePullRequestMarkdown(
     const labelled = source[node.position?.start.offset ?? -1] === "[";
     if (node.type === "link" && labelled && !inLink) {
       node.children?.forEach((child) => visit(child, true));
+      return;
+    }
+    if (node.type === "inlineCode" && codeUrl && !inLink && node.position) {
+      const start = node.position.start.offset ?? 0;
+      const end = node.position.end.offset ?? 0;
+      const code = source.slice(start, end);
+      const url = codeUrl(code.replace(/^`+ ?| ?`+$/g, ""));
+      if (url !== null) edits.push({ start, end, value: `[${code}](${url})` });
       return;
     }
     if (UNLINKED_TYPES.has(node.type)) return;

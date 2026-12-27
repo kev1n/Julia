@@ -7,6 +7,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
 import type { MobileThemeVariables } from "../../lib/mobileTheme";
+import { TicketText } from "../tickets/tickets";
 import { CaptainPortrait } from "./CaptainPortrait";
 
 const PORTRAIT_SIZE = 30;
@@ -78,7 +79,7 @@ export function Said(props: {
 
 export const SaidWords = (props: { readonly text: string }) => (
   <Text selectable className="text-base text-foreground">
-    {props.text}
+    <TicketText text={props.text} />
   </Text>
 );
 
@@ -99,7 +100,7 @@ export function Exchange(props: {
       <View className="items-end">
         <View className="max-w-[85%] rounded-[20px] bg-primary px-3.5 py-2.5">
           <Text selectable className="text-base text-primary-foreground">
-            {props.answer}
+            <TicketText text={props.answer} />
           </Text>
         </View>
       </View>

@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AskBox } from "@t3tools/client-runtime/state/ask-drafts";
 import type { AskOption } from "@t3tools/client-runtime/state/ask-options";
 import type { Ask } from "@t3tools/client-runtime/state/asks";
+import { mayBeTicketUrl } from "@t3tools/client-runtime/ticket-links";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import { T, useGT } from "gt-react-native";
@@ -23,8 +24,8 @@ import { useOpenLinkedThread } from "../../features/threads/useOpenLinkedThread"
 import { cn } from "../../lib/cn";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
-import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useOpenPageLink } from "../pages/useOpenPageLink";
+import { useOpenLinkHere } from "../tickets/tickets";
 import { askAnswers } from "./answerAsk";
 import { Said, SaidWords, useReplyColor } from "./Texts";
 
@@ -47,7 +48,7 @@ export function QuietButton(props: {
 
 function More({ text, link }: { readonly text: string; readonly link: Ask["moreLink"] }) {
   const styles = useMarkdownPreviewStyles();
-  const openLink = useOpenPullRequest();
+  const openLink = useOpenLinkHere();
   const openPageLink = useOpenPageLink();
   return (
     <View className="gap-2">
@@ -62,7 +63,8 @@ function More({ text, link }: { readonly text: string; readonly link: Ask["moreL
           accessibilityRole="link"
           hitSlop={8}
           onPress={() => {
-            if (!openPageLink(link.url)) void tryOpenWebLink(link.url);
+            if (mayBeTicketUrl(link.url)) void openLink(link.url);
+            else if (!openPageLink(link.url)) void tryOpenWebLink(link.url);
           }}
           className="self-start active:opacity-70"
         >
