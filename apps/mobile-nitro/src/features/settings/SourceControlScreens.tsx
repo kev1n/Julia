@@ -851,6 +851,7 @@ export function IssueTrackerScreen() {
   const usable = tracker.connected && tracker.account !== null;
   const canAddAccount =
     params.accountId === undefined &&
+    tracker.singleAccount !== true &&
     (tracker.connected ||
       (query.data?.accounts ?? []).some((account) => account.tracker === tracker.tracker)) &&
     environment.serverConfig.environment.capabilities.issueTrackerAccounts === true;

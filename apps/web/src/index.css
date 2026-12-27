@@ -2362,6 +2362,11 @@ code {
   color: var(--info-foreground);
 }
 
+/* Fork: a ticket's key in inline code is a link, and looks like one. */
+html .chat-markdown a[data-pull-request-autolink] > code {
+  color: inherit;
+}
+
 .chat-markdown
   a:not(
     .chat-markdown-file-link,

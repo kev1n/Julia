@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
+import { hasWebPage } from "@t3tools/client-runtime/ticket-links";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import {
   issueAssigneeHeld,
@@ -520,7 +521,7 @@ export function IssueDetailPanel({
   }, [scrollKey]);
 
   if (detail === null) {
-    const hostUrl = url ?? listEntry?.url;
+    const hostUrl = hasWebPage(reference.tracker) ? (url ?? listEntry?.url) : undefined;
     if (detailQuery.error !== null && !detailQuery.isPending) {
       return (
         <PullRequestsUnavailableState
@@ -573,7 +574,7 @@ export function IssueDetailPanel({
   const canReact = access.react;
   const otherStates = access.states;
   const tracker = issueTrackerPresentation(detail.tracker);
-  const currentState = issueStatePresentation(detail.state);
+  const currentState = issueStatePresentation(detail.state, detail.tracker);
 
   const host = reference.host === undefined ? {} : { host: reference.host };
   const openEventSource = (source: IssueEventReference) => {
@@ -687,7 +688,7 @@ export function IssueDetailPanel({
         </MenuTrigger>
         <MenuPopup align="end">
           {otherStates.map((state) => {
-            const presentation = issueStatePresentation(state);
+            const presentation = issueStatePresentation(state, detail.tracker);
             return (
               <MenuItem key={state.name} onClick={() => void moveTo(state.name)}>
                 <presentation.Icon
@@ -732,18 +733,22 @@ export function IssueDetailPanel({
             <span className="min-w-0 truncate font-medium text-muted-foreground">
               {detail.scope}
             </span>
-            <InlineButton
-              className={cn("shrink-0 font-medium", currentState.toneClassName)}
-              aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
-              render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
-              onClick={(event) => {
-                event.preventDefault();
-                void openLink(detail.url, { event }).catch(console.error);
-              }}
-            >
-              {detail.displayKey}
-              <ExternalLinkIcon aria-hidden className="size-2.5" />
-            </InlineButton>
+            {hasWebPage(detail.tracker) ? (
+              <InlineButton
+                className={cn("shrink-0 font-medium", currentState.toneClassName)}
+                aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
+                render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
+                onClick={(event) => {
+                  event.preventDefault();
+                  void openLink(detail.url, { event }).catch(console.error);
+                }}
+              >
+                {detail.displayKey}
+                <ExternalLinkIcon aria-hidden className="size-2.5" />
+              </InlineButton>
+            ) : (
+              <span className="shrink-0 font-medium">{detail.displayKey}</span>
+            )}
             <span className="flex-1" />
             {stateControl}
             <IssueThreadLinks
@@ -1048,7 +1053,7 @@ export function IssueDetailPanel({
                           {gt`Internal note`}
                         </Badge>
                       ) : null}
-                      {item.comment.url ? (
+                      {item.comment.url && hasWebPage(detail.tracker) ? (
                         <InlineButton
                           tone="muted"
                           render={

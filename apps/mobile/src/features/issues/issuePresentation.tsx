@@ -20,12 +20,22 @@ import { issueTarget, type IssueParams } from "./issueParams";
 
 // Open and completed wear the pull request colors for open and merged; closed any other way
 // than completed is grey, because work that stopped must not look like work that finished.
-export function issueStatus(state: IssueState): {
+export function issueStatus(state: IssueState, tracker: string): IssueStatus {
+  const status = categoryStatus(state);
+  // Fork: the user's own tickets say their state in words, without a colour for it.
+  return tracker === "tickets"
+    ? { ...status, tint: "accent-icon-muted", text: "text-foreground-muted" }
+    : status;
+}
+
+interface IssueStatus {
   readonly label: string;
   readonly icon: AppSymbolName;
   readonly tint: string;
   readonly text: string;
-} {
+}
+
+function categoryStatus(state: IssueState): IssueStatus {
   const label = state.name;
   if (state.category === "open")
     return {

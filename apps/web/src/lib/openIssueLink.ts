@@ -8,7 +8,7 @@ import type { MouseEvent } from "react";
 import { readIssueListPreferences } from "../components/issue/issueListPreferences";
 import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readProjects } from "../state/entities";
+import { readProjects, readThreadShell } from "../state/entities";
 import { environmentServerConfigsAtom } from "../state/server";
 
 /**
@@ -45,6 +45,10 @@ export function useOpenIssueLink(
       url: targetUrl,
       projects: readProjects().filter((project) => project.environmentId === environmentId),
       trackers,
+      preferredProjectId:
+        resolvedPanelRef.environmentId === environmentId
+          ? readThreadShell(resolvedPanelRef)?.projectId
+          : undefined,
     });
     if (target === null) return false;
     event.preventDefault();
@@ -55,7 +59,7 @@ export function useOpenIssueLink(
       ...(target.ref.host === undefined ? {} : { host: target.ref.host }),
       scope: target.ref.scope,
       key: target.ref.key,
-      url: targetUrl,
+      url: target.url ?? targetUrl,
     };
     // A list page's panel is the Issues page's: the pull request list's own panel shows pull
     // requests only. Opening the tab here, not only through the URL, also brings back one that

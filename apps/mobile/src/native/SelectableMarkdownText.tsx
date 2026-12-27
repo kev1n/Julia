@@ -4,6 +4,7 @@ import { useGT } from "gt-react-native";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { AssistantCitationSheet } from "../components/AssistantCitationSheet";
+import { useTicketMarkdown } from "../fork/tickets/tickets";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types";
 
@@ -23,6 +24,7 @@ export type {
 } from "./SelectableMarkdownText.types";
 
 export function SelectableMarkdownText(props: SelectableMarkdownTextProps) {
+  const markdown = useTicketMarkdown(props.markdown);
   const [citation, setCitation] = useState<AssistantCitation | null>(null);
   const gt = useGT();
   const hasCitations = props.markdown.includes("t3-citation:");
@@ -37,6 +39,7 @@ export function SelectableMarkdownText(props: SelectableMarkdownTextProps) {
     <>
       <MobileEnrichedMarkdownText
         {...props}
+        markdown={markdown}
         textStyle={textStyle}
         onLinkPress={
           hasCitations

@@ -7,11 +7,13 @@ import { TimelineRowCtx } from "../../components/chat/timelineRowContext";
 import { useQuietThreadShellSelector } from "../../state/entities";
 import { textDirection } from "../../textDirection";
 import type { ChatMessage } from "../../types";
+import { RowWithTickets } from "../tickets/RowWithTickets";
+import { TicketText } from "../tickets/TicketText";
 import { CaptainPortrait } from "./CaptainPortrait";
 import { useCaptainOfSender } from "./captainsState";
 
 function CrewEventLine({ line }: { line: CrewReportLine }) {
-  const { onOpenThread } = use(TimelineRowCtx);
+  const { onOpenThread, threadRef } = use(TimelineRowCtx);
   const captain = useCaptainOfSender(line.thread);
   const liveTitle = useQuietThreadShellSelector(line.thread, (shell) => shell?.title ?? null);
   // Another captain speaks under its own name, a crew thread under its title.
@@ -20,10 +22,11 @@ function CrewEventLine({ line }: { line: CrewReportLine }) {
       ? captain.captain.name
       : (liveTitle ?? line.title);
   return (
-    <button
-      type="button"
+    <RowWithTickets
+      label={`${title} ${line.text}`}
+      place={{ environmentId: line.thread.environmentId, panel: threadRef ?? null }}
       onClick={() => onOpenThread(line.thread.threadId, line.thread.environmentId)}
-      className="flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-1 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+      className="flex h-7 items-center gap-2 rounded-md px-1 text-sm"
     >
       {captain ? (
         <CaptainPortrait face={captain.captain.face} className="size-5" />
@@ -37,12 +40,12 @@ function CrewEventLine({ line }: { line: CrewReportLine }) {
         className="min-w-0 flex-1 overflow-hidden mask-r-from-85% whitespace-nowrap text-muted-foreground"
         dir={textDirection(line.text)}
       >
-        {line.text}
+        <TicketText text={line.text} />
       </span>
       {line.more > 0 ? (
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">+{line.more}</span>
       ) : null}
-    </button>
+    </RowWithTickets>
   );
 }
 

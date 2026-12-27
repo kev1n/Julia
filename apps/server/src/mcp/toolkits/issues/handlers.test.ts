@@ -29,8 +29,13 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import type * as Tool from "effect/ai/Tool";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as TicketsDriver from "@t3tools/issue-tracker-tickets/server/driver";
+import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
+import { calledByUser } from "../../../fork/tickets/issueCaller.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as IssueTrackerRegistry from "../../../issue/IssueTrackerRegistry.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
@@ -155,6 +160,8 @@ interface HarnessOptions {
   readonly trackers?: ReadonlyArray<StandaloneIssueTrackerApi>;
   readonly binding?: IssueTrackerProjectBinding;
   readonly issueOverrides?: Partial<IssueService.IssueService["Service"]> | null;
+  /** What the calling agent runs on. */
+  readonly driver?: string;
 }
 
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: HarnessOptions = {}) {
@@ -322,6 +329,11 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
   const threadIssues = yield* ThreadIssueService.ThreadIssueService.pipe(
     Effect.provideContext(built),
   );
+  const issues = yield* IssueService.IssueService.pipe(Effect.provideContext(built));
+  const caller = (scope: McpInvocationContext.McpInvocationScope) =>
+    options.driver === undefined || scope.thread === undefined
+      ? scope
+      : { ...scope, thread: { ...scope.thread, driver: options.driver } };
   const call = <Name extends keyof typeof IssuesToolkit.tools>(
     name: Name,
     params: Parameters<typeof toolkit.handle<Name>>[1],
@@ -333,10 +345,13 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
       Effect.map(
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof IssuesToolkit.tools)[Name]>,
       ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
+      Effect.provideService(
+        McpInvocationContext.McpInvocationContext,
+        caller(invocation(capabilities)),
+      ),
       Effect.provideContext(built),
     );
-  return { links, call, threadIssues };
+  return { links, call, threadIssues, issues };
 });
 
 const LINEAR = IssueTrackerKind.make("linear");
@@ -637,4 +652,174 @@ describe("issue toolkit handlers", () => {
       ),
     );
   });
+});
+
+// Fork: the user's own ticket service, which hides ABC-2 from agents that do not run on Claude.
+describe("tickets read by agents", () => {
+  const ADDRESS = "http://127.0.0.1:4100";
+  const OLD_LINK = "https://old.example/ABC/issues/ABC-2";
+  const ticket = (key: string) => {
+    const {
+      tracker: _tracker,
+      host: _host,
+      scope: _scope,
+      projectId: _projectId,
+      projectTitle: _projectTitle,
+      writable: _writable,
+      capabilities: _capabilities,
+      ...shape
+    } = detail;
+    return { ...shape, key, displayKey: key, title: `Title of ${key}`, url: "ignored" };
+  };
+
+  const makeTickets = Effect.fn("makeTickets")(function* () {
+    const seen: Array<{ path: string; agent: string | undefined; thread: string | undefined }> = [];
+    const http = HttpClient.make((request) =>
+      Effect.sync(() => {
+        const path = new URL(request.url).pathname.replace("/api/tickets", "");
+        const agent = request.headers["x-julia-agent"];
+        seen.push({ path, agent, thread: request.headers["x-julia-thread"] });
+        const hidden = agent !== undefined && agent !== "claudeAgent";
+        const key = /^\/([A-Z]+-\d+)/.exec(path)?.[1];
+        const respond = () => {
+          if (path === "/about")
+            return Response.json({
+              account: "user",
+              workspace: "desk",
+              scope: { key: "ABC", name: "Desk" },
+              prefixes: ["ABC"],
+              linkPrefixes: ["https://old.example/ABC/issues/"],
+            });
+          if (key === "ABC-2" && hidden)
+            return Response.json({ error: "ABC-2 is private." }, { status: 403 });
+          if (path === "" && request.method === "POST")
+            return Response.json({ key: "ABC-3", displayKey: "ABC-3", url: "ignored" });
+          if (request.method !== "GET") return new Response(null, { status: 204 });
+          if (key !== undefined) return Response.json(ticket(key));
+          const items = [ticket("ABC-1"), ...(hidden ? [] : [ticket("ABC-2")])];
+          return Response.json({ items, nextCursor: null });
+        };
+        return HttpClientResponse.fromWeb(request, respond());
+      }),
+    );
+    const tracker = yield* TicketsDriver.make.pipe(
+      Effect.provideService(HttpClient.HttpClient, http),
+      Effect.provideService(
+        IssueTrackerHost.IssueTrackerHost,
+        IssueTrackerHost.IssueTrackerHost.of({
+          credentials: {
+            get: () => Effect.succeedSome({ token: "secret", fields: { address: ADDRESS } }),
+          },
+        }),
+      ),
+    );
+    return { seen, tracker };
+  });
+
+  const TICKETS = IssueTrackerKind.make("tickets");
+  const ref = { projectId: PROJECT_ID, tracker: TICKETS, host: "tickets", scope: "ABC" };
+  const setup = Effect.fn("setupTickets")(function* (driver?: string) {
+    const { seen, tracker } = yield* makeTickets();
+    const harness = yield* makeHarness({
+      trackers: [tracker],
+      binding: { tracker: TICKETS, scope: "ABC" },
+      issueOverrides: null,
+      issues: [
+        {
+          ...ref,
+          key: "ABC-2",
+          url: `${ADDRESS}/tickets/ABC-2`,
+          displayKey: "ABC-2",
+          title: "Title of ABC-2",
+          source: "manual",
+          linkedAt: project.createdAt,
+        },
+      ],
+      ...(driver === undefined ? {} : { driver }),
+    });
+    return { ...harness, seen, asUser: calledByUser(harness.issues) };
+  });
+
+  it.effect("never serves an agent the user's cached read", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { call, asUser, seen } = yield* setup("codex");
+        yield* asUser.detail({ ...ref, key: "ABC-2" });
+        yield* asUser.detail({ ...ref, key: "ABC-2" });
+        // The user's two reads share one request, which says it is the user's.
+        expect(seen).toEqual([{ path: "/ABC-2", agent: undefined, thread: undefined }]);
+
+        const refused = yield* call("read_issue", { key: "ABC-2" }).pipe(Effect.flip);
+        expect(refused).toMatchObject({ detail: "ABC-2 is private." });
+        expect(seen.at(-1)).toEqual({
+          path: "/ABC-2",
+          agent: "codex",
+          thread: `${ENVIRONMENT_ID}/${THREAD_ID}`,
+        });
+        // Nor does an agent's read answer the user, who sees what an agent wrote at once.
+        yield* call("comment_on_issue", { key: "ABC-1", body: "Done" });
+        const before = seen.length;
+        yield* call("read_issue", { key: "ABC-1" });
+        yield* asUser.detail({ ...ref, key: "ABC-1" });
+        expect(seen.slice(before).map(({ agent }) => agent)).toEqual(["codex", undefined]);
+      }),
+    ),
+  );
+
+  it.effect("names the agent on every call its tools cause", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { call, seen } = yield* setup("claudeAgent");
+        yield* call("list_issues", { query: "ABC" });
+        yield* call("read_issue", { url: OLD_LINK });
+        expect(yield* call("create_issue", { title: "New" })).toMatchObject({
+          url: `${ADDRESS}/tickets/ABC-3`,
+        });
+        yield* call("comment_on_issue", { key: "ABC-1", body: "Done" });
+        yield* call("set_issue_state", { key: "ABC-1", state: "Done" });
+        yield* call("link_issue", { url: `${ADDRESS}/tickets/ABC-1` });
+        yield* call("list_thread_issues", {});
+        expect(new Set(seen.map(({ path }) => path))).toEqual(
+          new Set([
+            "",
+            "/about",
+            "/ABC-1",
+            "/ABC-1/comments",
+            "/ABC-2",
+            "/ABC-2/summary",
+            "/ABC-1/summary",
+          ]),
+        );
+        expect(new Set(seen.map(({ agent, thread }) => `${agent} ${thread}`))).toEqual(
+          new Set([`claudeAgent ${ENVIRONMENT_ID}/${THREAD_ID}`]),
+        );
+      }),
+    ),
+  );
+
+  it.effect("keeps a title the user linked from an agent that may not read it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const titleFor = (driver?: string) =>
+          setup(driver).pipe(
+            Effect.flatMap(({ call }) => call("list_thread_issues", {})),
+            Effect.map(({ issues }) => issues[0]?.title),
+          );
+        expect(yield* titleFor("claudeAgent")).toBe("Title of ABC-2");
+        expect(yield* titleFor("codex")).toBe("ABC-2");
+        // An agent whose driver nobody knows is not taken for the user or for Claude.
+        expect(yield* titleFor()).toBe("ABC-2");
+      }),
+    ),
+  );
+
+  it.effect("takes a call nobody spoke for as an unknown agent's", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { issues, seen } = yield* setup();
+        yield* issues.detail({ ...ref, key: "ABC-2" }).pipe(Effect.flip);
+        expect(seen).toEqual([{ path: "/ABC-2", agent: "unknown", thread: "unknown" }]);
+      }),
+    ),
+  );
 });

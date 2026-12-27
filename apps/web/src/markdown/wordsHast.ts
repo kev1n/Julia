@@ -32,6 +32,8 @@ import {
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
 import { createHeadingIds, rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
+import type { Tickets } from "@t3tools/client-runtime/ticket-links";
+import { linkTicketCode, ticketAutolinks } from "../fork/tickets/markdownTickets";
 import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import { CLOSES_PARAGRAPH, hastSize, type HtmlBlock, htmlBlocks, TAG, VOID } from "./htmlBlocks";
@@ -64,6 +66,8 @@ export interface MarkdownExtensions {
   };
   /** An issue's body: root-relative media resolve on its host, with no other forge formatting. */
   readonly mediaPage?: { readonly provider: string; readonly url: string };
+  /** Fork: links the bare keys of the user's own tickets. */
+  readonly tickets?: Tickets;
   /** Expand GitHub `:alias:` emoji shortcodes in prose outside code. */
   readonly githubEmoji?: boolean;
   /**
@@ -996,8 +1000,9 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
     offset = index + path.length;
   }
   if (offset < value.length) parts.push({ type: "text", value: value.slice(offset) });
-  const autolinks = walk.options.extensions.changeRequest?.autolinks;
-  if (autolinks) {
+  const { changeRequest, tickets } = walk.options.extensions;
+  for (const autolinks of [changeRequest?.autolinks, tickets && ticketAutolinks(tickets)]) {
+    if (!autolinks) continue;
     parts = parts.flatMap((part) => {
       if (part.type !== "text") return [part];
       const found = autolinks(part.value);
@@ -1125,6 +1130,8 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       }
     } else if (tagName === "code" && !inLink) {
       props.dataInlineCode = "";
+      const { tickets } = walk.options.extensions;
+      if (tickets) children[index] = linkTicketCode(child, tickets);
     } else if (tagName === "ol" && walk.options.extensions.userMessage) {
       keepListNumbers(child, walk.source);
     } else if (tagName === "li") {

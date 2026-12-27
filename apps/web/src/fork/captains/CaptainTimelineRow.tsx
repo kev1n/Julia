@@ -11,6 +11,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/toolt
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
+import { TicketPlaceContext } from "../tickets/TicketText";
 import { ACCENT_MESSAGE } from "./accent";
 import { Exchange } from "./AskChat";
 import { CaptainPortrait } from "./CaptainPortrait";
@@ -23,7 +24,7 @@ const HOVER_ACTIONS_CLASS = "not-pointer-coarse:-mb-3";
 /** The user's own messages as solid bubbles; the row draws them as it did. Links keep to its text. */
 const OWN_MESSAGE_CLASS = cn(
   ACCENT_MESSAGE,
-  "[&_[data-user-message-bubble]_a]:text-message-foreground [&_[data-user-message-bubble]_a]:underline",
+  "[&_[data-user-message-bubble]_a]:text-message-foreground! [&_[data-user-message-bubble]_a]:underline!",
 );
 
 /**
@@ -174,13 +175,24 @@ function useTimelineCaptain(): Captain | null {
   return useCaptainRecordOfChat(use(TimelineRowCtx).threadRef);
 }
 
+function AnsweredAsk(props: ComponentProps<typeof Exchange>) {
+  const { threadRef } = use(TimelineRowCtx);
+  return (
+    <TicketPlaceContext
+      value={{ environmentId: threadRef?.environmentId ?? null, panel: threadRef ?? null }}
+    >
+      <Exchange {...props} />
+    </TicketPlaceContext>
+  );
+}
+
 function dressed(row: TimelineRow, captain: Captain, children: ReactNode): ReactNode {
   if (row.kind === "message" && row.message.role === "user") {
     const { attribution } = resolveUserMessagePresentation(row.message);
     if (attribution === "agent" || isCrewReport(row.message))
       return <CrewEvents message={row.message}>{children}</CrewEvents>;
     const answered = answeredAsk(row.message);
-    if (answered) return <Exchange by={captain} {...answered} />;
+    if (answered) return <AnsweredAsk by={captain} {...answered} />;
     if (!isByPerson(row.message) || attribution !== null) return children;
     return (
       <div className={cn(OWN_MESSAGE_CLASS, !row.groupedWithNext && HOVER_ACTIONS_CLASS)}>

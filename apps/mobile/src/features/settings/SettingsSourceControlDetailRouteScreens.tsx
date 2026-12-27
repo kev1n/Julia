@@ -186,6 +186,7 @@ export function SettingsIssueTrackerRouteScreen({
   const canAddAccount =
     tracker !== undefined &&
     route.params.accountId === undefined &&
+    tracker.singleAccount !== true &&
     (tracker.connected ||
       (query.data?.accounts ?? []).some((account) => account.tracker === tracker.tracker)) &&
     environment?.serverConfig.environment.capabilities.issueTrackerAccounts === true;

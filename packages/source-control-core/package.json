@@ -12,6 +12,7 @@
     "./server/pullRequestUtils": "./src/server/pullRequestUtils.ts",
     "./server/pullRequestChecks": "./src/server/pullRequestChecks.ts",
     "./server/IssueTracker": "./src/server/IssueTracker.ts",
+    "./server/IssueTrackerCaller": "./src/server/IssueTrackerCaller.ts",
     "./server/IssueTrackerHost": "./src/server/IssueTrackerHost.ts",
     "./server/PullRequestProvider": "./src/server/PullRequestProvider.ts",
     "./server/SourceControlHost": "./src/server/SourceControlHost.ts",

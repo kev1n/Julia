@@ -65,6 +65,7 @@ import {
 } from "../sourceControl/mergedListPage.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import { readShared } from "../fork/tickets/issueCaller.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
@@ -91,8 +92,14 @@ class DetailRead implements Equal.Equal {
 }
 
 /** One issue as one tracker account sees it; the host's credential is the server's own. */
-function detailCacheKey(project: ProjectTrackerBinding, key: string, brief: boolean): string {
-  return [project.tracker, project.host, project.accountId ?? "", project.scope, key]
+function detailCacheKey(
+  project: ProjectTrackerBinding,
+  key: string,
+  brief: boolean,
+  credentialChanges: IssueTrackerRegistry.CredentialChanges,
+): string {
+  const change = String(credentialChanges.count(project.tracker));
+  return [change, project.tracker, project.host, project.accountId ?? "", project.scope, key]
     .map((part) => part.toLowerCase())
     .concat(brief ? "brief" : [])
     .join(" ");
@@ -142,15 +149,20 @@ function resolveGitHostBindings(
   }));
 }
 
-function findStandaloneIssueUrl(trackers: ReadonlyArray<StandaloneIssueTrackerApi>, value: string) {
+const findStandaloneIssueUrl = Effect.fnUntraced(function* (
+  trackers: ReadonlyArray<StandaloneIssueTrackerApi>,
+  value: string,
+) {
   const url = parseUrl(value);
   if (url === null) return null;
   for (const api of trackers) {
-    const link = api.parseIssueUrl(url);
+    const link = api.resolveIssueUrl
+      ? yield* api.resolveIssueUrl(url).pipe(Effect.mapError(toIssueError("resolveUrl")))
+      : api.parseIssueUrl(url);
     if (link !== null) return { api, tracker: api.kind, link };
   }
   return null;
-}
+});
 
 /** Lower case, so a scope keeps its cursor whichever project's spelling is read. Clients group by the leading host. */
 function listCursorKey(project: ProjectTrackerBinding): string {
@@ -287,7 +299,10 @@ const make = Effect.gen(function* () {
       (brief) =>
         Cache.invalidate(
           details,
-          new DetailRead(detailCacheKey(project, key, brief), Effect.never),
+          new DetailRead(
+            detailCacheKey(project, key, brief, registry.credentialChanges),
+            Effect.never,
+          ),
         ),
       { discard: true },
     );
@@ -726,25 +741,28 @@ const make = Effect.gen(function* () {
         input.refresh === true ? invalidateDetail(project, input.key) : Effect.void,
       ),
       Effect.flatMap((project) => {
-        const read = (brief: boolean) =>
-          new DetailRead(
-            detailCacheKey(project, input.key, brief),
-            project.api
-              .getIssue({
-                cwd: project.project.workspaceRoot,
-                host: project.host,
-                scope: project.scope,
-                key: input.key,
-                brief,
-              })
-              .pipe(Effect.mapError(toIssueError("detail"))),
+        const brief = input.brief === true;
+        const getIssue = (brief: boolean) =>
+          project.api
+            .getIssue({
+              cwd: project.project.workspaceRoot,
+              host: project.host,
+              scope: project.scope,
+              key: input.key,
+              brief,
+            })
+            .pipe(Effect.mapError(toIssueError("detail")));
+        const cacheKey = (brief: boolean) =>
+          detailCacheKey(project, input.key, brief, registry.credentialChanges);
+        return readShared(project.tracker, getIssue(brief), (lookup) => {
+          const whole = new DetailRead(cacheKey(false), brief ? getIssue(false) : lookup);
+          // A whole detail already here serves a brief one too.
+          return (brief ? Cache.has(details, whole) : Effect.succeed(true)).pipe(
+            Effect.flatMap((useWhole) =>
+              Cache.get(details, useWhole ? whole : new DetailRead(cacheKey(true), lookup)),
+            ),
           );
-        const whole = read(false);
-        // A whole detail already here serves a brief one too.
-        return (input.brief === true ? Cache.has(details, whole) : Effect.succeed(true)).pipe(
-          Effect.flatMap((useWhole) => Cache.get(details, useWhole ? whole : read(true))),
-          Effect.map((issue) => toDetail(project, issue)),
-        );
+        }).pipe(Effect.map((issue) => toDetail(project, issue)));
       }),
     );
 
@@ -993,7 +1011,7 @@ const make = Effect.gen(function* () {
     function* (url, preferredProjectId) {
       const recognized = sourceControlDefinitions.parseIssueUrl(url);
       const standalone =
-        recognized === null ? findStandaloneIssueUrl(yield* registry.standalone, url) : null;
+        recognized === null ? yield* findStandaloneIssueUrl(yield* registry.standalone, url) : null;
       const gitHost = recognized ?? (standalone === null ? yield* parseOnProjectHost(url) : null);
       const parsed =
         gitHost === null

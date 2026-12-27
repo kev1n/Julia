@@ -630,6 +630,8 @@ export const StandaloneIssueTrackerDescriptor = Schema.Struct({
   host: TrimmedNonEmptyString,
   /** What the tracker calls its container, in the singular: "team" on Linear, "project" on Jira. */
   scopeNoun: TrimmedNonEmptyString,
+  /** Fork: a machine has one account of it, so no client offers another. */
+  singleAccount: Schema.optional(Schema.Boolean),
   credential: Schema.Struct({
     /** What the tracker calls the credential: "Personal API key", "API token". */
     label: TrimmedNonEmptyString,
@@ -700,6 +702,13 @@ export const IssueTrackerConnection = Schema.Struct({
   /** The workspace the credential reaches, as its issue URLs name it; links elsewhere are foreign. */
   workspace: Schema.optional(TrimmedNonEmptyString),
   scopes: Schema.Array(IssueTrackerScope),
+  /** Fork: what names an issue in a text beside its URL: a bare key's prefixes, and link starts. */
+  mentions: Schema.optional(
+    Schema.Struct({
+      prefixes: Schema.Array(TrimmedNonEmptyString),
+      linkPrefixes: Schema.Array(TrimmedNonEmptyString),
+    }),
+  ),
   /** What was saved for each of `credential.fields`, so a form can show and resend it. */
   fields: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });

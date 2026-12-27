@@ -27,6 +27,7 @@ import { useOpenLinkedThread } from "../../features/threads/useOpenLinkedThread"
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
+import { TicketPlaceContext } from "../tickets/tickets";
 import { AskBox } from "./AskBox";
 import { AskQuestion, useQuestionRoom } from "./AskQuestion";
 import { needText, outsideAsksAtom } from "./captainsState";
@@ -112,55 +113,63 @@ function CurrentNeed(props: {
   const [boxHeight, setBoxHeight] = useState(0);
   const room = useQuestionRoom(boxHeight);
   if (box === null) return null;
+  const place = ask.thread ?? ask.chat;
   return (
-    <View className="flex-1">
-      <ScreenScrollView
-        {...scrollProps}
-        className="flex-1"
-        contentInsetAdjustmentBehavior="automatic"
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
-        contentContainerStyle={{
-          flexGrow: 1,
-          justifyContent: "flex-end",
-          gap: 14,
-          paddingHorizontal: 16,
-          paddingVertical: 16,
-        }}
-      >
-        {props.errors}
-        <View className="grow" />
-        {queue.answered.map((answered) => (
-          <Exchange {...answered} key={answered.key} />
-        ))}
-        <View onLayout={onAskLayout}>
-          <AskQuestion
+    <TicketPlaceContext value={place}>
+      <View className="flex-1">
+        <ScreenScrollView
+          {...scrollProps}
+          className="flex-1"
+          contentInsetAdjustmentBehavior="automatic"
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+          contentContainerStyle={{
+            flexGrow: 1,
+            justifyContent: "flex-end",
+            gap: 14,
+            paddingHorizontal: 16,
+            paddingVertical: 16,
+          }}
+        >
+          {props.errors}
+          <View className="grow" />
+          {queue.answered.map((answered) => (
+            <TicketPlaceContext
+              key={answered.key}
+              value={{ environmentId: answered.environmentId }}
+            >
+              <Exchange {...answered} />
+            </TicketPlaceContext>
+          ))}
+          <View onLayout={onAskLayout}>
+            <AskQuestion
+              key={ask.askKey}
+              ask={ask}
+              box={box}
+              told={told}
+              onTell={() => setToldKey(ask.askKey)}
+              onToldLayout={onToldLayout}
+              room={isAnswerable(ask) ? room : undefined}
+              onPick={box.pick}
+              onSkip={queue.skip}
+              onDrop={queue.drop}
+              hasNext={queue.hasNext}
+            />
+          </View>
+        </ScreenScrollView>
+        {isAnswerable(ask) ? (
+          <AskBox
             key={ask.askKey}
             ask={ask}
             box={box}
-            told={told}
-            onTell={() => setToldKey(ask.askKey)}
-            onToldLayout={onToldLayout}
-            room={isAnswerable(ask) ? room : undefined}
-            onPick={box.pick}
-            onSkip={queue.skip}
-            onDrop={queue.drop}
-            hasNext={queue.hasNext}
+            autoFocus={keyboardOpen}
+            bottomInset={keyboardOpen ? 0 : bottomInset}
+            onHeightChange={setBoxHeight}
+            onPasteImages={(uris) => void pasteIntoChat(uris)}
           />
-        </View>
-      </ScreenScrollView>
-      {isAnswerable(ask) ? (
-        <AskBox
-          key={ask.askKey}
-          ask={ask}
-          box={box}
-          autoFocus={keyboardOpen}
-          bottomInset={keyboardOpen ? 0 : bottomInset}
-          onHeightChange={setBoxHeight}
-          onPasteImages={(uris) => void pasteIntoChat(uris)}
-        />
-      ) : null}
-    </View>
+        ) : null}
+      </View>
+    </TicketPlaceContext>
   );
 }
 

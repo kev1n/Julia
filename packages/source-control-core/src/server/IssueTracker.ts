@@ -21,6 +21,7 @@ import {
   type IssueReactionContent,
   type IssueSummary,
   type IssueTemplateList,
+  type IssueTrackerConnection,
   type IssueTrackerKind,
   type IssueTrackerScope,
   type IssueViewerPermissions,
@@ -237,6 +238,10 @@ export interface StandaloneIssueTrackerApi extends IssueTrackerApi {
   readonly standalone: StandaloneIssueTrackerDescriptor;
   /** Retains the workspace identity so canonical URLs can disambiguate repeated scope keys. */
   readonly parseIssueUrl: (url: URL) => (IssueLink & { readonly workspace: string }) | null;
+  /** Fork: for a tracker that knows only from its saved credential which links are its own. */
+  readonly resolveIssueUrl?: (
+    url: URL,
+  ) => Effect.Effect<(IssueLink & { readonly workspace: string }) | null, IssueTrackerError>;
   /**
    * Who a credential signs in as and which scopes it reaches, asked of the tracker itself. Run on
    * a credential before it is stored, and on the stored one to report connection status.
@@ -247,6 +252,7 @@ export interface StandaloneIssueTrackerApi extends IssueTrackerApi {
       /** What the tracker's issue URLs name the credential's workspace by, where they name one. */
       readonly workspace?: string | undefined;
       readonly scopes: ReadonlyArray<IssueTrackerScope>;
+      readonly mentions?: IssueTrackerConnection["mentions"];
     },
     IssueTrackerError
   >;

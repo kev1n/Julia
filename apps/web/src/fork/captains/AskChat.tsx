@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type Ref,
+  use,
   useImperativeHandle,
   useRef,
   useState,
@@ -29,7 +30,9 @@ import { isEditableFocused } from "../../lib/editableFocus";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { PULL_REQUESTS_PANEL_REF } from "../../rightPanelStore";
 import { useOpenPageLink } from "../pages/useOpenPageLink";
+import { TicketPlaceContext, TicketText, useOpenTicketLink } from "../tickets/TicketText";
 import { ACCENT_FILL, ACCENT_TEXT } from "./accent";
 import { askAnswers } from "./answerAsk";
 import { CaptainPortrait } from "./CaptainPortrait";
@@ -61,7 +64,7 @@ export function Said({ by, children }: { by: Speaker; children: ReactNode }) {
 export function Words({ text }: { text: string }) {
   return (
     <span className="block whitespace-pre-wrap wrap-anywhere" dir={textDirection(text)}>
-      {text}
+      <TicketText text={text} />
     </span>
   );
 }
@@ -152,6 +155,8 @@ export function AskQuestion(props: {
   const [told, setTold] = useState(false);
   const openPageLink = useOpenPageLink();
   const navigate = useNavigate();
+  const openTicketLink = useOpenTicketLink(moreLink?.url ?? "");
+  const { environmentId } = use(TicketPlaceContext);
   return (
     <div className="flex flex-col gap-4" data-testid="ask">
       <Said by={ask.by}>
@@ -160,13 +165,19 @@ export function AskQuestion(props: {
       {told ? (
         <div ref={startAtTop}>
           <Said by={ask.by}>
-            <ChatMarkdown text={ask.more} cwd={undefined} className="text-sm" />
+            <ChatMarkdown
+              text={ask.more}
+              cwd={undefined}
+              className="text-sm"
+              environmentId={environmentId ?? undefined}
+              pullRequestPanelRef={PULL_REQUESTS_PANEL_REF}
+            />
             {moreLink ? (
               <a
                 href={moreLink.url}
                 target="_blank"
                 rel="noreferrer"
-                onClick={(event) => openPageLink(event, moreLink.url)}
+                onClick={(event) => openTicketLink(event) || openPageLink(event, moreLink.url)}
                 className="mt-2 inline-block text-xs text-muted-foreground underline hover:text-foreground"
               >
                 {moreLink.label}

@@ -35,7 +35,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
     : props.sidebar
       ? "text-drawer-foreground-muted"
       : "text-foreground-muted";
-  const status = issueStatus(item.state);
+  const status = issueStatus(item.state, item.tracker);
   return (
     <View style={props.sidebar ? THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
       <Pressable

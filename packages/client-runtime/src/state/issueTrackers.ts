@@ -12,6 +12,7 @@ import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -36,8 +37,21 @@ export function createIssueTrackerEnvironmentAtoms<R, E>(
     label: "environment-data:issue-trackers:connections",
     tag: WS_METHODS.issueTrackersList,
   });
-  const refresh = (environmentId: Parameters<typeof connections>[0]["environmentId"]) =>
-    connections({ environmentId, input: {} });
+  // Fork: the same, for texts that may name a ticket. They mount all the time, and reading the
+  // connections asks every tracker.
+  const mentions = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:issue-trackers:mentions",
+    tag: WS_METHODS.issueTrackersList,
+    staleTimeMs: 120_000,
+  });
+  const refreshAll = (
+    environmentId: Parameters<typeof connections>[0]["environmentId"],
+    registry: AtomRegistry.AtomRegistry,
+  ) =>
+    Effect.sync(() => {
+      registry.refresh(connections({ environmentId, input: {} }));
+      registry.refresh(mentions({ environmentId, input: {} }));
+    });
   // Connect, disconnect and bind all edit one environment's tracker state; serialized so a
   // disconnect cannot race the bind of a project to the tracker being removed.
   const serialPerEnvironment = {
@@ -46,6 +60,7 @@ export function createIssueTrackerEnvironmentAtoms<R, E>(
   };
   return {
     connections,
+    mentions,
     /** Saves a credential the tracker accepted, or removes the stored one with a null token. */
     connect: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issue-trackers:connect",
@@ -53,15 +68,22 @@ export function createIssueTrackerEnvironmentAtoms<R, E>(
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
       onSettled: (target, registry) =>
-        Effect.sync(() => registry.refresh(refresh(target.environmentId))),
+        refreshAll(target.environmentId, registry).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              // Fork: what is on screen may be the issues of the service that was connected before.
+              for (const { atom } of registry.getNodes().values())
+                if (atom.label?.[0].startsWith("environment-data:issues:")) registry.refresh(atom);
+            }),
+          ),
+        ),
     }),
     bindProject: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issue-trackers:bind-project",
       tag: WS_METHODS.issueTrackersBindProject,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
-      onSettled: (target, registry) =>
-        Effect.sync(() => registry.refresh(refresh(target.environmentId))),
+      onSettled: (target, registry) => refreshAll(target.environmentId, registry),
     }),
   };
 }

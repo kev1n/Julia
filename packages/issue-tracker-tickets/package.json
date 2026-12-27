@@ -1,0 +1,23 @@
+{
+  "name": "@t3tools/issue-tracker-tickets",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./shared/ticketLinks": "./src/shared/ticketLinks.ts",
+    "./server/driver": "./src/server/TicketsIssueTracker.ts"
+  },
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
+    "@t3tools/source-control-core": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}
