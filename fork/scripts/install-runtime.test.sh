@@ -36,11 +36,12 @@ grep -qx "service install --base-dir $tmp/.t3 --allow-downgrade" "$tmp/service-i
 
 # An update from 1.0.0 to 2.0.0 that does not answer at once. `ps` shows its server: the same
 # process while it is at work, a new one each time when it dies. Nothing really sleeps.
-mkdir -p "$tmp/archive/t3-2.0.0+fork.abc-linux-x64" "$tmp/.t3/userdata"
-sed 's/1\.0\.0/2.0.0/g' "$tmp/archive/t3-1.0.0+fork.abc-linux-x64/t3" > "$tmp/archive/t3-2.0.0+fork.abc-linux-x64/t3"
-chmod +x "$tmp/archive/t3-2.0.0+fork.abc-linux-x64/t3"
+# Its archive has the folder name without a version that upstream gives Linux archives.
+mkdir -p "$tmp/archive/t3-linux-x64" "$tmp/.t3/userdata"
+sed 's/1\.0\.0/2.0.0/g' "$tmp/archive/t3-1.0.0+fork.abc-linux-x64/t3" > "$tmp/archive/t3-linux-x64/t3"
+chmod +x "$tmp/archive/t3-linux-x64/t3"
 second="$tmp/t3-2.0.0+fork.abc-linux-x64.tar.gz"
-tar -czf "$second" -C "$tmp/archive" t3-2.0.0+fork.abc-linux-x64
+tar -czf "$second" -C "$tmp/archive" t3-linux-x64
 printf '#!/bin/bash\nexit 0\n' > "$tmp/bin/sleep"
 cat > "$tmp/bin/ps" <<STUB
 #!/bin/bash
