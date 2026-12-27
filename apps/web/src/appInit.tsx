@@ -36,6 +36,7 @@ import {
   useComposerDraftStore,
 } from "./composerDraftStore";
 import { environmentCatalog } from "./connection/catalog";
+import { installNewMachines } from "./fork/installNewMachines";
 import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
 import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
 import { startThemeBackground } from "./themeBackground";
@@ -310,6 +311,8 @@ export function startAppServices(): AppRouter {
   startGitHubStarPromptSync();
   startAgentOpenedPreviews();
   if (isElectron) startElectronBrowserHost();
+  // Fork: only the desktop app, since a browser tab is often a visit to one machine.
+  if (isElectron) installNewMachines();
   startPreviewTitleRecording();
   startBrowserProfileReporting();
   registerOpenFavoriteEditorCommand();

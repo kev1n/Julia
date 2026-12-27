@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { createNewMachineConnector } from "./newMachines";
+import { createNewMachineConnector } from "./newMachines.ts";
 
 const [mini, pc, fresh] = ["mini", "pc", "fresh"].map((id) => EnvironmentId.make(id)) as [
   EnvironmentId,

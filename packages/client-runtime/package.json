@@ -180,6 +180,10 @@
       "types": "./src/linkedThread.ts",
       "default": "./src/linkedThread.ts"
     },
+    "./new-machines": {
+      "types": "./src/startNewMachines.ts",
+      "default": "./src/startNewMachines.ts"
+    },
     "./side-thread": {
       "types": "./src/sideThread.ts",
       "default": "./src/sideThread.ts"
