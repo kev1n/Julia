@@ -28,7 +28,9 @@ mkdir -p "$versions"
 
 if [ ! -f "$dest/.install-complete" ]; then
   stage=$(mktemp -d "$versions/.fork-stage.XXXXXX")
-  tar -xzf "$archive" -C "$stage"
+  # Without the archive's own folder: upstream names it by version on macOS, not on Linux.
+  mkdir "$stage/$name"
+  tar -xzf "$archive" -C "$stage/$name" --strip-components=1
   "$stage/$name/t3" --version | grep -qx "t3 v$version"
   printf '%s\n' "$version" > "$stage/$name/.install-complete"
   chmod 700 "$stage/$name"
