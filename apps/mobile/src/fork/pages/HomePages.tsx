@@ -11,6 +11,7 @@ const ICONS: Readonly<Record<string, AppSymbolName>> = {
   mail: "envelope",
   shop: "storefront",
   users: "person.2",
+  wallet: "wallet.bifold",
 };
 
 /** Fork: a row for each of the user's own web apps (FORK.md "Outside pages"). */

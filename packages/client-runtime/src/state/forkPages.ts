@@ -94,10 +94,18 @@ export function pageForLink(
     : { pageId, at: `${link.pathname}${link.search}${link.hash}` };
 }
 
-/** The address of a place in a page; its start where `at` leads out of it. */
+function showsAlert(page: ForkPage, place: URL): boolean {
+  if (page.alerts === undefined) return false;
+  const show = new URL(page.alerts.show, page.url);
+  return place.origin === show.origin && place.pathname === show.pathname;
+}
+
+/** The address of a place in a page, or of its alerts; its start where `at` leads elsewhere. */
 export function pagePlace(page: ForkPage, at: string | undefined): string {
   const place = at === undefined ? null : URL.parse(at, page.url);
-  return place !== null && pageForLink([page], place.href) !== null ? place.href : page.url;
+  return place !== null && (pageForLink([page], place.href) !== null || showsAlert(page, place))
+    ? place.href
+    : page.url;
 }
 
 export const PAGE_THEME_COLORS = [

@@ -33,3 +33,12 @@ it("keeps a place inside its page", () => {
   ])
     expect(pagePlace(mail, at)).toBe(mail.url);
 });
+
+it("opens a page's alerts, and no other path beside it", () => {
+  const alerts = { subscribe: "/api/alerts", show: "/alerts" };
+  const offering = { ...mail, alerts };
+  expect(pagePlace(offering, "/alerts#7")).toBe("https://tools.example.com:8445/alerts#7");
+  for (const at of ["/alerts/7", "/api/alerts", "//evil.example.com/alerts"])
+    expect(pagePlace(offering, at)).toBe(mail.url);
+  expect(pagePlace(mail, "/alerts#7")).toBe(mail.url);
+});
