@@ -3,6 +3,7 @@
  * checks them. The service decides from the two caller headers who a comment is by and which
  * tickets an agent may see, so every request carries them unless the user made it.
  */
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -42,6 +43,7 @@ const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
   displayName: "Tickets",
   host: TICKETS_HOST,
   scopeNoun: "desk",
+  singleAccount: true,
   credential: {
     label: "API token",
     helpUrl: null,
@@ -63,6 +65,8 @@ const CAPABILITIES: IssueCapabilities = {
 };
 
 const REQUEST_TIMEOUT = "30 seconds";
+/** Settings and every link in a chat wait until all trackers answered who they are. */
+const ABOUT_TIMEOUT = "3 seconds";
 
 const About = Schema.Struct({
   account: TrimmedNonEmptyString,
@@ -163,6 +167,7 @@ export const make = Effect.gen(function* () {
     schema: Schema.Codec<A, I>,
     request: Request,
     given?: Service,
+    timeout: Duration.Input = REQUEST_TIMEOUT,
   ): Effect.fn.Return<A, IssueTrackerError> {
     const { address, token } = given ?? (yield* stored(operation));
     const caller = yield* IssueTrackerCaller;
@@ -198,13 +203,13 @@ export const make = Effect.gen(function* () {
         ),
       );
     }).pipe(
-      Effect.timeout(REQUEST_TIMEOUT),
+      Effect.timeout(timeout),
       Effect.catchTags({ TimeoutError: (cause) => Effect.fail(unreachable(cause)) }),
     );
   });
 
   const about = (operation: string, service?: Service) =>
-    send(operation, About, { method: "GET", path: "/about" }, service);
+    send(operation, About, { method: "GET", path: "/about" }, service, ABOUT_TIMEOUT);
 
   /** A key goes into the path, so nothing else may. */
   const pathOf = (operation: string, named: string) => {

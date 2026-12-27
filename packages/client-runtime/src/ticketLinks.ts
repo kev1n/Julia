@@ -3,7 +3,7 @@
  * tickets go by, and how a mention of one resolves. A ticket belongs to the service, so any project
  * on the machine that is connected to it can read it, bound or not.
  */
-import type { IssueRef, IssueTrackerConnectionList } from "@t3tools/contracts";
+import type { EnvironmentId, IssueRef, IssueTrackerConnectionList } from "@t3tools/contracts";
 import {
   bareTicketKeys,
   mayBeTicketUrl,
@@ -16,6 +16,9 @@ import {
   ticketUrl,
   type TicketNames,
 } from "@t3tools/issue-tracker-tickets/shared/ticketLinks";
+
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 export { mayBeTicketUrl, mayNameTicket };
 
@@ -99,4 +102,61 @@ export function resolveTicketLink<Project extends { readonly id: string }>(input
     },
     url: ticketUrl(tickets.address, key),
   };
+}
+
+/** A machine that reads tickets, for a text on any machine. */
+export interface TicketService {
+  readonly environmentId: EnvironmentId;
+  readonly trackers: IssueTrackerConnectionList;
+  readonly tickets: Tickets;
+}
+
+/**
+ * The machines to ask, the one a text is on first. A machine without a project cannot read an issue
+ * for anybody, and one that is away would never answer.
+ */
+export function ticketMachines(
+  preferred: EnvironmentId | null,
+  connected: ReadonlyArray<EnvironmentId>,
+  projects: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+): ReadonlyArray<EnvironmentId> {
+  const able = connected.filter((id) => projects.some((project) => project.environmentId === id));
+  return [...able.filter((id) => id === preferred), ...able.filter((id) => id !== preferred)];
+}
+
+/** The ticket service nearest to a machine; every machine is connected to the same one. */
+export function createTicketServiceAtoms<E>(input: {
+  readonly connectedEnvironmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
+  readonly projectsAtom: Atom.Atom<
+    ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly id: string }>
+  >;
+  readonly mentions: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: Record<string, never>;
+  }) => Atom.Atom<AsyncResult.AsyncResult<IssueTrackerConnectionList, E>>;
+}) {
+  return Atom.family((preferred: EnvironmentId | null) =>
+    Atom.make((get): TicketService | null => {
+      const machines = ticketMachines(
+        preferred,
+        get(input.connectedEnvironmentIdsAtom),
+        get(input.projectsAtom),
+      );
+      for (const environmentId of machines) {
+        const read = get(input.mentions({ environmentId, input: {} }));
+        const trackers = AsyncResult.getOrElse(read, () => undefined);
+        // The next machine is asked only once this one has said that it has no service.
+        if (trackers === undefined && read._tag !== "Failure") return null;
+        const tickets = connectedTickets(trackers);
+        if (trackers === undefined || tickets === null) continue;
+        const before = Option.getOrNull(get.self<TicketService | null>());
+        return before?.environmentId === environmentId &&
+          before.tickets === tickets &&
+          before.trackers === trackers
+          ? before
+          : { environmentId, trackers, tickets };
+      }
+      return null;
+    }).pipe(Atom.withLabel("ticket-service")),
+  );
 }

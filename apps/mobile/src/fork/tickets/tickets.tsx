@@ -1,31 +1,35 @@
 /** Fork: the user's own tickets where a text names them (FORK.md "Tickets"). */
+import { useAtomValue } from "@effect/atom-react";
 import { NavigationRouteContext } from "@react-navigation/native";
 import {
-  connectedTickets,
   mayNameTicket,
   ticketLinksInProse,
   ticketLinksInText,
   ticketUrlOfCode,
   type Tickets,
+  type TicketService,
 } from "@t3tools/client-runtime/ticket-links";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { createContext, Fragment, use, useMemo } from "react";
 import { Text } from "react-native";
 
 import { nativePullRequestMarkdown } from "../../features/pull-requests/pullRequestAutolinks";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { issueTrackerEnvironment } from "../../state/issueTrackers";
-import { useEnvironmentQuery } from "../../state/query";
+import { useProjects } from "../../state/entities";
+import { ticketServiceAtom } from "./ticketService";
 
 export interface TicketPlace {
   readonly environmentId: EnvironmentId;
-  readonly projectId: string;
+  readonly projectId?: string | undefined;
 }
+
+const NO_SERVICE = Atom.make<TicketService | null>(null);
 
 /** Whose ticket service a text means, where the screen is not one machine's. */
 export const TicketPlaceContext = createContext<TicketPlace | null>(null);
 
-/** The machine's tickets, read only once a text may name one. */
+/** The tickets a text means, read only once it may name one. */
 function useTickets(text: string): Tickets | null {
   const place = use(TicketPlaceContext);
   const params = use(NavigationRouteContext)?.params as
@@ -34,18 +38,24 @@ function useTickets(text: string): Tickets | null {
   const environmentId =
     place?.environmentId ??
     (typeof params?.environmentId === "string" ? (params.environmentId as EnvironmentId) : null);
-  const trackers = useEnvironmentQuery(
-    environmentId !== null && mayNameTicket(text)
-      ? issueTrackerEnvironment.mentions({ environmentId, input: {} })
-      : null,
-  ).data;
-  return connectedTickets(trackers ?? undefined);
+  return (
+    useAtomValue(mayNameTicket(text) ? ticketServiceAtom(environmentId) : NO_SERVICE)?.tickets ??
+    null
+  );
 }
 
 /** Opens a link from a text that stands in `TicketPlaceContext`, or on one machine's screen. */
 export function useOpenLinkHere() {
   const place = use(TicketPlaceContext);
-  return useOpenPullRequest(place ? { context: place } : undefined);
+  const projects = useProjects();
+  // A crew report names a machine only; the opener wants a project there too.
+  const projectId =
+    place &&
+    (place.projectId ??
+      projects.find((project) => project.environmentId === place.environmentId)?.id);
+  return useOpenPullRequest(
+    place && projectId ? { context: { environmentId: place.environmentId, projectId } } : undefined,
+  );
 }
 
 /** The Markdown with each bare key as a link, since the native renderer takes only Markdown. */

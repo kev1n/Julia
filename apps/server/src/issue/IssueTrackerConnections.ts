@@ -232,6 +232,7 @@ const make = Effect.gen(function* () {
     if (accountId === null) {
       primaryDisconnectEpochs.set(api.kind, (primaryDisconnectEpochs.get(api.kind) ?? 0) + 1);
     }
+    registry.credentialChanges.note(api.kind);
     return disconnected(api, accountId);
   }, Effect.uninterruptible);
 
@@ -265,6 +266,13 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const api = yield* requireTracker(input.tracker);
     const addAccount = input.addAccount === true;
+    if (addAccount && api.standalone.singleAccount === true) {
+      return yield* new IssueTrackerConnectionError({
+        tracker: input.tracker,
+        reason: "failed",
+        detail: `${api.standalone.displayName} has one connection on each machine. Replace the saved one instead.`,
+      });
+    }
     const token = input.token;
     if (token === null) {
       if (addAccount) {
@@ -343,6 +351,7 @@ const make = Effect.gen(function* () {
             encodeIssueTrackerCredential(credential),
           )
           .pipe(Effect.mapError(secretFailure(api.kind, "The credential could not be stored.")));
+        registry.credentialChanges.note(api.kind);
         if (addAccount && accountId !== null) {
           const createdAt = DateTime.formatIso(yield* DateTime.now);
           yield* bindings.addAccount({ tracker: api.kind, accountId, createdAt }).pipe(

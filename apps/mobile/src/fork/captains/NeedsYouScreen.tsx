@@ -25,7 +25,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useOpenLinkedThread } from "../../features/threads/useOpenLinkedThread";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
+import { useEnvironmentServerConfig } from "../../state/entities";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { TicketPlaceContext } from "../tickets/tickets";
 import { AskBox } from "./AskBox";
@@ -112,10 +112,8 @@ function CurrentNeed(props: {
   const pasteIntoChat = usePasteIntoChat(ask.chat);
   const [boxHeight, setBoxHeight] = useState(0);
   const room = useQuestionRoom(boxHeight);
-  const firstProject = useProjects()[0];
   if (box === null) return null;
-  const asking = ask.thread ?? ask.chat;
-  const place = asking ?? (firstProject && { ...firstProject, projectId: firstProject.id }) ?? null;
+  const place = ask.thread ?? ask.chat;
   return (
     <TicketPlaceContext value={place}>
       <View className="flex-1">
@@ -136,7 +134,12 @@ function CurrentNeed(props: {
           {props.errors}
           <View className="grow" />
           {queue.answered.map((answered) => (
-            <Exchange {...answered} key={answered.key} />
+            <TicketPlaceContext
+              key={answered.key}
+              value={{ environmentId: answered.environmentId }}
+            >
+              <Exchange {...answered} />
+            </TicketPlaceContext>
           ))}
           <View onLayout={onAskLayout}>
             <AskQuestion

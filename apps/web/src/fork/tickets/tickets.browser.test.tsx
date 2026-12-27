@@ -143,11 +143,21 @@ const scene = (): ReadonlyArray<FakeThread> =>
     return thread;
   });
 
-async function openApp(path: string) {
+async function openApp(path: string, replies: Readonly<Record<string, string>> = {}) {
   await page.viewport(1600, 900);
   await using stack = new AsyncDisposableStack();
   const asked: string[] = [];
-  const threads = scene();
+  const threads = scene().map((thread) => {
+    const text = replies[thread.id];
+    return text === undefined
+      ? thread
+      : {
+          ...thread,
+          items: thread.items.map((item) =>
+            item.type === "assistant_message" ? { ...item, text } : item,
+          ),
+        };
+  });
   // A linked issue is what turns issues on in the fake server.
   const [first, ...rest] = threads;
   stack.use(
@@ -216,6 +226,20 @@ it("opens every mention in a thread beside it", async () => {
   for (const none of ["UTF-8", "ABC-5", "ABC-6"]) {
     expect(link(none).elements()).toEqual([]);
   }
+});
+
+it.each([
+  ["ticket", `[ticket](${ADDRESS}/tickets/ABC-1)`],
+  [`${ADDRESS}/tickets/ABC-1`, `It is ${ADDRESS}/tickets/ABC-1.`],
+  ["old", "[old](https://old.example/ABC/issues/ABC-1)"],
+  ["ABC-1", "Closed ABC-1."],
+  ["ABC-1", "`ABC-1`"],
+])("opens %s when it is all a message names: %s", async (name, reply) => {
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/csv`, { csv: reply });
+  // Before it is known to be a ticket it is an ordinary link, or none.
+  await expect.element(link(name)).toHaveAttribute("data-slot", "preview-card-trigger");
+  await userEvent.click(link(name));
+  await opened("ABC-1");
 });
 
 it("opens the tickets a ticket names, and offers no way to the browser", async () => {

@@ -46,3 +46,20 @@ it("finds links and bare keys in plain text once each, in order", () => {
   expect(bareTicketKeys("ABC-1", names)).toHaveLength(1);
   expect([mayNameTicket(text), mayNameTicket("nothing here, version 1-2")]).toEqual([true, false]);
 });
+
+it.each([
+  "[ticket](http://desk.test:4100/tickets/ABC-1)",
+  '[ticket](http://desk.test:4100/tickets/ABC-1 "A lamp")',
+  "[ticket][1]\n\n[1]: http://desk.test:4100/tickets/ABC-1",
+  "<http://desk.test:4100/tickets/ABC-1>",
+  "Closed http://desk.test:4100/tickets/ABC-1.",
+  "Is it http://desk.test:4100/tickets/abc-1?",
+  "(http://desk.test:4100/tickets/ABC-1)",
+  "**https://old.example/ABC/issues/ABC-1**",
+  "https://old.example/ABC/issues/ABC-1#comment-3",
+  "ABC-1",
+  "`ABC-1`",
+  "Done: ABC-1.",
+])("asks for the names of tickets when all a message has is %s", (text) => {
+  expect(mayNameTicket(text)).toBe(true);
+});

@@ -1,23 +1,23 @@
 import {
-  connectedTickets,
   ticketLinksInProse,
   ticketUrlOfCode,
   type Tickets,
+  type TicketService,
 } from "@t3tools/client-runtime/ticket-links";
-import type { IssueTrackerConnectionList } from "@t3tools/contracts";
 import type { Element, ElementContent } from "hast";
 
 import type { MarkdownExtensions } from "../../markdown/wordsHast";
 
 const extended = new WeakMap<Tickets, WeakMap<MarkdownExtensions, MarkdownExtensions>>();
 
-/** Fork: the extensions with the machine's tickets; one object per pair, since renderers cache by it. */
+/** Fork: the extensions with the tickets; one object per pair, since renderers cache by it. */
 export function withTickets(
   extensions: MarkdownExtensions,
-  trackers: IssueTrackerConnectionList | undefined,
+  service: TicketService | null,
 ): MarkdownExtensions {
-  const tickets = connectedTickets(trackers);
-  if (tickets === null || extensions.inert || extensions.preview) return extensions;
+  if (service === null) return extensions;
+  const { tickets } = service;
+  if (extensions.inert || extensions.preview) return extensions;
   let byExtensions = extended.get(tickets);
   if (!byExtensions) extended.set(tickets, (byExtensions = new WeakMap()));
   let combined = byExtensions.get(extensions);

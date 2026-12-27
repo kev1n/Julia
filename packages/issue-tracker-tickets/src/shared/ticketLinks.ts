@@ -16,7 +16,8 @@ const BARE_KEY = new RegExp(
   `(?<![\\p{L}\\p{N}_/\\\\.@#=&-])${KEY}(?![\\p{L}\\p{N}_/\\\\@=-]|\\.[\\p{L}\\p{N}])`,
   "gu",
 );
-const LINK_ENDS_IN_KEY = new RegExp(`/${KEY}(?:[/?#]|$)`, "i");
+/** Whatever a sentence or Markdown puts after an address may follow the key. */
+const LINK_ENDS_IN_KEY = new RegExp(`/${KEY}(?![A-Z0-9_-])`, "i");
 const LINK = /https?:\/\/[^\s<>"'`]+/gi;
 
 export interface TicketNames {
@@ -111,5 +112,5 @@ export function ticketMentions(text: string, names: TicketNames): ReadonlyArray<
   return [
     ...links.flatMap((link) => (link.key === null ? [] : [{ ...link, key: link.key }])),
     ...bare,
-  ].toSorted((a, b) => a.index - b.index);
+  ].sort((a, b) => a.index - b.index);
 }

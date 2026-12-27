@@ -92,6 +92,12 @@ const connectCommand = Command.make("connect", {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+      const { mode } = yield* fs.stat(flags.tokenFile);
+      if ((mode & 0o077) !== 0) {
+        return yield* new TicketsCommandError({
+          message: `Others on this machine can read ${flags.tokenFile}. Run chmod 600 on it, then try again.`,
+        });
+      }
       const token = (yield* fs.readFileString(flags.tokenFile)).trim();
       if (token === "") {
         return yield* new TicketsCommandError({ message: `${flags.tokenFile} is empty.` });

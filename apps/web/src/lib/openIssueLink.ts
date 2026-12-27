@@ -47,7 +47,10 @@ export function useOpenIssueLink(
       url: targetUrl,
       projects: readProjects().filter((project) => project.environmentId === environmentId),
       trackers,
-      preferredProjectId: threadRef && readThreadShell(threadRef)?.projectId,
+      preferredProjectId:
+        resolvedPanelRef.environmentId === environmentId
+          ? readThreadShell(resolvedPanelRef)?.projectId
+          : undefined,
     });
     if (target === null) return false;
     event.preventDefault();

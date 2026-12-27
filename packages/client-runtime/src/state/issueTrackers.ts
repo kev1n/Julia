@@ -66,7 +66,16 @@ export function createIssueTrackerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.issueTrackersConnect,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
-      onSettled: (target, registry) => refreshAll(target.environmentId, registry),
+      onSettled: (target, registry) =>
+        refreshAll(target.environmentId, registry).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              // Fork: what is on screen may be the issues of the service that was connected before.
+              for (const { atom } of registry.getNodes().values())
+                if (atom.label?.[0].startsWith("environment-data:issues:")) registry.refresh(atom);
+            }),
+          ),
+        ),
     }),
     bindProject: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issue-trackers:bind-project",

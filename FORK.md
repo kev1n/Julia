@@ -797,7 +797,9 @@ shapes under `<address>/api/tickets`, so the driver (`TicketsIssueTracker.ts`) o
   panel of the chat they are in, in a captain's bubbles, crew rows and a ticket's own text too; the phone
   opens its issue screen. Inline code that is exactly a key counts, code blocks do not. Under Needs you,
   which has no panel, the Issues page opens with the ticket. A click with a key held stays the browser's.
-- A ticket belongs to the service, not to a project: it opens from any thread whose machine is connected.
+- A ticket belongs to the service, not to a project or a machine: it is read on the machine of the text, or
+  else on the first connected one that has the service (`createTicketServiceAtoms`). There is one service,
+  so a machine takes one connection (`singleAccount`).
   A project has to be linked (Settings, or `--project` below) only for the Issues page to list tickets, and
   for agents to list, file or name them by key alone.
 - No page stands behind a ticket's address, so nothing offers to open it in the browser (`hasWebPage`).
@@ -808,8 +810,10 @@ shapes under `<address>/api/tickets`, so the driver (`TicketsIssueTracker.ts`) o
   unknown agent. What the user's screens read is cached for them alone (`readShared`), and
   `list_thread_issues` asks for a linked ticket's title again as the agent, since the link keeps the
   one the user saw (`linksForAgent`).
-- Each server holds its own connection, to one service. Connect a machine from a script, with the
-  server running and the token in a file of mode 600:
+- Connecting to another address, or to none, drops what was read before (`credentialChanges`). The service
+  has three seconds to say who it is, since Linear and Jira links wait for the same answer.
+- Each server holds its own connection. Connect a machine from a script, with the server running and the
+  token in a file only its owner can read (mode 600), or the command refuses it:
 
   ```
   t3 tickets connect --address http://desk.example:4100 --token-file ~/.config/julia/tickets-token
@@ -1205,7 +1209,7 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `packages/source-control-core/src/server/IssueTracker.ts` (`resolveIssueUrl`, `mentions`),
   `IssueTrackerCaller.ts` (new) and `package.json`; in `apps/server/src/`, `issue/IssueTrackerRegistry.ts`,
   `issue/IssueTrackerConnections.ts` (passes `mentions` on), `issue/IssueService.ts` (`readShared`,
-  `resolveIssueUrl`), `ws.ts` and `mcp/toolkits/issues/handlers.ts` (who is calling; tests in
+  `resolveIssueUrl`), the settings of the web and both phone apps (no second account), `ws.ts` and `mcp/toolkits/issues/handlers.ts` (who is calling; tests in
   `handlers.test.ts`), `binCli.ts` (the command); `apps/server/package.json`, `scripts/release-smoke.ts`,
   `pnpm-lock.yaml`.
 - Tickets, clients: in `packages/client-runtime/`, `src/issueLinks.ts`, `src/state/issueTrackers.ts`
@@ -1214,8 +1218,10 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `components/issue/` (name, icon, states without colour, no way to the browser) and its callers
   `RightPanelTabs.tsx`, `ThreadStatusIndicators.tsx`, `chat/ThreadDetailsIssueRows.tsx`,
   `settings/IssueTrackerSettings.tsx` (icon); in `apps/mobile/src/`, `native/SelectableMarkdownText.tsx`,
-  `native/useOpenPullRequest.ts` (a ticket comes before a page), `features/pull-requests/pullRequestAutolinks.ts`
-  (inline code) and `features/issues/` (as on the web); `lib/filePreview.test.ts` stands in for the helpers.
+  `native/useOpenPullRequest.ts` and `features/threads/ThreadFeed.tsx` (a ticket comes before a page and before a
+  localhost preview), `vite.config.ts` (its test), `features/pull-requests/pullRequestAutolinks.ts`
+  (inline code) and `features/issues/` (as on the web); `lib/filePreview.test.ts` stands in for the helpers;
+  `vite.config.ts` at the root: the package's shared code may use only what the phone's engine has.
 - `packages/provider-core/src/server/ProviderAdapter.ts` (`crewInstructions` on the runtime policy),
   `runtimeInstructions.ts` (adds it to the block) and `orchestrationInstructions.ts` (takes it off an
   echoed prompt); `packages/shared/src/t3McpToolPresentation.ts`: the tools' labels;

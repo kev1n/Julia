@@ -6,8 +6,10 @@ import {
 } from "@t3tools/source-control-core/server/IssueTrackerCaller";
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as TicketsIssueTracker from "./TicketsIssueTracker.ts";
 
@@ -186,6 +188,31 @@ describe("TicketsIssueTracker", () => {
       }),
   );
 });
+
+it.effect(
+  "gives up on a service that does not answer long before the other trackers' links wait",
+  () =>
+    Effect.gen(function* () {
+      const tracker = yield* TicketsIssueTracker.make.pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.never),
+        ),
+        Effect.provideService(
+          IssueTrackerHost.IssueTrackerHost,
+          IssueTrackerHost.IssueTrackerHost.of({
+            credentials: { get: () => Effect.succeedSome(STORED) },
+          }),
+        ),
+      );
+      const probe = yield* tracker
+        .probeCredential(STORED)
+        .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("4 seconds");
+      expect(probe.pollUnsafe()).toBeDefined();
+      expect((yield* Fiber.join(probe)).detail).toBe("The ticket service could not be reached.");
+    }),
+);
 
 it.effect("calledFor names the caller on effects and functions alike", () =>
   Effect.gen(function* () {

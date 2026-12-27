@@ -87,8 +87,13 @@ class DetailRead implements Equal.Equal {
 }
 
 /** One issue as one tracker account sees it; the host's credential is the server's own. */
-function detailCacheKey(project: ProjectTrackerBinding, key: string): string {
-  return [project.tracker, project.host, project.accountId ?? "", project.scope, key]
+function detailCacheKey(
+  project: ProjectTrackerBinding,
+  key: string,
+  credentialChanges: IssueTrackerRegistry.CredentialChanges,
+): string {
+  const change = String(credentialChanges.count(project.tracker));
+  return [change, project.tracker, project.host, project.accountId ?? "", project.scope, key]
     .map((part) => part.toLowerCase())
     .join(" ");
 }
@@ -261,7 +266,10 @@ const make = Effect.gen(function* () {
   });
   /** After a write, the next read must see it. */
   const invalidateDetail = (project: ProjectTrackerBinding, key: string) =>
-    Cache.invalidate(details, new DetailRead(detailCacheKey(project, key), Effect.never));
+    Cache.invalidate(
+      details,
+      new DetailRead(detailCacheKey(project, key, registry.credentialChanges), Effect.never),
+    );
 
   const resolveStandaloneBindings = Effect.fn("IssueService.resolveStandaloneBindings")(function* (
     binding: IssueTrackerProjectBinding | undefined,
@@ -687,7 +695,13 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.mapError(toIssueError("detail"))),
           (lookup) =>
-            Cache.get(details, new DetailRead(detailCacheKey(project, input.key), lookup)),
+            Cache.get(
+              details,
+              new DetailRead(
+                detailCacheKey(project, input.key, registry.credentialChanges),
+                lookup,
+              ),
+            ),
         ).pipe(Effect.map((issue) => toDetail(project, issue))),
       ),
     );

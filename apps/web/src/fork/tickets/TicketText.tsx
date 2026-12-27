@@ -1,9 +1,4 @@
-import {
-  connectedTickets,
-  mayNameTicket,
-  ticketLinksInText,
-} from "@t3tools/client-runtime/ticket-links";
-import { resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
+import { mayNameTicket, ticketLinksInText } from "@t3tools/client-runtime/ticket-links";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { createContext, type MouseEvent, type ReactNode, use } from "react";
 
@@ -12,8 +7,7 @@ import { useOpenIssueLink } from "../../lib/openIssueLink";
 import { PULL_REQUESTS_PANEL_REF } from "../../rightPanelStore";
 import { useProjects } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import { issueTrackerEnvironment } from "../../state/issueTrackers";
-import { useEnvironmentQuery } from "../../state/query";
+import { ticketTarget, useTicketService } from "./ticketService";
 
 export interface TicketPlace {
   /** Whose ticket service a text means; null is this app's own machine. */
@@ -26,22 +20,15 @@ export interface TicketPlace {
 export const TicketPlaceContext = createContext<TicketPlace>({ environmentId: null, panel: null });
 
 function useTicketPlace(text: string) {
-  const { environmentId: named, panel } = use(TicketPlaceContext);
+  const { environmentId, panel } = use(TicketPlaceContext);
   const primary = usePrimaryEnvironmentId();
-  const environmentId = named ?? primary;
-  const trackers =
-    useEnvironmentQuery(
-      environmentId !== null && mayNameTicket(text)
-        ? issueTrackerEnvironment.mentions({ environmentId, input: {} })
-        : null,
-    ).data ?? undefined;
+  const service = useTicketService(environmentId ?? primary, mayNameTicket(text));
   // The panel of a list page leads to the Issues page.
   const openIssueLink = useOpenIssueLink(undefined, panel ?? PULL_REQUESTS_PANEL_REF);
   return {
-    environmentId,
-    trackers,
+    service,
     open: (event: MouseEvent<HTMLElement>, url: string) =>
-      openIssueLink(event, url, environmentId ?? undefined, trackers),
+      openIssueLink(event, url, service?.environmentId, service?.trackers),
   };
 }
 
@@ -53,25 +40,20 @@ export function useOpenTicketLink(url: string) {
 
 /** Plain text with the tickets it names as links. */
 export function TicketText({ text }: { text: string }) {
-  const { environmentId, trackers, open } = useTicketPlace(text);
+  const { service, open } = useTicketPlace(text);
   const projects = useProjects();
-  const tickets = connectedTickets(trackers);
-  if (tickets === null || environmentId === null) return text;
+  if (service === null) return text;
   const parts: ReactNode[] = [];
   let end = 0;
-  for (const link of ticketLinksInText(text, tickets)) {
-    const target = resolveIssueLinkTarget({
-      url: link.url,
-      projects: projects.filter((project) => project.environmentId === environmentId),
-      trackers,
-    });
+  for (const link of ticketLinksInText(text, service.tickets)) {
+    const target = ticketTarget(link.url, service, projects);
     if (target === null) continue;
     parts.push(
       text.slice(end, link.index),
       <IssueLinkPreview
         key={link.index}
         originalUrl={link.url}
-        target={{ environmentId, input: target.ref }}
+        target={target}
         link={
           <a
             href={link.url}

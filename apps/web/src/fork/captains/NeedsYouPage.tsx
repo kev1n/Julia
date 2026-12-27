@@ -130,7 +130,12 @@ function CurrentNeed({ queue }: { queue: NeedQueue }) {
       <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto px-5">
         <div className={cn(LANE_CLASS, "flex flex-1 flex-col justify-end gap-4 py-6")}>
           {queue.answered.map((answered) => (
-            <Exchange {...answered} key={answered.key} />
+            <TicketPlaceContext
+              key={answered.key}
+              value={{ environmentId: answered.environmentId, panel: null }}
+            >
+              <Exchange {...answered} />
+            </TicketPlaceContext>
           ))}
           <AskQuestion
             key={ask.askKey}

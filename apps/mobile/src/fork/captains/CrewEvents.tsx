@@ -8,7 +8,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useOpenLinkedThread } from "../../features/threads/useOpenLinkedThread";
 import { useQuietThreadShellSelector } from "../../state/entities";
-import { TicketText } from "../tickets/tickets";
+import { TicketPlaceContext, TicketText } from "../tickets/tickets";
 import { CaptainPortrait } from "./CaptainPortrait";
 import { useCaptainOfSender } from "./captainsState";
 
@@ -47,7 +47,9 @@ function CrewEventLine({ line }: { readonly line: CrewReportLine }) {
         {title}
       </Text>
       <Text numberOfLines={1} className="min-w-0 flex-1 text-sm text-foreground-muted">
-        <TicketText text={line.text} />
+        <TicketPlaceContext value={{ environmentId: line.thread.environmentId }}>
+          <TicketText text={line.text} />
+        </TicketPlaceContext>
       </Text>
       {line.more > 0 ? (
         <Text className="text-xs tabular-nums text-foreground-muted">+{line.more}</Text>

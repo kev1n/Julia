@@ -6,6 +6,7 @@ import {
 } from "../lib/pullRequestNavigation";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { useOpenTicket } from "../fork/tickets/ticketService";
 import { useOpenPageLink } from "../fork/pages/useOpenPageLink";
 import { useProjects, useThreadShell } from "../state/entities";
 import { tryOpenWebLink } from "../lib/openExternalUrl";
@@ -38,6 +39,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
     reportFailure: false,
     reportDefect: false,
   });
+  const openTicket = useOpenTicket({ replace });
   const readTrackerConnections = useAtomQueryRunner(issueTrackerEnvironment.connections, {
     reportFailure: false,
     reportDefect: false,
@@ -51,6 +53,12 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
     );
     if (!destination) {
       // An issue link from the same text opens the issue; anything else leaves for the browser.
+      const from = {
+        environmentId: context?.environmentId ?? null,
+        projectId: context?.projectId,
+      };
+      if (await openTicket(url, from, isLatestPress)) return true;
+      if (!isLatestPress()) return true;
       const environmentId = context && EnvironmentId.make(context.environmentId);
       const issuesEnabled =
         environmentId !== null &&
@@ -97,7 +105,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
         ...(issue.ref.host === undefined ? {} : { host: issue.ref.host }),
         scope: issue.ref.scope,
         issueKey: issue.ref.key,
-        url: issue.url ?? url,
+        url,
       };
       if (replace) navigation.dispatch(StackActions.replace("Issue", issueParams));
       else navigation.dispatch(StackActions.push("Issue", issueParams));

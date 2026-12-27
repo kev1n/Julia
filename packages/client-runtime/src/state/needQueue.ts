@@ -4,6 +4,7 @@
  * open: one draft for each question, whichever page shows it. A question with words in its draft
  * stays, also when it was answered or withdrawn elsewhere, until the user says what to do.
  */
+import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
@@ -14,6 +15,8 @@ import type { Need } from "./needsYou.ts";
 /** What was asked and answered, to stay above the next question. */
 export interface Answered {
   readonly key: string;
+  /** The machine that asked, whose tickets the words name. */
+  readonly environmentId: EnvironmentId;
   readonly by: Speaker;
   readonly question: string;
   readonly answer: string;
@@ -123,7 +126,12 @@ export function createNeedStore(client: {
             : sent,
         answered: [
           ...answered,
-          { ...said, key: `${answered.length}:${need.key}`, by: speakerOf(need) },
+          {
+            ...said,
+            key: `${answered.length}:${need.key}`,
+            environmentId: need.type === "outside" ? need.environmentId : need.thread.environmentId,
+            by: speakerOf(need),
+          },
         ],
       })),
   };
