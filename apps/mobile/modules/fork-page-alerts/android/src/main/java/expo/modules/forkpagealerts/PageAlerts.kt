@@ -25,21 +25,26 @@ object PageAlerts {
   private const val TAG = "page-alert:"
   private const val EXPO_META = "expo.modules.notifications.default_notification_"
 
+  private val BOLD = Regex("""\*\*(.+?)\*\*""")
+  private val LINK = Regex("""\[([^\]]+)\]\([^)]+\)""")
+
   private val waiting = ConcurrentHashMap<String, (Result<Map<String, String>>) -> Unit>()
 
   fun notes(context: Context): SharedPreferences =
     context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
 
-  /** Answers with the page's push subscription, the same one until Google's service renews it. */
+  /**
+   * Answers with the page's push subscription, the same one until Google's service renews it.
+   * [link] opens this app where the page shows an alert; the alert's own text goes at its end.
+   */
   fun subscribe(
     context: Context,
     pageId: String,
     publicKey: String,
-    show: String,
-    scheme: String,
+    link: String,
     done: (Result<Map<String, String>>) -> Unit
   ) {
-    notes(context).edit().putString("show:$pageId", show).putString("scheme", scheme).apply()
+    notes(context).edit().putString("link:$pageId", link).apply()
     waiting.put(pageId, done)?.invoke(Result.failure(IllegalStateException("Asked again")))
     try {
       // This app's own distributor, whichever others are installed.
@@ -86,8 +91,8 @@ object PageAlerts {
     val notification = NotificationCompat.Builder(context, CHANNEL)
       .setSmallIcon(appMeta(context, "icon") ?: context.applicationInfo.icon)
       .setContentTitle(title)
-      .setContentText(body.ifEmpty { text })
-      .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+      .setContentText(body.ifEmpty { plain(text) })
+      .setStyle(NotificationCompat.BigTextStyle().bigText(plain(text)))
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setDefaults(Notification.DEFAULT_ALL)
       .setWhen(now)
@@ -97,6 +102,9 @@ object PageAlerts {
     // Posting under a tag again replaces that notification and alerts again.
     manager.notify(TAG + alert.optString("tag").ifEmpty { "$now" }, 0, notification.build())
   }
+
+  /** A notification draws no Markdown; the page a tap opens gets the text as it came. */
+  private fun plain(markdown: String) = markdown.replace(BOLD, "$1").replace(LINK, "$1")
 
   /** The icon and colour app.config.ts gives this app's notifications. */
   private fun appMeta(context: Context, name: String): Int? = context.packageManager
@@ -110,14 +118,13 @@ object PageAlerts {
     text: String,
     at: Long
   ): PendingIntent? {
-    val scheme = notes(context).getString("scheme", null)
-    val show = notes(context).getString("show:$pageId", null)
+    val link = notes(context).getString("link:$pageId", null)
     val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-    if (scheme == null || show == null || intent == null) return null
+    if (link == null || intent == null) return null
     val alert = JSONObject().put("title", title).put("text", text).put("at", at)
-    val place = "$show#${Uri.encode(alert.toString())}"
     intent.setAction(Intent.ACTION_VIEW)
-      .setData(Uri.parse("$scheme://pages/${Uri.encode(pageId)}?at=${Uri.encode(place)}"))
+      // Encoded once for the page, which reads it from its fragment, and once for the link.
+      .setData(Uri.parse(link + Uri.encode(Uri.encode(alert.toString()))))
       .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     return PendingIntent.getActivity(
       context,

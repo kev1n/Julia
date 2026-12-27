@@ -12,6 +12,7 @@ export function withForkConfig(
   // Observe's native side can dispatch before the JS gate in observe.ts runs; `.invalid` never resolves.
   const config: ExpoConfig = {
     ...upstreamConfig,
+    plugins: [...(upstreamConfig.plugins ?? []), "./plugins/withForkColdStartLink.cjs"],
     extra: {
       ...upstreamConfig.extra,
       eas: { ...upstreamConfig.extra?.eas, observe: { endpointUrl: "https://observe.invalid" } },

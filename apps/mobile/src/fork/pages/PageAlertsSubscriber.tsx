@@ -12,12 +12,7 @@ import { type AlertsDevice, type PushSubscription, subscribeToPageAlerts } from 
 import { pagesAtom } from "./pagesState";
 
 interface NativePageAlerts extends Pick<AlertsDevice, "read" | "write"> {
-  subscribe(
-    pageId: string,
-    publicKey: string,
-    show: string,
-    scheme: string,
-  ): Promise<PushSubscription>;
+  subscribe(pageId: string, publicKey: string, link: string): Promise<PushSubscription>;
 }
 
 const native =
@@ -31,7 +26,12 @@ function deviceOf(module: NativePageAlerts): AlertsDevice {
   return {
     read: (key) => module.read(key),
     write: (key, value) => module.write(key, value),
-    subscribe: (pageId, publicKey, show) => module.subscribe(pageId, publicKey, show, scheme),
+    subscribe: (pageId, publicKey, show) =>
+      module.subscribe(
+        pageId,
+        publicKey,
+        `${scheme}://pages/${encodeURIComponent(pageId)}?at=${encodeURIComponent(`${show}#`)}`,
+      ),
     mayNotify: async () => {
       if ((await Notifications.getPermissionsAsync()).granted) return true;
       if (module.read("asked") !== null) return false;

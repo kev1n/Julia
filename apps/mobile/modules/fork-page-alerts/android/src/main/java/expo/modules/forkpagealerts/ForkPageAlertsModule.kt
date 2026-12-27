@@ -17,11 +17,10 @@ class ForkPageAlertsModule : Module() {
     AsyncFunction("subscribe") {
         pageId: String,
         publicKey: String,
-        show: String,
-        scheme: String,
+        link: String,
         promise: Promise
       ->
-      PageAlerts.subscribe(context, pageId, publicKey, show, scheme) { result ->
+      PageAlerts.subscribe(context, pageId, publicKey, link) { result ->
         result.fold(
           { promise.resolve(it) },
           { promise.reject("ERR_PAGE_ALERTS", it.message, it) }

@@ -35,7 +35,7 @@ class PageAlertsTest {
       launcher,
       IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) }
     )
-    PageAlerts.notes(context).edit().putString("show:mail", "/alerts").putString("scheme", "app")
+    PageAlerts.notes(context).edit().putString("link:mail", "app://pages/mail?at=%2Falerts%23")
       .commit()
   }
 
@@ -44,10 +44,13 @@ class PageAlertsTest {
 
   @Test
   fun aTapLeadsToTheTextOfTheAlert() {
-    val text = "**90 %** of a & b # c\nü"
+    val text = "**90 %** of [a & b](https://tools.example.com) # c\nü"
     PageAlerts.show(context, "mail", payload(text), now = 7)
     val shown = manager.activeNotifications.single().notification
-    assertEquals(text, shown.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+    assertEquals(
+      "90 % of a & b # c\nü",
+      shown.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+    )
     val link = shadowOf(shown.contentIntent).savedIntent.data!!
     assertEquals("app://pages/mail", link.toString().substringBefore('?'))
     val place = link.getQueryParameter("at")!!

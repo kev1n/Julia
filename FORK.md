@@ -1184,7 +1184,9 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   partition's rules, `preload.ts`, `ipc/channels.ts` and `ipc/DesktopIpcHandlers.ts`: `setOutsidePages`; tests
   in `DesktopWindow.test.ts`, `Manager.test.ts` and `CdpRelay.test.ts`; in `apps/mobile/src/`,
   `Stack.tsx`: the screen, `native/useOpenPullRequest.ts`: links to them, `components/ui/AppSymbol.android.tsx`: three icons, `App.tsx`: mounts `PageAlertsSubscriber`; the
-  translations of both. `apps/mobile/modules/fork-page-alerts/` (new) is the alerts' native part.
+  translations of both. `apps/mobile/modules/fork-page-alerts/` (new) is the alerts' native part,
+  `apps/mobile/plugins/withForkColdStartLink.cjs` (new, added in `src/fork/appConfig.ts`) lets a tap open its
+  link in an app Android had stopped.
 - `packages/provider-core/src/server/ProviderAdapter.ts` (`crewInstructions` on the runtime policy),
   `runtimeInstructions.ts` (adds it to the block) and `orchestrationInstructions.ts` (takes it off an
   echoed prompt); `packages/shared/src/t3McpToolPresentation.ts`: the tools' labels;
