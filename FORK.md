@@ -1215,7 +1215,7 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `RightPanelTabs.tsx`, `ThreadStatusIndicators.tsx`, `chat/ThreadDetailsIssueRows.tsx`,
   `settings/IssueTrackerSettings.tsx` (icon); in `apps/mobile/src/`, `native/SelectableMarkdownText.tsx`,
   `native/useOpenPullRequest.ts` (a ticket comes before a page), `features/pull-requests/pullRequestAutolinks.ts`
-  (inline code) and `features/issues/` (as on the web).
+  (inline code) and `features/issues/` (as on the web); `lib/filePreview.test.ts` stands in for the helpers.
 - `packages/provider-core/src/server/ProviderAdapter.ts` (`crewInstructions` on the runtime policy),
   `runtimeInstructions.ts` (adds it to the block) and `orchestrationInstructions.ts` (takes it off an
   echoed prompt); `packages/shared/src/t3McpToolPresentation.ts`: the tools' labels;
