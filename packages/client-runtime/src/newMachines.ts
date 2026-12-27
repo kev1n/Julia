@@ -2,7 +2,8 @@
  * Fork: a machine that one of this app's machines links to joins the app by itself, as a tap on
  * "Connect to interact" would add it. A machine the user removed from this app stays removed.
  */
-import type { EnvironmentId, PeerLinkName } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PeerLinkName } from "@t3tools/contracts/peerLink";
 
 export interface NewMachinePorts {
   readonly connected: () => ReadonlyArray<EnvironmentId>;
