@@ -904,7 +904,7 @@ branch and the rest of the message are still checked.
   file. Without it there are none.
 - `fork-pages.json`: the user's own web apps (Outside pages), in the order of their rows:
   `[{"id": "mail", "label": "Mail", "icon": "mail", "url": "https://tools.example.com/mail"}]`. `icon`
-  is `mail`, `users`, `shop` or `banknotes`; any other, or none, gets a plain window. A page whose
+  is `mail`, `users`, `shop`, `banknotes` or `wallet`; any other, or none, gets a plain window. A page whose
   address is not http or https is left out. Optional: `"alerts": {"subscribe": "/api/alerts", "show":
   "/alerts"}`, paths on the page's own origin where the phone app subscribes to its alerts and shows one
   (Outside pages). Clients notice a change within a minute. Without the file
@@ -1183,7 +1183,7 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   in `apps/desktop/src/`, `window/DesktopWindow.ts`, `preview/Manager.ts` and `preview/CdpRelay.ts`: the
   partition's rules, `preload.ts`, `ipc/channels.ts` and `ipc/DesktopIpcHandlers.ts`: `setOutsidePages`; tests
   in `DesktopWindow.test.ts`, `Manager.test.ts` and `CdpRelay.test.ts`; in `apps/mobile/src/`,
-  `Stack.tsx`: the screen, `native/useOpenPullRequest.ts`: links to them, `components/ui/AppSymbol.android.tsx`: three icons, `App.tsx`: mounts `PageAlertsSubscriber`; the
+  `Stack.tsx`: the screen, `native/useOpenPullRequest.ts`: links to them, `components/ui/AppSymbol.android.tsx`: four icons, `App.tsx`: mounts `PageAlertsSubscriber`; the
   translations of both. `apps/mobile/modules/fork-page-alerts/` (new) is the alerts' native part,
   `apps/mobile/plugins/withForkColdStartLink.cjs` (new, added in `src/fork/appConfig.ts`) lets a tap open its
   link in an app Android had stopped.
