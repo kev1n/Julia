@@ -22,6 +22,7 @@ import { PullRequestGlyph } from "../../features/pull-requests/pullRequestGlyphs
 import { useOpenLinkedThread } from "../../features/threads/useOpenLinkedThread";
 import { cn } from "../../lib/cn";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { TicketPlaceContext, TicketText } from "../tickets/tickets";
 import { WorkingMark } from "./CaptainPortrait";
 import { askText, useCaptainOfChat } from "./captainsState";
 import { FoldingHeader } from "./FoldingHeader";
@@ -68,7 +69,7 @@ function CrewRow({ member }: { readonly member: CrewMember }) {
     >
       <View className="flex-row items-center gap-2">
         <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-base text-foreground">
-          {thread.title}
+          <TicketText text={thread.title} />
         </Text>
         {pullRequest ? (
           <View className="flex-row items-center gap-1">
@@ -96,7 +97,7 @@ function CrewRow({ member }: { readonly member: CrewMember }) {
           className={cn("text-sm", line.asks ? "text-primary-text" : "text-foreground-muted")}
         >
           {state ? <Text className="text-sm text-foreground">{state} </Text> : null}
-          {line.text}
+          <TicketText text={line.text} />
         </Text>
       ) : null}
     </Pressable>
@@ -158,7 +159,11 @@ export function CrewScreen({
                 onToggle={() => toggle(section.key)}
               />
             )}
-            renderItem={({ item }) => <CrewRow member={item} />}
+            renderItem={({ item }) => (
+              <TicketPlaceContext value={item.thread}>
+                <CrewRow member={item} />
+              </TicketPlaceContext>
+            )}
             stickySectionHeadersEnabled
             renderScrollComponent={Platform.OS === "ios" ? renderScrollView : undefined}
             contentInsetAdjustmentBehavior="automatic"

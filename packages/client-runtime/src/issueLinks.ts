@@ -13,6 +13,7 @@ import {
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";
+import { mayBeTicketUrl, mayNameTicket, resolveTicketLink } from "./ticketLinks.ts";
 
 type LinkProject = Pick<EnvironmentProject, "id" | "environmentId" | "repositoryIdentity">;
 
@@ -72,7 +73,7 @@ function parseStandaloneIssueLink(url: string) {
 
 /** Whether `url` is a standalone tracker's issue link, which only bindings can resolve. */
 export function isStandaloneIssueLink(url: string): boolean {
-  return parseStandaloneIssueLink(url) !== null;
+  return parseStandaloneIssueLink(url) !== null || mayBeTicketUrl(url);
 }
 
 const LINEAR_LINK_HINT_PATTERN = new RegExp(
@@ -82,7 +83,7 @@ const LINEAR_LINK_HINT_PATTERN = new RegExp(
 
 /** A cheap pre-check, so text without such a link never asks for the bindings. */
 export function mayContainStandaloneIssueLink(text: string): boolean {
-  return LINEAR_LINK_HINT_PATTERN.test(text);
+  return LINEAR_LINK_HINT_PATTERN.test(text) || mayNameTicket(text);
 }
 
 /**
@@ -150,16 +151,24 @@ export function resolveIssueLinkTarget<Project extends LinkProject>(input: {
   readonly preferredProjectId?: string | undefined;
   /** The environment's standalone trackers and bindings; without them only git-host links resolve. */
   readonly trackers?: IssueTrackerConnectionList | undefined;
-}): { readonly project: Project; readonly ref: IssueRef } | null {
+}): { readonly project: Project; readonly ref: IssueRef; readonly url?: string } | null {
   // A link names its server's port; a binding does only when its remote or web URL did.
   const authority = linkAuthority(input.url);
   const parsed = parseIssueLink(input.url, authority, input.projects);
   if (parsed === null)
-    return resolveStandaloneIssueLink(
-      input.url,
-      input.projects,
-      input.trackers,
-      input.preferredProjectId,
+    return (
+      resolveTicketLink({
+        url: input.url,
+        projects: input.projects,
+        trackers: input.trackers,
+        preferredProjectId: input.preferredProjectId,
+      }) ??
+      resolveStandaloneIssueLink(
+        input.url,
+        input.projects,
+        input.trackers,
+        input.preferredProjectId,
+      )
     );
   const { definition, link } = parsed;
   const onHost = input.projects.flatMap((project) =>

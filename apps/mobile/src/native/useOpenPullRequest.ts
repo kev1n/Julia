@@ -50,7 +50,6 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
       serverConfigs.has(environmentId),
     );
     if (!destination) {
-      if (openPageLink(url)) return true;
       // An issue link from the same text opens the issue; anything else leaves for the browser.
       const environmentId = context && EnvironmentId.make(context.environmentId);
       const issuesEnabled =
@@ -71,7 +70,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
               trackers: connections?._tag === "Success" ? connections.value : undefined,
             })
           : null;
-      if (!issue || !environmentId) return tryOpenWebLink(url, "pull-request");
+      if (!issue || !environmentId) return openPageLink(url) || tryOpenWebLink(url, "pull-request");
       const candidate = pullRequestCandidateForIssueLink(url, issue.ref);
       if (candidate) {
         const preview = await readPreview({ environmentId, input: candidate.target });
@@ -98,7 +97,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
         ...(issue.ref.host === undefined ? {} : { host: issue.ref.host }),
         scope: issue.ref.scope,
         issueKey: issue.ref.key,
-        url,
+        url: issue.url ?? url,
       };
       if (replace) navigation.dispatch(StackActions.replace("Issue", issueParams));
       else navigation.dispatch(StackActions.push("Issue", issueParams));

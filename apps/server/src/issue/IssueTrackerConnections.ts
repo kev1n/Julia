@@ -136,6 +136,7 @@ const make = Effect.gen(function* () {
         account: probe.account,
         detail: null,
         ...(probe.workspace === undefined ? {} : { workspace: probe.workspace }),
+        ...(probe.mentions === undefined ? {} : { mentions: probe.mentions }),
         scopes: probe.scopes,
         fields: credential.fields,
       })),
@@ -361,6 +362,7 @@ const make = Effect.gen(function* () {
       account: probed.account,
       detail: null,
       ...(probed.workspace === undefined ? {} : { workspace: probed.workspace }),
+      ...(probed.mentions === undefined ? {} : { mentions: probed.mentions }),
       scopes: probed.scopes,
       fields: credential.fields,
     };

@@ -42,6 +42,7 @@ import type { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
 import type { updateCommand } from "./cli/update.ts";
 import type { usageCommand } from "./cli/usage.ts";
 import type { workflowCommand } from "./cli/workflow.ts";
+import type { ticketsCommand } from "./fork/tickets/cli.ts";
 import { isServerRunning } from "./cli/serverStop.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
 import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1 } from "./outboundHttp.ts";
@@ -129,6 +130,7 @@ type LoadedCliSubcommand =
   | typeof threadCommand
   | typeof feedbackCommand
   | typeof usageCommand
+  | typeof ticketsCommand
   | typeof workflowCommand
   | typeof upCommand
   | typeof statusCommand
@@ -234,6 +236,11 @@ function makeSubcommandEntries(
       name: "usage",
       description: "Read usage and subscription limits as JSON from the running local server.",
       load: () => import("./cli/usage.ts").then((m) => m.usageCommand),
+    },
+    {
+      name: "tickets",
+      description: "Connect the running server to your own ticket service.",
+      load: () => import("./fork/tickets/cli.ts").then((m) => m.ticketsCommand),
     },
     {
       name: "feedback",

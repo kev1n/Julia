@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { isAnswerable, speakerOf } from "@t3tools/client-runtime/state/asks";
+import { type Ask, isAnswerable, speakerOf } from "@t3tools/client-runtime/state/asks";
 import type { NeedQueue } from "@t3tools/client-runtime/state/need-queue";
 import type { Need } from "@t3tools/client-runtime/state/needs-you";
 import { useNavigate } from "@tanstack/react-router";
@@ -19,6 +19,7 @@ import { cn } from "../../lib/utils";
 import { useSidebarPendingFileDropStore } from "../../sidebarPendingFileDropStore";
 import { textDirection } from "../../textDirection";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { TicketPlaceContext } from "../tickets/TicketText";
 import { AskBox, type AskBoxHandle, AskQuestion, Exchange } from "./AskChat";
 import { openCaptainDialog } from "./captainActions";
 import { CaptainPortrait } from "./CaptainPortrait";
@@ -100,6 +101,12 @@ function AllNeeds({ needs, onPick }: { needs: ReadonlyArray<Need>; onPick: (need
   );
 }
 
+/** Its tickets are those of the machine that asks. This page has no panel of its own. */
+const ticketPlaceOf = ({ thread, chat }: Ask) => ({
+  environmentId: (thread ?? chat)?.environmentId ?? null,
+  panel: null,
+});
+
 const LANE_CLASS = "mx-auto w-full max-w-(--chat-content-max-width)";
 
 /** One question after what was answered before it, and the message box that answers it. */
@@ -178,7 +185,9 @@ export function NeedsYouPage() {
           </p>
         ))}
         {queue.ask ? (
-          <CurrentNeed queue={queue} />
+          <TicketPlaceContext value={ticketPlaceOf(queue.ask)}>
+            <CurrentNeed queue={queue} />
+          </TicketPlaceContext>
         ) : open.length > 0 ? (
           <Empty>
             <EmptyHeader>

@@ -60,6 +60,7 @@ import { parseUrl } from "@t3tools/shared/url";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import { readShared } from "../fork/tickets/issueCaller.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
@@ -136,15 +137,20 @@ function resolveGitHostBindings(
   }));
 }
 
-function findStandaloneIssueUrl(trackers: ReadonlyArray<StandaloneIssueTrackerApi>, value: string) {
+const findStandaloneIssueUrl = Effect.fnUntraced(function* (
+  trackers: ReadonlyArray<StandaloneIssueTrackerApi>,
+  value: string,
+) {
   const url = parseUrl(value);
   if (url === null) return null;
   for (const api of trackers) {
-    const link = api.parseIssueUrl(url);
+    const link = api.resolveIssueUrl
+      ? yield* api.resolveIssueUrl(url).pipe(Effect.mapError(toIssueError("resolveUrl")))
+      : api.parseIssueUrl(url);
     if (link !== null) return { api, tracker: api.kind, link };
   }
   return null;
-}
+});
 
 /** Lower case, so a scope keeps its cursor whichever project's spelling is read. Clients group by the leading host. */
 function listCursorKey(project: ProjectTrackerBinding): string {
@@ -670,19 +676,18 @@ const make = Effect.gen(function* () {
         input.refresh === true ? invalidateDetail(project, input.key) : Effect.void,
       ),
       Effect.flatMap((project) =>
-        Cache.get(
-          details,
-          new DetailRead(
-            detailCacheKey(project, input.key),
-            project.api
-              .getIssue({
-                cwd: project.project.workspaceRoot,
-                host: project.host,
-                scope: project.scope,
-                key: input.key,
-              })
-              .pipe(Effect.mapError(toIssueError("detail"))),
-          ),
+        readShared(
+          project.tracker,
+          project.api
+            .getIssue({
+              cwd: project.project.workspaceRoot,
+              host: project.host,
+              scope: project.scope,
+              key: input.key,
+            })
+            .pipe(Effect.mapError(toIssueError("detail"))),
+          (lookup) =>
+            Cache.get(details, new DetailRead(detailCacheKey(project, input.key), lookup)),
         ).pipe(Effect.map((issue) => toDetail(project, issue))),
       ),
     );
@@ -921,7 +926,7 @@ const make = Effect.gen(function* () {
     function* (url, preferredProjectId) {
       const recognized = sourceControlDefinitions.parseIssueUrl(url);
       const standalone =
-        recognized === null ? findStandaloneIssueUrl(yield* registry.standalone, url) : null;
+        recognized === null ? yield* findStandaloneIssueUrl(yield* registry.standalone, url) : null;
       const gitHost = recognized ?? (standalone === null ? yield* parseOnProjectHost(url) : null);
       const parsed =
         gitHost === null

@@ -700,6 +700,13 @@ export const IssueTrackerConnection = Schema.Struct({
   /** The workspace the credential reaches, as its issue URLs name it; links elsewhere are foreign. */
   workspace: Schema.optional(TrimmedNonEmptyString),
   scopes: Schema.Array(IssueTrackerScope),
+  /** Fork: what names an issue in a text beside its URL: a bare key's prefixes, and link starts. */
+  mentions: Schema.optional(
+    Schema.Struct({
+      prefixes: Schema.Array(TrimmedNonEmptyString),
+      linkPrefixes: Schema.Array(TrimmedNonEmptyString),
+    }),
+  ),
   /** What was saved for each of `credential.fields`, so a form can show and resend it. */
   fields: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });

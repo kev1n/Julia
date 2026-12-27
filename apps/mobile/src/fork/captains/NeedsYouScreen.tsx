@@ -25,8 +25,9 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useOpenLinkedThread } from "../../features/threads/useOpenLinkedThread";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { useEnvironmentServerConfig } from "../../state/entities";
+import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
+import { TicketPlaceContext } from "../tickets/tickets";
 import { AskBox } from "./AskBox";
 import { AskQuestion, useQuestionRoom } from "./AskQuestion";
 import { needText, outsideAsksAtom } from "./captainsState";
@@ -111,56 +112,61 @@ function CurrentNeed(props: {
   const pasteIntoChat = usePasteIntoChat(ask.chat);
   const [boxHeight, setBoxHeight] = useState(0);
   const room = useQuestionRoom(boxHeight);
+  const firstProject = useProjects()[0];
   if (box === null) return null;
+  const asking = ask.thread ?? ask.chat;
+  const place = asking ?? (firstProject && { ...firstProject, projectId: firstProject.id }) ?? null;
   return (
-    <View className="flex-1">
-      <ScreenScrollView
-        {...scrollProps}
-        className="flex-1"
-        contentInsetAdjustmentBehavior="automatic"
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
-        contentContainerStyle={{
-          flexGrow: 1,
-          justifyContent: "flex-end",
-          gap: 14,
-          paddingHorizontal: 16,
-          paddingVertical: 16,
-        }}
-      >
-        {props.errors}
-        <View className="grow" />
-        {queue.answered.map((answered) => (
-          <Exchange {...answered} key={answered.key} />
-        ))}
-        <View onLayout={onAskLayout}>
-          <AskQuestion
+    <TicketPlaceContext value={place}>
+      <View className="flex-1">
+        <ScreenScrollView
+          {...scrollProps}
+          className="flex-1"
+          contentInsetAdjustmentBehavior="automatic"
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+          contentContainerStyle={{
+            flexGrow: 1,
+            justifyContent: "flex-end",
+            gap: 14,
+            paddingHorizontal: 16,
+            paddingVertical: 16,
+          }}
+        >
+          {props.errors}
+          <View className="grow" />
+          {queue.answered.map((answered) => (
+            <Exchange {...answered} key={answered.key} />
+          ))}
+          <View onLayout={onAskLayout}>
+            <AskQuestion
+              key={ask.askKey}
+              ask={ask}
+              box={box}
+              told={told}
+              onTell={() => setToldKey(ask.askKey)}
+              onToldLayout={onToldLayout}
+              room={isAnswerable(ask) ? room : undefined}
+              onPick={box.pick}
+              onSkip={queue.skip}
+              onDrop={queue.drop}
+              hasNext={queue.hasNext}
+            />
+          </View>
+        </ScreenScrollView>
+        {isAnswerable(ask) ? (
+          <AskBox
             key={ask.askKey}
             ask={ask}
             box={box}
-            told={told}
-            onTell={() => setToldKey(ask.askKey)}
-            onToldLayout={onToldLayout}
-            room={isAnswerable(ask) ? room : undefined}
-            onPick={box.pick}
-            onSkip={queue.skip}
-            onDrop={queue.drop}
-            hasNext={queue.hasNext}
+            autoFocus={keyboardOpen}
+            bottomInset={keyboardOpen ? 0 : bottomInset}
+            onHeightChange={setBoxHeight}
+            onPasteImages={(uris) => void pasteIntoChat(uris)}
           />
-        </View>
-      </ScreenScrollView>
-      {isAnswerable(ask) ? (
-        <AskBox
-          key={ask.askKey}
-          ask={ask}
-          box={box}
-          autoFocus={keyboardOpen}
-          bottomInset={keyboardOpen ? 0 : bottomInset}
-          onHeightChange={setBoxHeight}
-          onPasteImages={(uris) => void pasteIntoChat(uris)}
-        />
-      ) : null}
-    </View>
+        ) : null}
+      </View>
+    </TicketPlaceContext>
   );
 }
 

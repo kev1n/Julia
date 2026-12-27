@@ -1,3 +1,4 @@
+import { hasWebPage } from "@t3tools/client-runtime/ticket-links";
 import type { IssueListEntry } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
@@ -33,7 +34,7 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
       {seed && tracker ? (
         <>
           <PullRequestDetailTitleRow className="gap-2">
-            <IssueStateGlyph state={seed.state} />
+            <IssueStateGlyph state={seed.state} tracker={seed.tracker} />
             <span className="shrink-0 font-mono text-xs text-muted-foreground">
               {seed.displayKey}
             </span>
@@ -41,14 +42,16 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
               <tracker.Icon aria-hidden className="mr-1 inline size-3 align-[-2px]" />
               {seed.scope}
             </span>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt`Open on ${{ provider: tracker.providerName }}`}
-              render={<a href={seed.url} target="_blank" rel="noopener noreferrer" />}
-            >
-              <ExternalLinkIcon aria-hidden className="size-3.5" />
-            </Button>
+            {hasWebPage(seed.tracker) ? (
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt`Open on ${{ provider: tracker.providerName }}`}
+                render={<a href={seed.url} target="_blank" rel="noopener noreferrer" />}
+              >
+                <ExternalLinkIcon aria-hidden className="size-3.5" />
+              </Button>
+            ) : null}
           </PullRequestDetailTitleRow>
           {/* Leaves room for the edit button, so the title wraps the same once loaded. */}
           <h2 className="pr-7 text-base font-semibold leading-snug" dir={textDirection(seed.title)}>

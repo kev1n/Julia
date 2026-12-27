@@ -786,6 +786,38 @@ the list to signed-in clients; no agent tool or instruction mentions it.
   opens in the default browser, a sign-in on another origin too. Pages get clipboard and
   notifications, and no other permission.
 
+**Tickets** (`packages/issue-tracker-tickets`, `fork/tickets/` in `apps/server/src`, `apps/web/src`
+and `apps/mobile/src`, `packages/client-runtime/src/ticketLinks.ts`). The user's own ticket service as a
+third standalone issue tracker, kind `tickets`, beside Linear and Jira: an address and a token in
+Settings, one scope, and the same Issues page, panel and agent tools. The service answers T3's own issue
+shapes under `<address>/api/tickets`, so the driver (`TicketsIssueTracker.ts`) only checks them.
+
+- Mentions: a link to `<address>/tickets/<key>`, a link that starts with one of the service's
+  `linkPrefixes` (old links), and a bare key with one of its `prefixes` open the ticket in the right
+  panel of the chat they are in, in a captain's bubbles, crew rows and a ticket's own text too; the phone
+  opens its issue screen. Inline code that is exactly a key counts, code blocks do not. Under Needs you,
+  which has no panel, the Issues page opens with the ticket. A click with a key held stays the browser's.
+- A ticket belongs to the service, not to a project: it opens from any thread whose machine is connected.
+  A project has to be linked (Settings, or `--project` below) only for the Issues page to list tickets, and
+  for agents to list, file or name them by key alone.
+- No page stands behind a ticket's address, so nothing offers to open it in the browser (`hasWebPage`).
+- Who is calling: the service hides some tickets from agents that do not run on Claude, by the headers
+  `X-Julia-Agent` (the driver) and `X-Julia-Thread`. `IssueTrackerCaller` holds the caller and is an
+  unknown agent unless someone says otherwise; `ws.ts` says "the user" for the user's own screens and
+  the MCP issue tools name their thread. So a new path that forgets it, and a workflow, count as an
+  unknown agent. What the user's screens read is cached for them alone (`readShared`), and
+  `list_thread_issues` asks for a linked ticket's title again as the agent, since the link keeps the
+  one the user saw (`linksForAgent`).
+- Each server holds its own connection, to one service. Connect a machine from a script, with the
+  server running and the token in a file of mode 600:
+
+  ```
+  t3 tickets connect --address http://desk.example:4100 --token-file ~/.config/julia/tickets-token
+  ```
+
+  `--project <id or folder>` also links that project. The command checks the token with the service
+  and saves nothing when it is refused; running it again replaces what is saved.
+
 **Agents know about chat tabs** (`packages/shared/src/chatStrip.ts`). For agents every chat tab is a
 thread of its own. When a thread has several, `t3_thread_read` (and `t3_fleet_thread_read`, which
 uses the same service) lists them all on its first page, last used first: id, title, status, when
@@ -1169,6 +1201,21 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   partition's rules, `preload.ts`, `ipc/channels.ts` and `ipc/DesktopIpcHandlers.ts`: `setOutsidePages`; tests
   in `DesktopWindow.test.ts`, `Manager.test.ts` and `CdpRelay.test.ts`; in `apps/mobile/src/`,
   `Stack.tsx`: the screen, `native/useOpenPullRequest.ts`: links to them, `components/ui/AppSymbol.android.tsx`: three icons; the translations of both.
+- Tickets, server: `packages/contracts/src/issue.ts` (`mentions` on a connection);
+  `packages/source-control-core/src/server/IssueTracker.ts` (`resolveIssueUrl`, `mentions`),
+  `IssueTrackerCaller.ts` (new) and `package.json`; in `apps/server/src/`, `issue/IssueTrackerRegistry.ts`,
+  `issue/IssueTrackerConnections.ts` (passes `mentions` on), `issue/IssueService.ts` (`readShared`,
+  `resolveIssueUrl`), `ws.ts` and `mcp/toolkits/issues/handlers.ts` (who is calling; tests in
+  `handlers.test.ts`), `binCli.ts` (the command); `apps/server/package.json`, `scripts/release-smoke.ts`,
+  `pnpm-lock.yaml`.
+- Tickets, clients: in `packages/client-runtime/`, `src/issueLinks.ts`, `src/state/issueTrackers.ts`
+  (`mentions`, the connections read at most every two minutes) and `package.json`; in `apps/web/src/`,
+  `markdown/wordsHast.ts` and `components/ChatMarkdown.tsx` (keys as links), `index.css`, `lib/openIssueLink.ts`,
+  `components/issue/` (name, icon, states without colour, no way to the browser) and its callers
+  `RightPanelTabs.tsx`, `ThreadStatusIndicators.tsx`, `chat/ThreadDetailsIssueRows.tsx`,
+  `settings/IssueTrackerSettings.tsx` (icon); in `apps/mobile/src/`, `native/SelectableMarkdownText.tsx`,
+  `native/useOpenPullRequest.ts` (a ticket comes before a page), `features/pull-requests/pullRequestAutolinks.ts`
+  (inline code) and `features/issues/` (as on the web).
 - `packages/provider-core/src/server/ProviderAdapter.ts` (`crewInstructions` on the runtime policy),
   `runtimeInstructions.ts` (adds it to the block) and `orchestrationInstructions.ts` (takes it off an
   echoed prompt); `packages/shared/src/t3McpToolPresentation.ts`: the tools' labels;

@@ -162,6 +162,7 @@ import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
 import { useOpenIssueLink } from "../lib/openIssueLink";
+import { withTickets } from "../fork/tickets/markdownTickets";
 import {
   preloadIssueDetailPanel,
   preloadPullRequestDetailPanel,
@@ -197,6 +198,7 @@ import {
   mayContainStandaloneIssueLink,
   resolveIssueLinkTarget,
 } from "@t3tools/client-runtime/issue-links";
+import { hasWebPage } from "@t3tools/client-runtime/ticket-links";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   pullRequestLinkPanelTarget,
@@ -950,7 +952,7 @@ function useChatMarkdownState(
   const issueTrackers =
     useEnvironmentQuery(
       hasStandaloneIssueLink && environmentId !== null
-        ? issueTrackerEnvironment.connections({ environmentId, input: {} })
+        ? issueTrackerEnvironment.mentions({ environmentId, input: {} })
         : null,
     ).data ?? undefined;
   const [preferredEditor] = usePreferredEditor(availableEditors);
@@ -1881,7 +1883,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
               canOpenInPreview,
               threadLinkAction,
               position: { x: event.clientX, y: event.clientY },
-              showContextMenu: (items, position) => api.contextMenu.show(items, position, source),
+              showContextMenu: (items, position) =>
+                api.contextMenu.show(
+                  issueTarget === null || hasWebPage(issueTarget.ref.tracker)
+                    ? items
+                    : items.filter(({ id }) => id === "copy-link"),
+                  position,
+                  source,
+                ),
               openInPreview: async (target) => {
                 const result = await openExternalLinkInPreview(target);
                 if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -2609,7 +2618,7 @@ function ChatMarkdown({
   const bindMarkdownRef = (node: HTMLElement | null) => {
     markdownRef.current = node;
   };
-  const markdown = parseOptions(extensions, {
+  const markdown = parseOptions(withTickets(extensions, componentState.issueTrackers), {
     math: componentState.mathEnabled,
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,

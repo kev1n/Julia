@@ -5,6 +5,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { Spinner } from "../../components/ui/spinner";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { textDirection } from "../../textDirection";
+import { TicketPlaceContext } from "../tickets/TicketText";
 import { Said, Words } from "./AskChat";
 import { CaptainPortrait } from "./CaptainPortrait";
 import { useCaptainOfChat, useCaptainRecordOfChat } from "./captainsState";
@@ -49,7 +50,11 @@ export function CaptainIntro({ threadRef }: { threadRef: ScopedThreadRef | null 
   return (
     <div className="chat-content-lane pb-2" data-testid="captain-intro">
       <Said by={captain}>
-        <Words text={gt`I look after this: ${{ role: captain.role }}`} />
+        <TicketPlaceContext
+          value={{ environmentId: threadRef?.environmentId ?? null, panel: threadRef }}
+        >
+          <Words text={gt`I look after this: ${{ role: captain.role }}`} />
+        </TicketPlaceContext>
       </Said>
     </div>
   );

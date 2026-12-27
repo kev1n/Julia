@@ -19,6 +19,7 @@ import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { useContext, useState } from "react";
 import { Platform, Pressable, Share, View } from "react-native";
+import { hasWebPage } from "@t3tools/client-runtime/ticket-links";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 
@@ -107,13 +108,14 @@ function IssueReactions(props: {
 }
 
 function IssueStateControl(props: {
+  readonly tracker: string;
   readonly state: IssueState;
   readonly states: ReadonlyArray<IssueState>;
   readonly busy: boolean;
   readonly onMove: (state: string) => void;
 }) {
   const gt = useGT();
-  const status = issueStatus(props.state);
+  const status = issueStatus(props.state, props.tracker);
   const moves = props.states;
   const trigger = (
     <Pressable
@@ -163,6 +165,7 @@ function IssueIdentity(props: {
   return (
     <View className="gap-3">
       <IssueStateControl
+        tracker={issue.tracker}
         state={issue.state}
         states={access?.states ?? []}
         busy={props.busy}
@@ -649,12 +652,16 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   : []),
                 ...(url
                   ? [
-                      {
-                        id: "open-on-host",
-                        title: gt`Open on the tracker`,
-                        icon: "arrow.up.right",
-                        onPress: () => void tryOpenExternalUrl(url),
-                      },
+                      ...(hasWebPage(params.tracker)
+                        ? [
+                            {
+                              id: "open-on-host",
+                              title: gt`Open on the tracker`,
+                              icon: "arrow.up.right" as const,
+                              onPress: () => void tryOpenExternalUrl(url),
+                            },
+                          ]
+                        : []),
                       {
                         id: "copy-link",
                         title: gt`Copy link`,
