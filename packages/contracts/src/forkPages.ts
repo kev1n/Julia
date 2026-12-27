@@ -4,6 +4,9 @@ import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { KeybindingShortcut } from "./keybindings.ts";
 
+/** A path on the page's own origin; one that could name another origin is refused. */
+const PagePath = Schema.String.check(Schema.isPattern(/^\/(?!\/)[^?#\s\\]*$/));
+
 export const ForkPage = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
@@ -11,6 +14,8 @@ export const ForkPage = Schema.Struct({
   icon: Schema.optional(Schema.String),
   /** An http or https address; the server leaves out a page with any other. */
   url: Schema.String,
+  /** Where the page's origin takes push subscriptions, and shows the text of one alert. */
+  alerts: Schema.optional(Schema.Struct({ subscribe: PagePath, show: PagePath })),
 });
 export type ForkPage = typeof ForkPage.Type;
 

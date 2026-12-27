@@ -528,7 +528,8 @@ and Usage > Machines and the usage line in the new task Environment picker (abov
 is agent-side, so the phone sees it only in the agents' transcripts. Not on the phone, because it
 has no matching screen: the Auto chip (the phone's new-thread flow has no machine balancing at all),
 the large environment-list pictures (the phone's environment rows draw the glyph at 14 pt, and the
-picture keeps that height). No push notifications (the fork build has no Firebase project) and no T3
+picture keeps that height). No push notifications about threads (the fork build has no Firebase
+project; alerts of your own web apps do arrive, see Outside pages) and no T3
 Connect (no Clerk keys); pairing is direct, for example over a tailnet.
 
 The phone stays current without reinstalling. The app is Expo with `expo-updates`, and its runtime
@@ -782,6 +783,24 @@ the list to signed-in clients; no agent tool or instruction mentions it.
   question, at `/pages/<id>?at=<path>` (`useOpenPageLink.ts` on web and phone); Back leads to the chat.
   A click with a key held, and any other path of the same site, go to the browser: a page that needs
   one, for push say, can live beside the others.
+- Alerts, on Android only (`apps/mobile/src/fork/pages/pageAlerts.ts`,
+  `apps/mobile/modules/fork-page-alerts/`): a page's `alerts` names two paths on its origin.
+  `GET <subscribe>` answers `{publicKey, phones}`: the VAPID key, and the lowercase hex SHA-256 of each
+  endpoint the service sends to; without `phones` the app trusts its own note of what it sent. `POST
+  <subscribe>` takes `{endpoint, p256dh, auth}` with the page's origin as `Origin`, any 2xx meaning kept;
+  each phone is one more. Neither is asked with cookies or followed through a redirect. The app asks once
+  for the notification permission and subscribes by itself. It posts only a subscription that is new, has
+  changed or is missing from `phones`, since the service may greet each with a test alert, and checks at
+  its start and at a return to the front, at most every five minutes. A failure is tried again after a
+  minute or when the connection returns, a 404 or 410 at the next start. An endpoint Google renews is
+  posted at once, without the app being open. Registrations and links go by the address, not the page's
+  `id`, which another machine may give to another origin.
+  The service sends standard Web Push whose text is JSON `{title, body, tag, text}`; one with the
+  `tag` of an earlier one of that page replaces it and alerts again. A tap opens `<show>#<encodeURIComponent of
+  {title, text, at}>`, `at` in epoch ms, on the page's screen. Google's push service delivers it through UnifiedPush's embedded
+  distributor, which needs Google Play services and no Firebase project; other distributor apps are
+  never used. To stop alerts, turn off the channel Alerts in Android's settings for the app: taking
+  `alerts` out of the file only stops new subscriptions.
 - Links between pages stay in the window (the app hands their origins to the main process); any other
   opens in the default browser, a sign-in on another origin too. Pages get clipboard and
   notifications, and no other permission.
@@ -927,8 +946,10 @@ branch and the rest of the message are still checked.
   file. Without it there are none.
 - `fork-pages.json`: the user's own web apps (Outside pages), in the order of their rows:
   `[{"id": "mail", "label": "Mail", "icon": "mail", "url": "https://tools.example.com/mail"}]`. `icon`
-  is `mail`, `users`, `shop` or `banknotes`; any other, or none, gets a plain window. A page whose
-  address is not http or https is left out. Clients notice a change within a minute. Without the file
+  is `mail`, `users`, `shop`, `banknotes` or `wallet`; any other, or none, gets a plain window. A page whose
+  address is not http or https is left out. Optional: `"alerts": {"subscribe": "/api/alerts", "show":
+  "/alerts"}`, paths on the page's own origin where the phone app subscribes to its alerts and shows one
+  (Outside pages). Clients notice a change within a minute. Without the file
   there are none.
 - `fork-thread-history.json` (mode 600): offloading settled threads.
   `{"store": "azure-keyvault", "keyVault": "<vault name>", "secret": "<secret name>"}`, the same on
@@ -1204,7 +1225,10 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   in `apps/desktop/src/`, `window/DesktopWindow.ts`, `preview/Manager.ts` and `preview/CdpRelay.ts`: the
   partition's rules, `preload.ts`, `ipc/channels.ts` and `ipc/DesktopIpcHandlers.ts`: `setOutsidePages`; tests
   in `DesktopWindow.test.ts`, `Manager.test.ts` and `CdpRelay.test.ts`; in `apps/mobile/src/`,
-  `Stack.tsx`: the screen, `native/useOpenPullRequest.ts`: links to them, `components/ui/AppSymbol.android.tsx`: three icons; the translations of both.
+  `Stack.tsx`: the screen, `native/useOpenPullRequest.ts`: links to them, `components/ui/AppSymbol.android.tsx`: four icons, `App.tsx`: mounts `PageAlertsSubscriber`; the
+  translations of both. `apps/mobile/modules/fork-page-alerts/` (new) is the alerts' native part,
+  `apps/mobile/plugins/withForkColdStartLink.cjs` (new, added in `src/fork/appConfig.ts`) lets a tap open its
+  link in an app Android had stopped.
 - Tickets, server: `packages/contracts/src/issue.ts` (`mentions` on a connection);
   `packages/source-control-core/src/server/IssueTracker.ts` (`resolveIssueUrl`, `mentions`),
   `IssueTrackerCaller.ts` (new) and `package.json`; in `apps/server/src/`, `issue/IssueTrackerRegistry.ts`,

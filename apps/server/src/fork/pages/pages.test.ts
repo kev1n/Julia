@@ -11,7 +11,13 @@ import * as ServerConfig from "../../config.ts";
 import { listPages } from "./pages.ts";
 
 const mail = { id: "mail", label: "Mail", icon: "mail", url: "https://tools.example.com/mail" };
-const payouts = { id: "payouts", label: "Payouts", url: "http://tools.example.com/payouts" };
+const alerts = { subscribe: "/api/alerts", show: "/alerts" };
+const payouts = {
+  id: "payouts",
+  label: "Payouts",
+  url: "http://tools.example.com/payouts",
+  alerts,
+};
 
 it.effect("lists the web pages of the machine's file, and says when it cannot read it", () =>
   Effect.gen(function* () {
@@ -30,7 +36,15 @@ it.effect("lists the web pages of the machine's file, and says when it cannot re
     write(JSON.stringify([mail, script, file, words, payouts]));
     assert.deepEqual(yield* listPages, { pages: [mail, payouts] });
 
-    for (const broken of ["[{", JSON.stringify([mail, { id: "nameless" }])]) {
+    // A subscription goes to the page's own origin, never to another one.
+    const elsewhere = ["//evil.example.com/a", "/\\evil.example.com", "https://evil.example.com/a"];
+    for (const broken of [
+      "[{",
+      JSON.stringify([mail, { id: "nameless" }]),
+      ...elsewhere.map((subscribe) =>
+        JSON.stringify([{ ...mail, alerts: { ...alerts, subscribe } }]),
+      ),
+    ]) {
       write(broken);
       const { pages, error } = yield* listPages;
       assert.deepEqual(pages, []);
