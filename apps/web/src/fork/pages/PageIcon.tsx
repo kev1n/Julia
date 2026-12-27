@@ -5,6 +5,7 @@ import {
   MailIcon,
   StoreIcon,
   UsersIcon,
+  WalletIcon,
 } from "lucide-react";
 
 const ICONS: Readonly<Record<string, LucideIcon>> = {
@@ -12,6 +13,7 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   mail: MailIcon,
   shop: StoreIcon,
   users: UsersIcon,
+  wallet: WalletIcon,
 };
 
 /** The icon a machine's file names for a page. The phone knows the same names (HomePages.tsx). */
