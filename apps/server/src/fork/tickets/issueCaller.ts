@@ -21,7 +21,7 @@ const HEADER_WORD = /^[\x21-\x7e]{1,300}$/;
 const word = (value: string | undefined) =>
   value !== undefined && HEADER_WORD.test(value) ? value : "unknown";
 
-export function callerOf(
+function callerOf(
   scope: Pick<McpInvocationScope, "environmentId" | "thread" | "client">,
 ): IssueCaller {
   const { thread, client } = scope;

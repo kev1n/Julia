@@ -201,7 +201,7 @@ const link = (name: string) => page.getByRole("link", { name, exact: true }).fir
 const opened = (key: string) =>
   expect.element(page.getByRole("heading", { name: `Title of ${key}` })).toBeVisible();
 
-it("opens every mention in a thread beside it, and the ones in the ticket too", async () => {
+it("opens every mention in a thread beside it", async () => {
   await using _app = await openApp(`/${ENVIRONMENT_ID}/csv`);
   for (const [name, key] of [
     ["ABC-1", "ABC-1"],
@@ -216,6 +216,12 @@ it("opens every mention in a thread beside it, and the ones in the ticket too", 
   for (const none of ["UTF-8", "ABC-5", "ABC-6"]) {
     expect(link(none).elements()).toEqual([]);
   }
+});
+
+it("opens the tickets a ticket names, and offers no way to the browser", async () => {
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/csv`);
+  await userEvent.click(link("ABC-1"));
+  await opened("ABC-1");
   expect(page.getByRole("link", { name: /^Open .* on Tickets$/ }).elements()).toEqual([]);
   await userEvent.click(link("ABC-40"));
   await opened("ABC-40");
