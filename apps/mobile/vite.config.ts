@@ -37,6 +37,8 @@ const reactTests = [
   "src/components/ui/SearchField.test.tsx",
   "src/features/files/ZipArchiveView.test.tsx",
   "src/features/files/WorkspaceFileWebPreview.test.tsx",
+  // Fork: fork/pages.
+  "src/fork/pages/PageCard.test.tsx",
   "src/features/pull-requests/guide/useReviewGuide.test.tsx",
   "src/features/settings/SettingsServerControlsRouteScreen.test.tsx",
   "src/features/settings/SettingsScheduledTasksRouteScreen.test.tsx",

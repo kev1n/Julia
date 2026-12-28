@@ -2,8 +2,9 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   cardParts,
   firstCardHeight,
+  holdRow,
+  letRowGo,
   mayHaveCards,
-  MAX_CARD_HEIGHT,
   type PageField,
   rememberCardHeight,
   showsCards,
@@ -55,11 +56,19 @@ export function PageCard(props: {
   const frame = useRef<ViewInstance>(null);
   const field = useRef<PageField | null>(null);
   const [height, setHeight] = useState(() => firstCardHeight(url));
+  const [scrolls, setScrolls] = useState(false);
   const [ready, setReady] = useState(false);
   // A page is laid out in whole pixels, so in a frame of 324.4 its right edge would be cut off.
   const [width, setWidth] = useState<number | null>(null);
-  const keep = () => setKeptRows((rows) => (rows.includes(rowId) ? rows : [...rows, rowId]));
-  const release = useEffectEvent(() => setKeptRows((rows) => rows.filter((id) => id !== rowId)));
+  const holds = useRef(false);
+  const hold = () => {
+    if (!holds.current) setKeptRows((rows) => holdRow(rows, rowId));
+    holds.current = true;
+  };
+  const release = useEffectEvent(() => {
+    if (holds.current) setKeptRows((rows) => letRowGo(rows, rowId));
+    holds.current = false;
+  });
   const showField = () => {
     const typedIn = field.current;
     if (typedIn === null) return;
@@ -85,7 +94,6 @@ export function PageCard(props: {
       ref={frame}
       collapsable={false}
       style={{ height }}
-      onTouchStart={keep}
       onLayout={({ nativeEvent }) => setWidth(Math.floor(nativeEvent.layout.width))}
     >
       {ready ? null : <View className="absolute inset-0 rounded-[20px] bg-subtle" />}
@@ -99,14 +107,15 @@ export function PageCard(props: {
             onFailed={props.onFailed}
             onReady={() => setReady(true)}
             card={{
-              scrolls: height >= MAX_CARD_HEIGHT,
+              scrolls,
               onHeight: (next) => {
-                rememberCardHeight(url, next);
-                setHeight(next);
+                rememberCardHeight(url, next.height);
+                setHeight(next.height);
+                setScrolls(next.scrolls);
               },
               onField: (next) => {
                 field.current = next;
-                keep();
+                hold();
                 showField();
               },
             }}

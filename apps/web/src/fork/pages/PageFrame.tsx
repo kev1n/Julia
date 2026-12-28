@@ -1,11 +1,17 @@
 import {
+  CARD_ANSWER_MS,
+  type CardHeight,
+  PAGE_LEAVE_MS,
+  PAGE_SETTLE_MS,
   type PageLook,
   pageAddress,
   pageHeightScript,
+  pageLeaveScript,
   pageThemeMessage,
   pageThemeScript,
   readPageHeight,
 } from "@t3tools/client-runtime/state/fork-pages";
+import { useBlocker } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -18,13 +24,25 @@ interface PageFrameProps {
   readonly onFailed: () => void;
   /** Once the page is drawn. */
   readonly onReady?: () => void;
-  /** Hears each height of the page's document, for a frame that is as high as its page. */
-  readonly onHeight?: (height: number) => void;
+  /** Makes it a card: hears each height of the page's document. */
+  readonly onHeight?: (height: CardHeight) => void;
 }
 
 /** Hidden until the page is drawn: a browser paints an empty frame white. */
 const frameClass = (ready: boolean) =>
   cn("absolute inset-0 size-full border-0", ready ? "opacity-100" : "opacity-0");
+
+/** False until the page has been in view for a moment, so that nobody presses what they do not see. */
+function useSettled(ready: boolean): boolean {
+  const [settled, setSettled] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits out a press that was aimed at what the page now covers
+  useEffect(() => {
+    if (!ready) return;
+    const timer = setTimeout(() => setSettled(true), PAGE_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [ready]);
+  return settled;
+}
 
 /** The look goes into the address once. A new address would reload the page and lose what is typed. */
 const useFirstAddress = (url: string) => useState(() => pageAddress(url, readPageLook()))[0];
@@ -40,29 +58,61 @@ export function PageIframe({ url, label, onFailed, onReady, onHeight }: PageFram
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [loaded, setLoaded] = useState(false);
   const [reachable, setReachable] = useState(false);
+  const [measured, setMeasured] = useState(false);
   const tell = (look: PageLook) =>
     frameRef.current?.contentWindow?.postMessage(pageThemeMessage(look), new URL(url).origin);
   useLookChanges(tell);
-  const measured = useEffectEvent((message: MessageEvent) => {
+  const hear = useEffectEvent((message: MessageEvent) => {
     const { contentWindow } = frameRef.current ?? {};
     if (!contentWindow || message.source !== contentWindow) return;
     const height = message.origin === new URL(url).origin ? readPageHeight(message.data) : null;
-    if (height !== null) onHeight?.(height);
+    if (height === null || !onHeight) return;
+    setMeasured(true);
+    onHeight(height);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a page of another origin can only tell its height by a message to the window it is framed in
   useEffect(() => {
     const view = frameRef.current?.ownerDocument.defaultView;
-    const listen = (message: MessageEvent) => measured(message);
+    const listen = (message: MessageEvent) => hear(message);
     view?.addEventListener("message", listen);
     return () => view?.removeEventListener("message", listen);
   }, []);
-  const ready = loaded && reachable;
+  const isCard = onHeight !== undefined;
+  // A browser does not tell an error page from the page itself; only the page says its height.
+  const ready = isCard ? measured : loaded && reachable;
+  const settled = useSettled(ready);
   const drawn = useEffectEvent(() => onReady?.());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page is drawn once two requests outside React have ended
   useEffect(() => {
     if (ready) drawn();
   }, [ready]);
-  const failed = useEffectEvent(onFailed);
+  // Never once the page is drawn: something may be typed in it.
+  const failed = useEffectEvent(() => {
+    if (!ready) onFailed();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an error page is known only by its silence, and a browser halts a page that is out of view or in a hidden tab
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame || !isCard || !loaded || ready) return;
+    const { ownerDocument } = frame;
+    let inView = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = () => {
+      clearTimeout(timer);
+      if (inView && !ownerDocument.hidden) timer = setTimeout(() => failed(), CARD_ANSWER_MS);
+    };
+    const observer = new IntersectionObserver((entries) => {
+      inView = entries.at(-1)?.isIntersecting === true;
+      wait();
+    });
+    observer.observe(frame);
+    ownerDocument.addEventListener("visibilitychange", wait);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+      ownerDocument.removeEventListener("visibilitychange", wait);
+    };
+  }, [isCard, loaded, ready]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a frame of another origin reports an unreachable page as loaded, so the server is asked beside it
   useEffect(() => {
     const abort = new AbortController();
@@ -82,6 +132,7 @@ export function PageIframe({ url, label, onFailed, onReady, onHeight }: PageFram
       // oxlint-disable-next-line react/iframe-missing-sandbox -- the user's own page, on its own origin, needs both to keep its login
       sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
       allow="clipboard-read; clipboard-write"
+      inert={!settled}
       className={frameClass(ready)}
       onLoad={() => {
         setLoaded(true);
@@ -104,12 +155,24 @@ export function PageWebview({ url, label, onFailed, onReady, onHeight }: PageFra
   const src = useFirstAddress(url);
   const viewRef = useRef<PageView | null>(null);
   const [ready, setReady] = useState(false);
+  const settled = useSettled(ready);
   // Electron reports the end of a load twice in a row, before React renders the first.
   const finishedRef = useRef(false);
   const tell = (look: PageLook) => {
     if (finishedRef.current) void viewRef.current?.executeJavaScript(pageThemeScript(url, look));
   };
   useLookChanges(tell);
+  useBlocker({
+    shouldBlockFn: async () => {
+      if (finishedRef.current)
+        await Promise.race([
+          viewRef.current?.executeJavaScript(pageLeaveScript(url)).catch(() => null),
+          new Promise((resolve) => setTimeout(resolve, PAGE_LEAVE_MS)),
+        ]);
+      return false;
+    },
+    enableBeforeUnload: false,
+  });
   const loadRef = useRef(0);
   const measure = async () => {
     const load = (loadRef.current += 1);
@@ -133,6 +196,10 @@ export function PageWebview({ url, label, onFailed, onReady, onHeight }: PageFra
   });
   // Back in a chat leaves the chat, whatever a card in it went through.
   const goesBack = useEffectEvent(() => finishedRef.current && !onHeight);
+  // A page over the whole window shows the server's own words for it.
+  const answeredWithError = useEffectEvent(() => {
+    if (onHeight) onFailed();
+  });
   const stopped = useEffectEvent(() => {
     if (!finishedRef.current) onFailed();
   });
@@ -148,6 +215,10 @@ export function PageWebview({ url, label, onFailed, onReady, onHeight }: PageFra
       };
       // -3: another navigation took over.
       if (isMainFrame && errorCode !== -3) failed();
+    };
+    const onNavigate = (event: Event) => {
+      const { httpResponseCode } = event as Event & { readonly httpResponseCode: number };
+      if (httpResponseCode >= 400) answeredWithError();
     };
     const onFinish = () => finished();
     const onStop = () => stopped();
@@ -166,12 +237,14 @@ export function PageWebview({ url, label, onFailed, onReady, onHeight }: PageFra
       { capture: true },
     );
     view.addEventListener("did-fail-load", onFail);
+    view.addEventListener("did-navigate", onNavigate);
     view.addEventListener("did-finish-load", onFinish);
     view.addEventListener("did-stop-loading", onStop);
     view.addEventListener("render-process-gone", onGone);
     return () => {
       unregister();
       view.removeEventListener("did-fail-load", onFail);
+      view.removeEventListener("did-navigate", onNavigate);
       view.removeEventListener("did-finish-load", onFinish);
       view.removeEventListener("did-stop-loading", onStop);
       view.removeEventListener("render-process-gone", onGone);
@@ -187,6 +260,7 @@ export function PageWebview({ url, label, onFailed, onReady, onHeight }: PageFra
       src={src}
       partition={PARTITION}
       aria-label={label}
+      inert={!settled}
       className={frameClass(ready)}
     />
   );

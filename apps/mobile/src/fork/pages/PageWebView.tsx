@@ -1,9 +1,13 @@
 import {
+  type CardHeight,
+  PAGE_LEAVE_MS,
+  PAGE_SETTLE_MS,
   type PageField,
   type PageLook,
   pageAddress,
   pageCardScript,
   pageForLink,
+  pageLeaveScript,
   type PageTheme,
   pageThemeScript,
   readPageField,
@@ -11,8 +15,9 @@ import {
   threadForPageLink,
 } from "@t3tools/client-runtime/state/fork-pages";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigation } from "@react-navigation/native";
+import { type EventArg, type NavigationAction, useNavigation } from "@react-navigation/native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { useHtmlRenderTheme } from "../../features/threads/HtmlRenderWebView";
@@ -49,6 +54,12 @@ function parsed(text: string): unknown {
   }
 }
 
+const isPageLeft = (message: unknown) =>
+  typeof message === "object" &&
+  message !== null &&
+  "type" in message &&
+  message.type === "page-left";
+
 export function usePageLook(): PageLook {
   const { appearance, variables } = useHtmlRenderTheme();
   const read = (name: string) => variables[`--${name}`] ?? "";
@@ -83,7 +94,7 @@ export const originOf = (url: string) => URL.parse(url)?.origin;
 interface CardProps {
   /** Whether the page is higher than its frame may be, and so scrolls in it. */
   readonly scrolls: boolean;
-  readonly onHeight: (height: number) => void;
+  readonly onHeight: (height: CardHeight) => void;
   readonly onField: (field: PageField) => void;
 }
 
@@ -104,6 +115,13 @@ export function PageWebView(props: {
   const webView = useRef<WebView<object>>(null);
   const [canGoBack, setCanGoBack] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [settled, setSettled] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits out a press that was aimed at what the page now covers
+  useEffect(() => {
+    if (!loaded) return;
+    const timer = setTimeout(() => setSettled(true), PAGE_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [loaded]);
   // The look goes into the address once. A new address would reload the page and lose what is typed.
   const [uri] = useState(() => pageAddress(url, look));
   const tellLook = useEffectEvent(() =>
@@ -118,55 +136,89 @@ export function PageWebView(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the theme is made anew in each render; its text says whether it changed
     lookKey,
   ]);
+  const navigation = useNavigation();
+  /** A card nobody typed in has nothing to save. */
+  const inUse = useRef(card === undefined);
+  const leave = useRef<(() => void) | null>(null);
+  const onRemove = useEffectEvent(
+    (event: EventArg<"beforeRemove", true, { readonly action: NavigationAction }>) => {
+      if (!loaded || !inUse.current || leave.current || event.defaultPrevented) return;
+      event.preventDefault();
+      const go = () => {
+        if (leave.current !== go) return;
+        clearTimeout(timer);
+        navigation.dispatch(event.data.action);
+        leave.current = null;
+      };
+      const timer = setTimeout(go, PAGE_LEAVE_MS);
+      leave.current = go;
+      webView.current?.injectJavaScript(pageLeaveScript(url));
+    },
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the screen goes only once the page could save what is typed
+  useEffect(() => navigation.addListener("beforeRemove", (event) => onRemove(event)), [navigation]);
   useHardwareBack(canGoBack && !card, () => {
     webView.current?.goBack();
     return true;
   });
   return (
-    <WebView<object>
-      ref={webView}
-      source={{ uri }}
-      // Hidden until the page is drawn: an empty web view is white.
-      style={{ flex: 1, backgroundColor: "transparent", opacity: loaded ? 1 : 0 }}
-      originWhitelist={["*"]}
-      decelerationRate={webViewDecelerationRate}
-      allowsInlineMediaPlayback
-      setSupportMultipleWindows={false}
-      onNavigationStateChange={(state) => setCanGoBack(state.canGoBack)}
-      {...(card
-        ? {
-            scrollEnabled: card.scrolls,
-            nestedScrollEnabled: card.scrolls,
-            overScrollMode: "never",
-            showsVerticalScrollIndicator: false,
-            injectedJavaScript: pageCardScript(url),
-            onMessage: ({ nativeEvent }: WebViewMessageEvent) => {
-              if (originOf(nativeEvent.url) !== originOf(url)) return;
-              const message = parsed(nativeEvent.data);
-              const height = readPageHeight(message);
-              if (height !== null) card.onHeight(height);
-              const field = readPageField(message);
-              if (field !== null) card.onField(field);
-            },
-          }
-        : null)}
-      onShouldStartLoadWithRequest={(request) => {
-        // Until it is loaded a card may be led elsewhere, to sign in say; after that a link leads away.
-        const leavesCard =
-          card !== undefined && loaded && !pathOf(request.url).startsWith(pathOf(url));
-        if (request.isTopFrame === false) return true;
-        if (!leavesCard && props.origins.has(originOf(request.url))) return true;
-        props.onLeave(request.url);
-        return false;
-      }}
-      onLoad={() => {
-        setLoaded(true);
-        tellLook();
-        props.onReady?.();
-      }}
-      onError={onFailed}
-      onContentProcessDidTerminate={onFailed}
-      onRenderProcessGone={onFailed}
-    />
+    // Nobody presses what they do not see.
+    <View
+      style={{ flex: 1 }}
+      pointerEvents={settled ? "auto" : "none"}
+      accessibilityElementsHidden={!settled}
+      importantForAccessibility={settled ? "auto" : "no-hide-descendants"}
+    >
+      <WebView<object>
+        ref={webView}
+        source={{ uri }}
+        // Hidden until the page is drawn: an empty web view is white.
+        style={{ flex: 1, backgroundColor: "transparent", opacity: loaded ? 1 : 0 }}
+        originWhitelist={["*"]}
+        decelerationRate={webViewDecelerationRate}
+        allowsInlineMediaPlayback
+        setSupportMultipleWindows={false}
+        onNavigationStateChange={(state) => setCanGoBack(state.canGoBack)}
+        onMessage={({ nativeEvent }: WebViewMessageEvent) => {
+          if (originOf(nativeEvent.url) !== originOf(url)) return;
+          const message = parsed(nativeEvent.data);
+          if (isPageLeft(message)) leave.current?.();
+          const height = readPageHeight(message);
+          if (height !== null) card?.onHeight(height);
+          const field = readPageField(message);
+          if (field === null) return;
+          inUse.current = true;
+          card?.onField(field);
+        }}
+        {...(card
+          ? {
+              scrollEnabled: card.scrolls,
+              nestedScrollEnabled: card.scrolls,
+              overScrollMode: "never",
+              showsVerticalScrollIndicator: false,
+              injectedJavaScript: pageCardScript(url),
+              // The link instead of an error page; a page of its own shows the server's words.
+              onHttpError: onFailed,
+            }
+          : null)}
+        onShouldStartLoadWithRequest={(request) => {
+          // Until it is loaded a card may be led elsewhere, to sign in say; after that a link leads away.
+          const leavesCard =
+            card !== undefined && loaded && !pathOf(request.url).startsWith(pathOf(url));
+          if (request.isTopFrame === false) return true;
+          if (!leavesCard && props.origins.has(originOf(request.url))) return true;
+          props.onLeave(request.url);
+          return false;
+        }}
+        onLoad={() => {
+          setLoaded(true);
+          tellLook();
+          props.onReady?.();
+        }}
+        onError={onFailed}
+        onContentProcessDidTerminate={onFailed}
+        onRenderProcessGone={onFailed}
+      />
+    </View>
   );
 }

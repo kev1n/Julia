@@ -228,7 +228,7 @@ export const pageThemeScript = (url: string, look: PageLook): string =>
 
 const MIN_CARD_HEIGHT = 40;
 /** A page higher than this scrolls in its frame. */
-export const MAX_CARD_HEIGHT = 6_000;
+const MAX_CARD_HEIGHT = 6_000;
 /** About what a short letter with its buttons takes, for a page that has not said yet. */
 const FIRST_CARD_HEIGHT = 320;
 
@@ -239,14 +239,36 @@ export const rememberCardHeight = (url: string, height: number) => {
   cardHeights.set(url, height);
 };
 
+/** The height of a card's frame, and whether its page is higher than that. */
+export interface CardHeight {
+  readonly height: number;
+  readonly scrolls: boolean;
+}
+
 /** The height a page tells its frame, in whole CSS pixels and within bounds; null for anything else. */
-export function readPageHeight(message: unknown): number | null {
+export function readPageHeight(message: unknown): CardHeight | null {
   if (typeof message !== "object" || message === null) return null;
   if (!("type" in message) || message.type !== "page-height" || !("height" in message)) return null;
   const { height } = message;
   if (typeof height !== "number" || !Number.isFinite(height) || height <= 0) return null;
-  return Math.min(MAX_CARD_HEIGHT, Math.max(MIN_CARD_HEIGHT, Math.ceil(height)));
+  const whole = Math.max(MIN_CARD_HEIGHT, Math.ceil(height));
+  return { height: Math.min(MAX_CARD_HEIGHT, whole), scrolls: whole > MAX_CARD_HEIGHT };
 }
+
+/** How long a page that has just appeared takes no press: it was meant for what stood there before. */
+export const PAGE_SETTLE_MS = 500;
+/** How long a loaded card in view may take to say its height before it counts as an error page. */
+export const CARD_ANSWER_MS = 5_000;
+
+/** The rows that a list keeps mounted, once for each card in them that holds its row. */
+export const holdRow = (rows: ReadonlyArray<string>, rowId: string): ReadonlyArray<string> => [
+  ...rows,
+  rowId,
+];
+export const letRowGo = (rows: ReadonlyArray<string>, rowId: string): ReadonlyArray<string> => {
+  const index = rows.indexOf(rowId);
+  return rows.filter((_, at) => at !== index);
+};
 
 /** Not `scrollHeight`, which is never less than the frame's own height, so a card would never shrink. */
 const DOCUMENT_HEIGHT = "document.documentElement.offsetHeight";
@@ -313,3 +335,13 @@ export const pageCardScript = (url: string): string =>
   addEventListener("pointerdown", (event) => { tapped = event.clientY; }, true);
   for (const type of ["focusin", "click", "input"]) addEventListener(type, tellField, true);
 })(); true;`;
+
+/** How long leaving waits for a page that does not answer. */
+export const PAGE_LEAVE_MS = 300;
+
+/**
+ * Lets a page in a desktop or phone web view save what is typed before it goes: taking such a view
+ * away ends the page without the `pagehide` that a browser gives it. A phone's page tells once it had it.
+ */
+export const pageLeaveScript = (url: string): string =>
+  `if (location.origin === ${JSON.stringify(new URL(url).origin)}) dispatchEvent(new PageTransitionEvent("pagehide")); window.ReactNativeWebView?.postMessage('{"type":"page-left"}'); true;`;

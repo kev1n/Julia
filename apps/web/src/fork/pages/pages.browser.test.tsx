@@ -15,6 +15,7 @@ import { AppRoot } from "~/AppRoot";
 // Loaded lazily by its route; its first transform would count against the test's timeout.
 import "./OutsidePage";
 import { DesktopPageLinks } from "./DesktopPageLinks";
+import { keptCardRowsAtom } from "./PageCard";
 import { PageWebview } from "./PageFrame";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { setAppearanceMode } from "~/hooks/useTheme";
@@ -222,6 +223,7 @@ it("shows a desktop page once it has loaded, and tells it the theme", async () =
     <PageWebview url="https://tools.example.com/mail" label="Mail" onFailed={onFailed} />,
   );
   const view = screen.container.querySelector("webview")!;
+  expect(view.inert).toBe(true);
   expect(view.getAttribute("partition")).toBe("persist:fork-pages");
   const executeJavaScript = vi.fn<(code: string) => Promise<unknown>>(async () => undefined);
   const history = { canGoBack: vi.fn(() => true), goBack: vi.fn() };
@@ -231,6 +233,7 @@ it("shows a desktop page once it has loaded, and tells it the theme", async () =
   view.dispatchEvent(new Event("did-stop-loading"));
   await vi.waitFor(() => expect(getComputedStyle(view).opacity).toBe("1"));
   expect(onFailed).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(view.inert).toBe(false));
 
   const back = isMacPlatform(navigator.platform) ? "{Meta>}[[{/Meta}" : "{Control>}[[{/Control}";
   await userEvent.keyboard(back);
@@ -262,7 +265,7 @@ const heightOf = (element: Element) => Math.round(element.getBoundingClientRect(
 
 /** What the page behind a card would do: it draws a field and tells its height, from its own window. */
 async function drawStandIn(height: number) {
-  await vi.waitFor(() => expect(getComputedStyle(cardFrame()).opacity).toBe("1"));
+  await vi.waitFor(() => expect(cardFrame().contentDocument!.readyState).toBe("complete"));
   const inside = cardFrame().contentWindow! as Window & typeof globalThis;
   inside.document.body.innerHTML = "<textarea></textarea>";
   const tell = (next: number) =>
@@ -271,6 +274,12 @@ async function drawStandIn(height: number) {
   await vi.waitFor(() => expect(heightOf(cards()[0]!)).toBe(height));
   return { inside, tell, field: inside.document.querySelector("textarea")! };
 }
+
+/** Where a press in the middle of a card lands: in its page, or on the card around it. */
+const pressed = () => {
+  const { left, top, width, height } = cards()[0]!.getBoundingClientRect();
+  return document.elementFromPoint(left + width / 2, top + height / 2)?.tagName;
+};
 
 /** A new message of the user in the Customers chat, as the server streams one. */
 function say(text: string) {
@@ -303,8 +312,13 @@ it("draws a captain's card as the page, as high as it says, and keeps what is ty
   await vi.waitFor(() => expect(cards()).toHaveLength(1));
   expect(new URL(cardFrame().src).pathname).toBe("/mail/card/7");
   await expect.element(page.getByRole("link", { name: card })).not.toBeInTheDocument();
+  // Nobody presses a button that is not drawn yet, nor one that has just come up under the pointer.
+  expect(pressed()).not.toBe("IFRAME");
 
   const { inside, tell, field } = await drawStandIn(500);
+  expect(getComputedStyle(cardFrame()).opacity).toBe("1");
+  expect(pressed()).not.toBe("IFRAME");
+  await vi.waitFor(() => expect(pressed()).toBe("IFRAME"));
   field.value = "Dear Ada";
 
   // Only the page's own window, on the page's own origin, sets the height.
@@ -326,6 +340,27 @@ it("draws a captain's card as the page, as high as it says, and keeps what is ty
   await expect.element(page.getByText("and the other one?")).toBeVisible();
   expect(cardFrame()).toBe(frameBefore);
   expect(cardFrame().contentDocument!.querySelector("textarea")!.value).toBe("Dear Ada");
+});
+
+it("holds a row for the card in use alone, also when another card in it turns out an error page", async () => {
+  const link = url("mail/card/8");
+  await using _app = await openApp(
+    `/${ENVIRONMENT_ID}/customers`,
+    reply(`${url("mail/card/7")}\n\n${link}`),
+  );
+  await vi.waitFor(() => expect(cards()).toHaveLength(2));
+  const { field } = await drawStandIn(100);
+  await userEvent.hover(cards()[1]!);
+  await vi.waitFor(() => expect(cardFrame().inert).toBe(false));
+  await userEvent.hover(cards()[0]!);
+  expect(appAtomRegistry.get(keptCardRowsAtom)).toEqual([]);
+  field.focus();
+  await vi.waitFor(() => expect(appAtomRegistry.get(keptCardRowsAtom)).toHaveLength(1));
+
+  // The second page answers, but never says its height.
+  await vi.waitFor(() => expect(cards()).toHaveLength(1), { timeout: 10_000 });
+  await expect.element(page.getByRole("link", { name: link })).toBeVisible();
+  expect(appAtomRegistry.get(keptCardRowsAtom)).toHaveLength(1);
 });
 
 it("draws a card in an ordinary thread too, without a bubble around its texts", async () => {
@@ -352,4 +387,39 @@ it("leaves the link where a card's page cannot be loaded, and in every other tex
   await using _app = await openApp(`/${ENVIRONMENT_ID}/form-audit`, reply(card));
   await expect.element(page.getByRole("link", { name: card })).toBeVisible();
   expect(cards()).toHaveLength(0);
+});
+
+it("shows the link for a desktop card whose server answers with an error, not for a page", async () => {
+  const onFailed = vi.fn();
+  const props = { url: "https://tools.example.com/mail/card/7", label: "Mail", onFailed };
+  const answer = (screen: { readonly container: HTMLElement }) =>
+    screen.container
+      .querySelector("webview")!
+      .dispatchEvent(Object.assign(new Event("did-navigate"), { httpResponseCode: 500 }));
+  await using full = await render(<PageWebview {...props} />);
+  answer(full);
+  expect(onFailed).not.toHaveBeenCalled();
+  await using card = await render(<PageWebview {...props} onHeight={() => {}} />);
+  answer(card);
+  expect(onFailed).toHaveBeenCalledTimes(1);
+});
+
+it("leaves a desktop page only once it could save what is typed", async () => {
+  await using screen = await render(
+    <PageWebview url={url("mail")} label="Mail" onFailed={() => {}} />,
+  );
+  const view = screen.container.querySelector("webview")!;
+  const saved = Promise.withResolvers<unknown>();
+  const executeJavaScript = vi.fn((code: string) =>
+    code.includes("pagehide") ? saved.promise : Promise.resolve(null),
+  );
+  Object.assign(view, { executeJavaScript });
+  view.dispatchEvent(new Event("did-finish-load"));
+  const router = screen.router!;
+  const left = router.navigate({ to: "/", hash: "elsewhere" });
+  await vi.waitFor(() => expect(executeJavaScript.mock.calls.at(-1)![0]).toContain("pagehide"));
+  expect(router.history.location.hash).toBe("");
+  saved.resolve(null);
+  await left;
+  expect(router.history.location.hash).toBe("#elsewhere");
 });

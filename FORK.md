@@ -818,9 +818,17 @@ the list to signed-in clients; no agent tool or instruction mentions it.
     the phone measure `document.documentElement.offsetHeight` themselves. So `html`, `body` and the root
     are `height: auto`, and nothing in the page is sized by the window's height. A page over 6,000 px
     scrolls in its frame.
-  - Nothing reloads a card that was in use (`keptCardRowsAtom` keeps its row in the list): what is typed
-    outlives scrolling, new messages and a new theme, but not leaving the chat, so the page saves drafts
-    itself. The web's list moves rows in the document, which reloads a web view; `holdInPlace` stops
+  - A page takes no press, focus or key until it has been in view for half a second (`PAGE_SETTLE_MS`), a
+    page over the whole window too: a press meant for the placeholder must not hit a button.
+  - An error page is no card. A browser does not tell one, so there a card counts only once it said its
+    height, and gives way to the link after five seconds in view without one; out of view a browser halts
+    the page. The desktop app and the phone read the main frame's status.
+  - Nothing reloads a card that had the keyboard's focus (`keptCardRowsAtom` keeps its row in the list, once
+    for each such card in it): what is typed outlives scrolling, new messages and a new theme, but not
+    leaving the chat, so the page saves drafts itself, as they are typed and on `pagehide`.
+  - Taking a web view away ends its page without `pagehide`, in Electron and on Android. So leaving a screen
+    waits up to 300 ms while the page gets that event from `pageLeaveScript`. A view that goes without a
+    navigation, or with the app itself, has no such moment. The web's list moves rows in the document, which reloads a web view; `holdInPlace` stops
     that for a row with a card. An unused card far off the screen is let go.
   - Links: on the desktop and the phone one to anything but the card itself opens in the app, a thread or
     a page, else in the browser. A browser lets no app catch them, so there they need `target="_blank"`
@@ -1259,7 +1267,7 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   export); in `apps/web/src/`, `components/chat/TimelineAssistantRows.tsx`: draws a message's text through
   `MarkdownWithPageCards`, `chat/MessagesTimeline.tsx`: keeps rows with a used card, `routes/__root.tsx`:
   mounts `DesktopPageLinks`; in `apps/mobile/src/`, `features/threads/ThreadFeed.tsx`: `WithPageCards`, the
-  kept rows and `revealInFeed`, `lib/filePreview.test.ts` stands in for `PageCard`. `apps/mobile/modules/fork-page-alerts/` (new) is the alerts' native part,
+  kept rows and `revealInFeed`, `lib/filePreview.test.ts` stands in for `PageCard`, `vite.config.ts` names its test. `apps/mobile/modules/fork-page-alerts/` (new) is the alerts' native part,
   `apps/mobile/plugins/withForkColdStartLink.cjs` (new, added in `src/fork/appConfig.ts`) lets a tap open its
   link in an app Android had stopped.
 - Tickets, server: `packages/contracts/src/issue.ts` (`mentions` on a connection);

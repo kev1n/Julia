@@ -3,7 +3,8 @@ import { expect, it } from "vite-plus/test";
 
 import {
   cardParts,
-  MAX_CARD_HEIGHT,
+  holdRow,
+  letRowGo,
   pageForLink,
   pagePlace,
   readPageHeight,
@@ -107,9 +108,22 @@ it("keeps a text's offsets and its link definitions when it is cut at a card", (
 });
 
 it.each([
-  [{ type: "page-height", height: 412.2 }, 413],
-  [{ type: "page-height", height: 1 }, 40],
-  [{ type: "page-height", height: 1e12 }, MAX_CARD_HEIGHT],
+  [
+    { type: "page-height", height: 412.2 },
+    { height: 413, scrolls: false },
+  ],
+  [
+    { type: "page-height", height: 1 },
+    { height: 40, scrolls: false },
+  ],
+  [
+    { type: "page-height", height: 6_000 },
+    { height: 6_000, scrolls: false },
+  ],
+  [
+    { type: "page-height", height: 1e12 },
+    { height: 6_000, scrolls: true },
+  ],
   [{ type: "page-height", height: 0 }, null],
   [{ type: "page-height", height: -5 }, null],
   [{ type: "page-height", height: Number.NaN }, null],
@@ -120,7 +134,7 @@ it.each([
   ["page-height", null],
   [null, null],
 ])("reads the height in %j", (message, height) => {
-  expect(readPageHeight(message)).toBe(height);
+  expect(readPageHeight(message)).toEqual(height);
 });
 
 it("shows cards only in threads whose agent the user talks with", () => {
@@ -137,4 +151,11 @@ it("shows cards only in threads whose agent the user talks with", () => {
   expect(showsCards({ lineage: { ...lineage, workflowStep: true } })).toBe(false);
   expect(showsCards({ ...own, delegatedFrom: captain as never })).toBe(false);
   expect(showsCards({ ...own, crew: { captain, state: "open" } })).toBe(false);
+});
+
+it("keeps a row while any card in it still holds it", () => {
+  const held = holdRow(holdRow(holdRow([], "a"), "a"), "b");
+  expect(letRowGo(held, "a")).toEqual(["a", "b"]);
+  expect(letRowGo(letRowGo(held, "a"), "a")).toEqual(["b"]);
+  expect(letRowGo(["b"], "a")).toEqual(["b"]);
 });

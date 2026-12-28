@@ -2,6 +2,8 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   cardParts,
   firstCardHeight,
+  holdRow,
+  letRowGo,
   mayHaveCards,
   rememberCardHeight,
   showsCards,
@@ -85,10 +87,18 @@ function PageCard(props: {
   const [height, setHeight] = useState(() => firstCardHeight(url));
   const [ready, setReady] = useState(false);
   const setKeptRows = useAtomSet(keptCardRowsAtom);
-  const keep = useEffectEvent(() =>
-    setKeptRows((rows) => (rows.includes(rowId) ? rows : [...rows, rowId])),
-  );
-  const release = useEffectEvent(() => setKeptRows((rows) => rows.filter((id) => id !== rowId)));
+  const holdsRef = useRef(false);
+  /** Keeps the row once the keyboard's focus was in the page. */
+  const holdIfUsed = useEffectEvent(() => {
+    const card = cardRef.current;
+    if (holdsRef.current || !card?.contains(card.ownerDocument.activeElement)) return;
+    holdsRef.current = true;
+    setKeptRows((rows) => holdRow(rows, rowId));
+  });
+  const release = useEffectEvent(() => {
+    if (holdsRef.current) setKeptRows((rows) => letRowGo(rows, rowId));
+    holdsRef.current = false;
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a page of another origin does not say that it is typed in; the app sees only that its frame has the focus
   useEffect(() => {
     const card = cardRef.current;
@@ -96,36 +106,30 @@ function PageCard(props: {
     holdInPlace(card);
     const { ownerDocument } = card;
     const view = ownerDocument.defaultView;
-    const check = () => {
-      if (card.contains(ownerDocument.activeElement)) keep();
-    };
+    const check = () => holdIfUsed();
     view?.addEventListener("blur", check);
     ownerDocument.addEventListener("focusin", check);
-    // From one frame straight to the next the window hears nothing. A row is let go only by a scroll.
+    card.addEventListener("pointerleave", check);
+    // From one frame straight to the next the window hears nothing; a row is let go only by a scroll.
     ownerDocument.addEventListener("scroll", check, { capture: true, passive: true });
     return () => {
       view?.removeEventListener("blur", check);
       ownerDocument.removeEventListener("focusin", check);
+      card.removeEventListener("pointerleave", check);
       ownerDocument.removeEventListener("scroll", check, { capture: true });
       release();
     };
   }, []);
   const Frame = isElectron ? PageWebview : PageIframe;
   return (
-    <div
-      ref={cardRef}
-      data-page-card
-      className="relative w-full"
-      style={{ height }}
-      onPointerEnter={() => keep()}
-    >
+    <div ref={cardRef} data-page-card className="relative w-full" style={{ height }}>
       {ready ? null : <div className="absolute inset-0 rounded-2xl bg-message/60" />}
       <Frame
         url={url}
         label={new URL(url).host}
         onFailed={onFailed}
         onReady={() => setReady(true)}
-        onHeight={(next) => {
+        onHeight={({ height: next }) => {
           rememberCardHeight(url, next);
           setHeight(next);
         }}
