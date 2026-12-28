@@ -56,6 +56,8 @@ export function PageCard(props: {
   const field = useRef<PageField | null>(null);
   const [height, setHeight] = useState(() => firstCardHeight(url));
   const [ready, setReady] = useState(false);
+  // A page is laid out in whole pixels, so in a frame of 324.4 its right edge would be cut off.
+  const [width, setWidth] = useState<number | null>(null);
   const keep = () => setKeptRows((rows) => (rows.includes(rowId) ? rows : [...rows, rowId]));
   const release = useEffectEvent(() => setKeptRows((rows) => rows.filter((id) => id !== rowId)));
   const showField = () => {
@@ -79,28 +81,38 @@ export function PageCard(props: {
     };
   }, []);
   return (
-    <View ref={frame} collapsable={false} style={{ height }} onTouchStart={keep}>
+    <View
+      ref={frame}
+      collapsable={false}
+      style={{ height }}
+      onTouchStart={keep}
+      onLayout={({ nativeEvent }) => setWidth(Math.floor(nativeEvent.layout.width))}
+    >
       {ready ? null : <View className="absolute inset-0 rounded-[20px] bg-subtle" />}
-      <PageWebView
-        url={url}
-        look={look}
-        origins={new Set(pages.map((page) => originOf(page.url)))}
-        onLeave={leavePage}
-        onFailed={props.onFailed}
-        onReady={() => setReady(true)}
-        card={{
-          scrolls: height >= MAX_CARD_HEIGHT,
-          onHeight: (next) => {
-            rememberCardHeight(url, next);
-            setHeight(next);
-          },
-          onField: (next) => {
-            field.current = next;
-            keep();
-            showField();
-          },
-        }}
-      />
+      {width === null ? null : (
+        <View style={{ width, height }}>
+          <PageWebView
+            url={url}
+            look={look}
+            origins={new Set(pages.map((page) => originOf(page.url)))}
+            onLeave={leavePage}
+            onFailed={props.onFailed}
+            onReady={() => setReady(true)}
+            card={{
+              scrolls: height >= MAX_CARD_HEIGHT,
+              onHeight: (next) => {
+                rememberCardHeight(url, next);
+                setHeight(next);
+              },
+              onField: (next) => {
+                field.current = next;
+                keep();
+                showField();
+              },
+            }}
+          />
+        </View>
+      )}
     </View>
   );
 }
