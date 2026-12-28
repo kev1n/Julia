@@ -7,6 +7,7 @@ import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ForkPage, ForkPages } from "@t3tools/contracts/forkPages";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type LoneLinkPart, splitAtLoneLinks } from "@t3tools/shared/markdownLoneLinks";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -99,6 +100,35 @@ export function pageForLink(
     : { pageId, at: `${link.pathname}${link.search}${link.hash}` };
 }
 
+/** The address of a page's folder of cards, with the slash at its end. */
+export function cardsAddress({ cards, url }: ForkPage): string | null {
+  return cards === undefined ? null : new URL(cards.replace(/\/?$/, "/"), url).href;
+}
+
+function isCardAddress(pages: ReadonlyArray<ForkPage>, href: string): boolean {
+  const link = URL.parse(href);
+  // The parsed address starts with its name and password, if it has any, and so matches no folder.
+  return pages.some((page) => {
+    const folder = cardsAddress(page);
+    if (link === null || folder === null || !link.href.startsWith(folder)) return false;
+    return link.pathname.length > new URL(folder).pathname.length;
+  });
+}
+
+/**
+ * What a captain's final message is drawn as: its texts, and the cards that stand alone in a
+ * paragraph of it. Null for one without a card.
+ */
+export function cardParts(
+  pages: ReadonlyArray<ForkPage>,
+  text: string,
+): ReadonlyArray<LoneLinkPart> | null {
+  const mayHave = pages.some(
+    (page) => page.cards !== undefined && text.includes(new URL(page.url).host),
+  );
+  return mayHave ? splitAtLoneLinks(text, (url) => isCardAddress(pages, url)) : null;
+}
+
 /**
  * The thread a page's link names: the web address of one on a machine this client knows, whichever
  * address that machine is reached at. Null for any other link.
@@ -181,3 +211,91 @@ export const pageThemeScript = (url: string, look: PageLook): string =>
   `if (location.origin === ${JSON.stringify(new URL(url).origin)}) window.dispatchEvent(new MessageEvent("message", ${JSON.stringify(
     { data: pageThemeMessage(look), origin: "t3code://app" },
   )})); true;`;
+
+const MIN_CARD_HEIGHT = 40;
+/** A page higher than this scrolls in its frame. */
+export const MAX_CARD_HEIGHT = 6_000;
+/** About what a short letter with its buttons takes, for a page that has not said yet. */
+const FIRST_CARD_HEIGHT = 320;
+
+const cardHeights = new Map<string, number>();
+/** What a card takes until it says so itself: its last height, so that nothing moves when it loads again. */
+export const firstCardHeight = (url: string): number => cardHeights.get(url) ?? FIRST_CARD_HEIGHT;
+export const rememberCardHeight = (url: string, height: number) => {
+  cardHeights.set(url, height);
+};
+
+/** The height a page tells its frame, in whole CSS pixels and within bounds; null for anything else. */
+export function readPageHeight(message: unknown): number | null {
+  if (typeof message !== "object" || message === null) return null;
+  if (!("type" in message) || message.type !== "page-height" || !("height" in message)) return null;
+  const { height } = message;
+  if (typeof height !== "number" || !Number.isFinite(height) || height <= 0) return null;
+  return Math.min(MAX_CARD_HEIGHT, Math.max(MIN_CARD_HEIGHT, Math.ceil(height)));
+}
+
+/** Not `scrollHeight`, which is never less than the frame's own height, so a card would never shrink. */
+const DOCUMENT_HEIGHT = "document.documentElement.offsetHeight";
+
+/**
+ * For a desktop web view, whose page has no way to call the app: run in the page, it gives a promise
+ * of the document's height once that is another than `last`.
+ */
+export const pageHeightScript = (url: string, last: number | null): string =>
+  `location.origin === ${JSON.stringify(new URL(url).origin)} ? new Promise((tell) => {
+  const seen = new ResizeObserver(() => {
+    const height = ${DOCUMENT_HEIGHT};
+    if (height === ${last}) return;
+    seen.disconnect();
+    tell({ type: "page-height", height });
+  });
+  seen.observe(document.documentElement);
+}) : null;`;
+
+/** Where in a card's document the user types, in CSS pixels from its top. */
+export interface PageField {
+  readonly top: number;
+  readonly bottom: number;
+}
+
+/** What the phone's script says of a card's text field; null for any other message. */
+export function readPageField(message: unknown): PageField | null {
+  if (typeof message !== "object" || message === null) return null;
+  if (!("type" in message) || message.type !== "page-field") return null;
+  if (!("top" in message) || !("bottom" in message)) return null;
+  const { top, bottom } = message;
+  return Number.isFinite(top) && Number.isFinite(bottom)
+    ? { top: top as number, bottom: bottom as number }
+    : null;
+}
+
+/**
+ * For a phone's web view, which hears a page that calls it: tells the document's height, and the line
+ * the user types in. A text area does not say where its caret is, so that is where it was tapped, and
+ * further down by as much as it grew since.
+ */
+export const pageCardScript = (url: string): string =>
+  `if (location.origin === ${JSON.stringify(new URL(url).origin)}) (() => {
+  const tell = (message) => window.ReactNativeWebView.postMessage(JSON.stringify(message));
+  let height;
+  new ResizeObserver(() => {
+    if (height === ${DOCUMENT_HEIGHT}) return;
+    height = ${DOCUMENT_HEIGHT};
+    tell({ type: "page-height", height });
+  }).observe(document.documentElement);
+  let tapped = -1, line = 0, tall = 0;
+  const tellField = (event) => {
+    const field = document.activeElement;
+    if (!field || !(field.isContentEditable || field.matches("textarea, input"))) return;
+    const box = field.getBoundingClientRect();
+    if (event.type === "input") line += box.height - tall;
+    else line = tapped >= box.top && tapped <= box.bottom ? tapped : box.top + 24;
+    tall = box.height;
+    const caret = field.isContentEditable && getSelection().rangeCount > 0
+      ? getSelection().getRangeAt(0).getBoundingClientRect() : null;
+    const at = caret && caret.height > 0 ? caret.bottom : Math.min(box.bottom, line + 12);
+    tell({ type: "page-field", top: Math.max(box.top, at - 36), bottom: at });
+  };
+  addEventListener("pointerdown", (event) => { tapped = event.clientY; }, true);
+  for (const type of ["focusin", "click", "input"]) addEventListener(type, tellField, true);
+})(); true;`;

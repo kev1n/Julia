@@ -160,6 +160,7 @@ import { captainChatToolCalls } from "@t3tools/client-runtime/state/captain-rows
 import { CaptainIntro } from "../../fork/captains/CaptainChat";
 import { captainRows, hiddenRunId } from "../../fork/captains/captainRows";
 import { useIsCaptainChat } from "../../fork/captains/captainsState";
+import { keptCardRowsAtom } from "../../fork/pages/PageCard";
 import { UserMessageRow } from "./TimelineUserMessageRow";
 import {
   AssistantTimelineRow,
@@ -1022,7 +1023,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // last messages mounted lets heading navigation wrap to either end.
   const firstMessageRow = rows.find(isMessageRow);
   const lastMessageRow = rows.findLast(isMessageRow);
+  // Fork: a card that was in use stays loaded (fork/pages).
+  const keptCardRows = useAtomValue(keptCardRowsAtom);
   const alwaysRenderKeys = [
+    ...keptCardRows,
     ...(firstMessageRow ? [firstMessageRow.id] : []),
     ...(lastMessageRow && lastMessageRow !== firstMessageRow ? [lastMessageRow.id] : []),
     ...(citationAlwaysRender?.keys ?? []),

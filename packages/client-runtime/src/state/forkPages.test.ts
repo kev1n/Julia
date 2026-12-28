@@ -1,7 +1,14 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
-import { pageForLink, pagePlace, threadForPageLink } from "./forkPages.ts";
+import {
+  cardParts,
+  MAX_CARD_HEIGHT,
+  pageForLink,
+  pagePlace,
+  readPageHeight,
+  threadForPageLink,
+} from "./forkPages.ts";
 
 const page = (id: string, url: string) => ({ id, label: id, url });
 const mail = page("mail", "https://tools.example.com:8445/mail");
@@ -52,4 +59,65 @@ it("opens a page's alerts, and no other path beside it", () => {
   for (const at of ["/alerts/7", "/api/alerts", "//evil.example.com/alerts"])
     expect(pagePlace(offering, at)).toBe(mail.url);
   expect(pagePlace(mail, "/alerts#7")).toBe(mail.url);
+});
+
+const CARD = "https://tools.example.com:8445/mail/card/7";
+const withCards = [users, { ...mail, cards: "/mail/card" }];
+const kinds = (text: string) =>
+  cardParts(withCards, text)?.map((part) => (part.kind === "link" ? part.url : part.text.trim()));
+
+it("makes a card of an address under the prefix that stands alone in its paragraph", () => {
+  expect(kinds(CARD)).toEqual([CARD]);
+  expect(kinds(`<${CARD}?draft=2>`)).toEqual([`${CARD}?draft=2`]);
+  expect(kinds(`The reply:\n\n${CARD}\n\nShall it go?\n\n${CARD}1`)).toEqual([
+    "The reply:",
+    CARD,
+    "Shall it go?",
+    `${CARD}1`,
+  ]);
+});
+
+it.each([
+  ["in a sentence", `The reply is at ${CARD}`],
+  ["on a line of a paragraph", `The reply:\n${CARD}`],
+  ["with a name", `[The reply](${CARD})`],
+  ["in a list", `- ${CARD}`],
+  ["in a list's paragraph", `- The reply\n\n  ${CARD}`],
+  ["in a quote", `> ${CARD}`],
+  ["in code", `\`\`\`\n\n${CARD}\n\n\`\`\``],
+  ["in a fold", `<details>\n\n${CARD}\n\n</details>`],
+  ["of the folder itself", "https://tools.example.com:8445/mail/card/"],
+  ["beside the folder", "https://tools.example.com:8445/mail/cards/7"],
+  ["that climbs out of the folder", "https://tools.example.com:8445/mail/card/../7"],
+  ["of a page without cards", "https://tools.example.com:8444/users/card/7"],
+  ["of another origin", "https://tools.example.com/mail/card/7"],
+  ["of a host that only starts alike", "https://tools.example.com:8445.evil.example/mail/card/7"],
+  ["with a name for the server", "https://me@tools.example.com:8445/mail/card/7"],
+])("leaves an address %s a link", (_, text) => {
+  expect(cardParts(withCards, text)).toBeNull();
+});
+
+it("keeps a text's offsets and its link definitions when it is cut at a card", () => {
+  const text = `Before [a].\n\n${CARD}\n\nAfter [a].\n\n[a]: https://example.com`;
+  const after = cardParts(withCards, text)!.at(-1)!;
+  expect(after.kind === "text" && after.text.indexOf("After")).toBe(text.indexOf("After"));
+  const before = cardParts(withCards, text)![0]!;
+  expect(before.kind === "text" && before.text).toContain("[a]: https://example.com");
+});
+
+it.each([
+  [{ type: "page-height", height: 412.2 }, 413],
+  [{ type: "page-height", height: 1 }, 40],
+  [{ type: "page-height", height: 1e12 }, MAX_CARD_HEIGHT],
+  [{ type: "page-height", height: 0 }, null],
+  [{ type: "page-height", height: -5 }, null],
+  [{ type: "page-height", height: Number.NaN }, null],
+  [{ type: "page-height", height: Number.POSITIVE_INFINITY }, null],
+  [{ type: "page-height", height: "412" }, null],
+  [{ type: "page-height" }, null],
+  [{ type: "other", height: 412 }, null],
+  ["page-height", null],
+  [null, null],
+])("reads the height in %j", (message, height) => {
+  expect(readPageHeight(message)).toBe(height);
 });

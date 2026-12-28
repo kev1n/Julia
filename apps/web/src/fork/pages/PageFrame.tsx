@@ -1,8 +1,10 @@
 import {
   type PageLook,
   pageAddress,
+  pageHeightScript,
   pageThemeMessage,
   pageThemeScript,
+  readPageHeight,
 } from "@t3tools/client-runtime/state/fork-pages";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -14,6 +16,10 @@ interface PageFrameProps {
   readonly url: string;
   readonly label: string;
   readonly onFailed: () => void;
+  /** Once the page is drawn. */
+  readonly onReady?: () => void;
+  /** Hears each height of the page's document, for a frame that is as high as its page. */
+  readonly onHeight?: (height: number) => void;
 }
 
 /** Hidden until the page is drawn: a browser paints an empty frame white. */
@@ -29,7 +35,7 @@ function useLookChanges(tell: (look: PageLook) => void) {
   useEffect(() => onPageLookChange((look) => onChange(look)), []);
 }
 
-export function PageIframe({ url, label, onFailed }: PageFrameProps) {
+export function PageIframe({ url, label, onFailed, onReady, onHeight }: PageFrameProps) {
   const src = useFirstAddress(url);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [loaded, setLoaded] = useState(false);
@@ -37,6 +43,25 @@ export function PageIframe({ url, label, onFailed }: PageFrameProps) {
   const tell = (look: PageLook) =>
     frameRef.current?.contentWindow?.postMessage(pageThemeMessage(look), new URL(url).origin);
   useLookChanges(tell);
+  const measured = useEffectEvent((message: MessageEvent) => {
+    const { contentWindow } = frameRef.current ?? {};
+    if (!contentWindow || message.source !== contentWindow) return;
+    const height = message.origin === new URL(url).origin ? readPageHeight(message.data) : null;
+    if (height !== null) onHeight?.(height);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a page of another origin can only tell its height by a message to the window it is framed in
+  useEffect(() => {
+    const view = frameRef.current?.ownerDocument.defaultView;
+    const listen = (message: MessageEvent) => measured(message);
+    view?.addEventListener("message", listen);
+    return () => view?.removeEventListener("message", listen);
+  }, []);
+  const ready = loaded && reachable;
+  const drawn = useEffectEvent(() => onReady?.());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page is drawn once two requests outside React have ended
+  useEffect(() => {
+    if (ready) drawn();
+  }, [ready]);
   const failed = useEffectEvent(onFailed);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a frame of another origin reports an unreachable page as loaded, so the server is asked beside it
   useEffect(() => {
@@ -57,7 +82,7 @@ export function PageIframe({ url, label, onFailed }: PageFrameProps) {
       // oxlint-disable-next-line react/iframe-missing-sandbox -- the user's own page, on its own origin, needs both to keep its login
       sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
       allow="clipboard-read; clipboard-write"
-      className={frameClass(loaded && reachable)}
+      className={frameClass(ready)}
       onLoad={() => {
         setLoaded(true);
         tell(readPageLook());
@@ -75,7 +100,7 @@ type PageView = HTMLElementTagNameMap["webview"] & {
 const PARTITION = "persist:fork-pages";
 
 /** The desktop app's own origin is no web site, so a page in an iframe there would lose its login. */
-export function PageWebview({ url, label, onFailed }: PageFrameProps) {
+export function PageWebview({ url, label, onFailed, onReady, onHeight }: PageFrameProps) {
   const src = useFirstAddress(url);
   const viewRef = useRef<PageView | null>(null);
   const [ready, setReady] = useState(false);
@@ -85,11 +110,29 @@ export function PageWebview({ url, label, onFailed }: PageFrameProps) {
     if (finishedRef.current) void viewRef.current?.executeJavaScript(pageThemeScript(url, look));
   };
   useLookChanges(tell);
+  const loadRef = useRef(0);
+  const measure = async () => {
+    const load = (loadRef.current += 1);
+    let last: number | null = null;
+    while (onHeight) {
+      const message: unknown = await viewRef.current
+        ?.executeJavaScript(pageHeightScript(url, last))
+        .catch(() => null);
+      const height = readPageHeight(message);
+      if (height === null || load !== loadRef.current) return;
+      last = (message as { readonly height: number }).height;
+      onHeight(height);
+    }
+  };
   const finished = useEffectEvent(() => {
     finishedRef.current = true;
     setReady(true);
     tell(readPageLook());
+    onReady?.();
+    void measure();
   });
+  // Back in a chat leaves the chat, whatever a card in it went through.
+  const goesBack = useEffectEvent(() => finishedRef.current && !onHeight);
   const stopped = useEffectEvent(() => {
     if (!finishedRef.current) onFailed();
   });
@@ -113,7 +156,7 @@ export function PageWebview({ url, label, onFailed }: PageFrameProps) {
     const unregister = registerCommands(
       {
         "navigation.back": (event) => {
-          if (!finishedRef.current || !view.canGoBack()) return false;
+          if (!goesBack() || !view.canGoBack()) return false;
           event.preventDefault();
           event.stopPropagation();
           view.goBack();

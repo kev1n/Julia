@@ -728,6 +728,8 @@ type MessagesTimelineRowContent =
       faceless?: boolean;
       /** Fork: the first text of its day in a captain's chat, which shows the day above it. */
       startsDay?: boolean;
+      /** Fork: a captain's own final message of a turn, the only text that may show cards. */
+      captainReply?: boolean;
     }
   | {
       kind: "assistant-meta";
@@ -3570,7 +3572,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.captainWork === bm.captainWork &&
         a.unnamed === bm.unnamed &&
         a.faceless === bm.faceless &&
-        a.startsDay === bm.startsDay
+        a.startsDay === bm.startsDay &&
+        a.captainReply === bm.captainReply
       );
     }
   }

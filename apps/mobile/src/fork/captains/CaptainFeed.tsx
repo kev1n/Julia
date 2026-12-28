@@ -23,6 +23,8 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useNowMinuteMs } from "../../lib/clock";
 import { themeColorWithAlpha, type MobileThemeVariables } from "../../lib/mobileTheme";
 import type { NativeMarkdownTextStyle } from "../../native/SelectableMarkdownText.types";
+import { PageCard, usePageCards } from "../pages/PageCard";
+import type { RevealInFeed } from "../pages/revealInFeed";
 import { WorkingMark } from "./CaptainPortrait";
 import { useCaptainRecordOfChat } from "./captainsState";
 import { CrewEvents } from "./CrewEvents";
@@ -129,6 +131,9 @@ interface Reply {
   /** False where the reply above or below shows it for both. */
   readonly named: boolean;
   readonly faced: boolean;
+  /** Its texts and cards in turn; null where it is all text. */
+  readonly cards: ReturnType<typeof usePageCards>;
+  readonly revealInFeed: RevealInFeed;
 }
 
 const ReplyContext = createContext<Reply | null>(null);
@@ -144,6 +149,7 @@ interface CaptainFeedRowProps {
   readonly row: Row;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly revealInFeed: RevealInFeed;
   readonly onToggleWork: (runId: RunId) => void;
   readonly children: ReactNode;
 }
@@ -164,11 +170,14 @@ function CaptainReply(props: CaptainFeedRowProps & { readonly feed: CaptainFeed 
     onToggle: () => work?.runIds.forEach(props.onToggleWork),
   });
   const open = work ? work.open : actionsOpen;
+  const cards = usePageCards(row);
   const reply: Reply = {
     feed,
     rowId: row.id,
     named: row.type !== "message" || row.unnamed !== true,
     faced: row.type !== "message" || row.faceless !== true,
+    cards,
+    revealInFeed: props.revealInFeed,
     portrait:
       work || row.terminalAssistant || row.type === "sent-message"
         ? { open, onPress: work ? deferred.toggle : () => setActionsOpen(!open) }
@@ -279,6 +288,8 @@ function ReplyPortrait({ reply }: { readonly reply: Reply }) {
 export function CaptainReplyBubble(props: {
   readonly imageWidth: number;
   readonly wide: boolean;
+  /** Tells apart the bubbles of one reply that has cards between them. */
+  readonly foldId?: string;
   readonly children: ReactNode;
 }) {
   const reply = use(ReplyContext);
@@ -303,7 +314,7 @@ export function CaptainReplyBubble(props: {
       >
         <ScopedVariables variables={feed.replyVariables}>
           <CollapsibleUserMessageBody
-            foldKey={`captain\0${reply.rowId}`}
+            foldKey={`captain\0${reply.rowId}${props.foldId ?? ""}`}
             availableWidth={props.imageWidth}
             typographyKey={`${fontFamily}:${fontSize}`}
             collapsible
@@ -317,4 +328,69 @@ export function CaptainReplyBubble(props: {
       </Said>
     </View>
   );
+}
+
+function ReplyCard({ link, url }: { readonly link: ReactNode; readonly url: string }) {
+  const reply = use(ReplyContext);
+  const [failed, setFailed] = useState(false);
+  if (reply === null || failed) return link;
+  const { feed } = reply;
+  return (
+    <View style={{ marginLeft: -REPLY_INDENT }}>
+      <Said
+        by={feed.captain}
+        color={feed.replyColor}
+        maxWidth={feed.bubbleWidth}
+        wide
+        bare
+        named={reply.named}
+        portrait={reply.faced ? <ReplyPortrait reply={reply} /> : <View />}
+      >
+        <PageCard
+          url={url}
+          rowId={reply.rowId}
+          placeholderColor={feed.replyColor}
+          reveal={reply.revealInFeed}
+          onFailed={() => setFailed(true)}
+        />
+      </Said>
+    </View>
+  );
+}
+
+/**
+ * Fork: a message's text as `children` draws it, or in a captain's final message its texts with the
+ * cards between them, under one name and beside one portrait.
+ */
+export function WithPageCards(props: {
+  readonly text: string;
+  readonly children: (text: string, foldId: string) => ReactNode;
+}) {
+  const reply = use(ReplyContext);
+  if (reply === null || reply.cards === null) return props.children(props.text, "");
+  const { cards } = reply;
+  return cards.map((part, index) => (
+    <ReplyContext
+      // The parts of a finished message stay as they are.
+      // oxlint-disable-next-line react/no-array-index-key
+      key={index}
+      value={{
+        ...reply,
+        named: reply.named && index === 0,
+        faced: reply.faced && index === cards.length - 1,
+      }}
+    >
+      <View style={{ marginTop: index === 0 ? 0 : 6 }}>
+        {part.kind === "text" ? (
+          props.children(part.text, `\0${index}`)
+        ) : (
+          <ReplyCard
+            key={part.url}
+            url={part.url}
+            link={props.children(`<${part.url}>`, `\0${index}`)}
+          />
+        )}
+      </View>
+    </ReplyContext>
+  ));
 }

@@ -91,6 +91,7 @@ export function captainRows(
         : {
             ...row,
             message,
+            ...(message.role === "assistant" && !message.streaming ? { captainReply: true } : {}),
             ...(startsDay ? { startsDay } : {}),
             ...(row.assistantMetaBelow
               ? {

@@ -1038,6 +1038,7 @@ describe("DesktopWindow", () => {
 
         yield* setOutsidePages.handler({
           origins: ["https://tools.example.com", "https://money.example.com"],
+          cards: ["https://tools.example.com/mail/card/"],
           environmentIds: ["pc-1"],
           backShortcuts: [parseKeybindingShortcut("mod+[")],
         });
@@ -1048,6 +1049,7 @@ describe("DesktopWindow", () => {
         let openWindow: (details: { url: string }) => unknown = () => null;
         const loadURL = vi.fn(async () => {});
         let canGoBack = true;
+        let shown = "https://tools.example.com/mail";
         const wentBack: string[] = [];
         const sentToApp: Array<ReadonlyArray<unknown>> = [];
         const guest = {
@@ -1061,6 +1063,7 @@ describe("DesktopWindow", () => {
             send: (...sent: ReadonlyArray<unknown>) => sentToApp.push(sent),
           },
           isFocused: () => false,
+          getURL: () => shown,
           on: (name: string, listener: (event: unknown) => void) =>
             listeners.set(name, [...(listeners.get(name) ?? []), listener]),
           setWindowOpenHandler: (handler: typeof openWindow) => (openWindow = handler),
@@ -1111,6 +1114,22 @@ describe("DesktopWindow", () => {
         assert.deepEqual(openWindow({ url: thread }), { action: "deny" });
         assert.deepEqual(sentToApp, [["desktop:fork-outside-page-thread-link", thread]]);
         assert.deepEqual(loadURL.mock.calls as unknown, [["https://money.example.com/new"]]);
+
+        // A card stays the card: only a redirect, to sign in say, may lead it elsewhere.
+        sentToApp.length = 0;
+        shown = "https://tools.example.com/mail/card/7?shell=none";
+        assert.isTrue(stays("will-navigate", "https://tools.example.com/mail/card/7?sent=1"));
+        assert.isTrue(stays("will-redirect", "https://tools.example.com/login"));
+        const left = ["https://tools.example.com/mail?thread=7", "https://money.example.com/new"];
+        const other = "https://tools.example.com/mail/card/71";
+        for (const url of [...left, other]) assert.isFalse(stays("will-navigate", url));
+        assert.deepEqual(openWindow({ url: left[0]! }), { action: "deny" });
+        assert.deepEqual(
+          sentToApp.map(([, url]) => url),
+          [...left, other, left[0]],
+        );
+        assert.equal(loadURL.mock.calls.length, 1);
+
         yield* Effect.promise(() => Promise.resolve());
         assert.deepEqual(openedExternalUrls, [
           "https://other.example.com/will-navigate",

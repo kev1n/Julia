@@ -40,6 +40,8 @@ export function Said(props: {
   readonly named?: boolean;
   readonly color: string;
   readonly maxWidth?: number;
+  /** What is said is no text and brings its own look, as a card does. */
+  readonly bare?: boolean;
   /** A table or code needs a definite width, as in the user's own bubble. */
   readonly wide?: boolean;
   /** In place of the portrait, for one that can be tapped. */
@@ -48,10 +50,9 @@ export function Said(props: {
 }) {
   const { by, maxWidth } = props;
   const bubble = {
-    className: "min-w-0 shrink rounded-[20px] py-2.5",
+    className: props.bare ? "min-w-0 shrink" : "min-w-0 shrink rounded-[20px] py-2.5",
     style: {
-      backgroundColor: props.color,
-      paddingHorizontal: BUBBLE_PADDING,
+      ...(props.bare ? null : { backgroundColor: props.color, paddingHorizontal: BUBBLE_PADDING }),
       ...(maxWidth === undefined ? null : { maxWidth }),
       ...(props.wide ? { width: maxWidth } : null),
     },

@@ -207,6 +207,10 @@ vi.mock("../state/entities", () => ({
 }));
 vi.mock("../fork/captains/captainsState", () => ({ useCaptainRecordOfChat: () => null }));
 vi.mock("../fork/captains/CaptainChat", () => ({ CaptainIntro: () => null }));
+vi.mock("../fork/pages/PageCard", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { keptCardRowsAtom: Atom.make([]), usePageCards: () => null };
+});
 vi.mock("../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));
 vi.mock("../features/threads/useOpenThreadLink", () => ({ useOpenThreadLink: () => vi.fn() }));
 vi.mock("../features/threads/HandoffRequestCard", () => ({ HandoffRequestCard: () => null }));

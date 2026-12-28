@@ -10,7 +10,13 @@ import * as Layer from "effect/Layer";
 import * as ServerConfig from "../../config.ts";
 import { listPages } from "./pages.ts";
 
-const mail = { id: "mail", label: "Mail", icon: "mail", url: "https://tools.example.com/mail" };
+const mail = {
+  id: "mail",
+  label: "Mail",
+  icon: "mail",
+  url: "https://tools.example.com/mail",
+  cards: "/mail/card/",
+};
 const alerts = { subscribe: "/api/alerts", show: "/alerts" };
 const payouts = {
   id: "payouts",
@@ -36,7 +42,7 @@ it.effect("lists the web pages of the machine's file, and says when it cannot re
     write(JSON.stringify([mail, script, file, words, payouts]));
     assert.deepEqual(yield* listPages, { pages: [mail, payouts] });
 
-    // A subscription goes to the page's own origin, never to another one.
+    // A subscription goes to the page's own origin and a card comes from it, never another one.
     const elsewhere = ["//evil.example.com/a", "/\\evil.example.com", "https://evil.example.com/a"];
     for (const broken of [
       "[{",
@@ -44,6 +50,7 @@ it.effect("lists the web pages of the machine's file, and says when it cannot re
       ...elsewhere.map((subscribe) =>
         JSON.stringify([{ ...mail, alerts: { ...alerts, subscribe } }]),
       ),
+      ...elsewhere.map((cards) => JSON.stringify([{ ...mail, cards }])),
     ]) {
       write(broken);
       const { pages, error } = yield* listPages;

@@ -372,7 +372,10 @@ import {
   captainRowStyle,
   useCaptainFeed,
   useShowsActions,
+  WithPageCards,
 } from "../../fork/captains/CaptainFeed";
+import { keptCardRowsAtom } from "../../fork/pages/PageCard";
+import { revealIn, type RevealInFeed } from "../../fork/pages/revealInFeed";
 import { CaptainIntro } from "../../fork/captains/CaptainChat";
 import { captainChatToolCalls, isByPerson } from "@t3tools/client-runtime/state/captain-rows";
 import { captainFeedRows, hiddenRunId } from "../../fork/captains/captainFeedRows";
@@ -2252,22 +2255,30 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
     >
       {renderedText.trim().length > 0 ? (
         // Fork: gives the images their width, and in a captain's chat a bubble (fork/captains).
-        <CaptainReplyBubble imageWidth={props.markdownContentWidth} wide={hasWideBlock}>
-          <AssistantMarkdownContent
-            markdown={shownMarkdown}
-            environmentId={props.environmentId}
-            citationSource={{ threadId: props.threadId, messageId: message.id }}
-            onCiteAssistantText={props.onCiteAssistantText}
-            markdownStyles={props.markdownStyles}
-            linkHandlers={props.markdownLinkHandlers}
-            reply={message.projectedItem}
-            onUseArtifactTemplate={props.onUseArtifactTemplate}
-            renderImage={props.renderMarkdownImage}
-            skills={props.skills}
-            readAloudId={readAloudId}
-            readAloudReadable={showAssistantMeta}
-          />
-        </CaptainReplyBubble>
+        <WithPageCards text={shownMarkdown}>
+          {(markdown, foldId) => (
+            <CaptainReplyBubble
+              imageWidth={props.markdownContentWidth}
+              wide={hasWideBlock}
+              foldId={foldId}
+            >
+              <AssistantMarkdownContent
+                markdown={markdown}
+                environmentId={props.environmentId}
+                citationSource={{ threadId: props.threadId, messageId: message.id }}
+                onCiteAssistantText={props.onCiteAssistantText}
+                markdownStyles={props.markdownStyles}
+                linkHandlers={props.markdownLinkHandlers}
+                reply={message.projectedItem}
+                onUseArtifactTemplate={props.onUseArtifactTemplate}
+                renderImage={props.renderMarkdownImage}
+                skills={props.skills}
+                readAloudId={readAloudId}
+                readAloudReadable={showAssistantMeta}
+              />
+            </CaptainReplyBubble>
+          )}
+        </WithPageCards>
       ) : null}
       <MessageAttachmentList
         attachments={attachments}
@@ -3255,7 +3266,10 @@ function renderPlainFeedEntry(
 /** Fork: the row, dressed when the chat is a captain's (fork/captains). */
 function renderFeedEntry(
   info: Parameters<typeof renderPlainFeedEntry>[0],
-  props: Parameters<typeof renderPlainFeedEntry>[1] & { readonly captainFeed: CaptainFeed | null },
+  props: Parameters<typeof renderPlainFeedEntry>[1] & {
+    readonly captainFeed: CaptainFeed | null;
+    readonly revealInFeed: RevealInFeed;
+  },
 ) {
   const { captainFeed } = props;
   return (
@@ -3264,6 +3278,7 @@ function renderFeedEntry(
       row={info.item}
       environmentId={props.environmentId}
       threadId={props.threadId}
+      revealInFeed={props.revealInFeed}
       onToggleWork={(runId) => props.onToggleTurnFold(runId, info.item.id)}
     >
       {renderPlainFeedEntry(info, { ...props, ...captainRowStyle(captainFeed, info.item) })}
@@ -3771,6 +3786,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     previewTunnelOff ? null : loopbackUrlForDevice(href);
   // Recycling a row disposes its native audio player, so a started clip's row stays rendered.
   const [retainedMediaRowId, setRetainedMediaRowId] = useState<string | null>(null);
+  // Fork: a card that was in use stays loaded, and its text field clear of the keyboard (fork/pages).
+  const keptCardRows = useAtomValue(keptCardRowsAtom);
+  const alwaysRenderKeys = [...(retainedMediaRowId ? [retainedMediaRowId] : []), ...keptCardRows];
   const focused = useIsFocused();
   if (!focused && retainedMediaRowId !== null) setRetainedMediaRowId(null);
   const { themeAppearance } = useAppearancePreferences();
@@ -4908,6 +4926,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   }, [jumpToMessageId, jumpIndex]);
 
   const viewportRef = useRef<ViewInstance>(null);
+  // Fork: fork/pages.
+  const revealInFeed: RevealInFeed = (top, bottom) =>
+    revealIn(
+      {
+        listRef,
+        viewportRef,
+        topInset: anchorTopInset,
+        endInset: props.contentInsetEndAdjustment,
+        keyboardOffset: props.keyboardOffset,
+      },
+      top,
+      bottom,
+    );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this feed so read aloud can scroll the word it reads into view
   useEffect(
     () =>
@@ -5533,6 +5564,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ) : null}
           {renderFeedEntry(info, {
             captainFeed,
+            revealInFeed,
             m,
             onWorkGroupResize: (key, height) => {
               if (gapSeamsByRow.has(key) || info.index === setupAnchorIndex) return;
@@ -5626,8 +5658,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     <PresentationSource identifier={fileShareSourceIdentifier} style={{ flex: 1 }}>
       <View ref={viewportRef} className="flex-1" onLayout={handleViewportLayout}>
         {/* In a split, rows only re-wrap in the render that hands the list its new width. A native
-            column resize would re-wrap them first, and the list would place the taller or shorter
-            rows at their old offsets until their measurements came back. */}
+          column resize would re-wrap them first, and the list would place the taller or shorter
+          rows at their old offsets until their measurements came back. */}
         <View
           className="flex-1"
           style={splitLayout && viewportWidth > 0 ? { width: viewportWidth } : undefined}
@@ -5678,7 +5710,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
             getFixedItemSize={getFixedItemSize}
             drawDistance={500}
-            {...(retainedMediaRowId ? { alwaysRender: { keys: [retainedMediaRowId] } } : {})}
+            {...(alwaysRenderKeys.length > 0 ? { alwaysRender: { keys: alwaysRenderKeys } } : {})}
             keyboardShouldPersistTaps="always"
             keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "none"}
             // Android scrolls a tapped selectable message into view when it takes focus, which reads
