@@ -75,8 +75,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             request={ctx.citationRequest}
             listRef={ctx.listRef}
           >
-            {/* Fork: a captain's final message may show cards (fork/pages). */}
+            {/* Fork: a final message may show cards (fork/pages). */}
             <MarkdownWithPageCards
+              row={row}
               text={messageText}
               // Adding offsets only at completion replaces static list HTML and clears selections.
               speechOffsets={ctx.readAloudEnabled && !emptyResponse}

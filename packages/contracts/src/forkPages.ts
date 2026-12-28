@@ -16,7 +16,7 @@ export const ForkPage = Schema.Struct({
   url: Schema.String,
   /** Where the page's origin takes push subscriptions, and shows the text of one alert. */
   alerts: Schema.optional(Schema.Struct({ subscribe: PagePath, show: PagePath })),
-  /** The folder on the page's origin whose pages a captain's chat shows in place of their links. */
+  /** The folder on the page's origin whose pages a chat shows in place of their links. */
   cards: Schema.optional(PagePath),
 });
 export type ForkPage = typeof ForkPage.Type;

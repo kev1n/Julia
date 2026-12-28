@@ -72,7 +72,6 @@ function say(row: Row, text: CaptainText<ThreadFeedMessage>): Row {
   const said: Row = {
     ...row,
     message: text.message,
-    ...(text.message.role === "assistant" && !text.message.streaming ? { captainReply: true } : {}),
     ...(text.startsDay ? { startsDay: true } : {}),
     ...(text.work ? { captainWork: text.work } : {}),
     ...(text.named ? {} : { unnamed: true }),

@@ -6,6 +6,10 @@
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ForkPage, ForkPages } from "@t3tools/contracts/forkPages";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import {
+  isDelegatedAppThread,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { type LoneLinkPart, splitAtLoneLinks } from "@t3tools/shared/markdownLoneLinks";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
@@ -41,11 +45,9 @@ function mergePages(lists: ReadonlyArray<ForkPages | null>): OutsidePages {
   };
 }
 
+/** Every read makes the pages anew, and each reply in a chat looks at them. */
 const samePages = (left: OutsidePages, right: OutsidePages) =>
-  left.error === right.error &&
-  left.loading === right.loading &&
-  left.pages.length === right.pages.length &&
-  left.pages.every((page, index) => page === right.pages[index]);
+  JSON.stringify(left) === JSON.stringify(right);
 
 /**
  * The pages of every machine this client knows. Each list is kept on the device, so the rows are
@@ -115,19 +117,31 @@ function isCardAddress(pages: ReadonlyArray<ForkPage>, href: string): boolean {
   });
 }
 
+/** Whether it is worth parsing a text for cards. */
+export const mayHaveCards = (pages: ReadonlyArray<ForkPage>, text: string): boolean =>
+  pages.some((page) => page.cards !== undefined && text.includes(new URL(page.url).host));
+
+/** Whether the user talks with this thread's agent itself: it is no helper's, a captain's crew included. */
+export const showsCards = ({
+  crew,
+  delegatedFrom,
+  lineage,
+}: Pick<OrchestrationV2ThreadShell, "lineage" | "crew"> & {
+  readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"] | null;
+}): boolean =>
+  !isDelegatedAppThread({ lineage, delegatedFrom: delegatedFrom ?? undefined }) &&
+  lineage.workflowStep !== true &&
+  crew == null;
+
 /**
- * What a captain's final message is drawn as: its texts, and the cards that stand alone in a
+ * What an agent's final message is drawn as: its texts, and the cards that stand alone in a
  * paragraph of it. Null for one without a card.
  */
-export function cardParts(
+export const cardParts = (
   pages: ReadonlyArray<ForkPage>,
   text: string,
-): ReadonlyArray<LoneLinkPart> | null {
-  const mayHave = pages.some(
-    (page) => page.cards !== undefined && text.includes(new URL(page.url).host),
-  );
-  return mayHave ? splitAtLoneLinks(text, (url) => isCardAddress(pages, url)) : null;
-}
+): ReadonlyArray<LoneLinkPart> | null =>
+  mayHaveCards(pages, text) ? splitAtLoneLinks(text, (url) => isCardAddress(pages, url)) : null;
 
 /**
  * The thread a page's link names: the web address of one on a machine this client knows, whichever

@@ -40,8 +40,6 @@ export type PendingThreadFeedEntry = ThreadFeedEntry & {
   readonly faceless?: boolean;
   /** Fork: the first text of its day in a captain's chat, which shows the day above it. */
   readonly startsDay?: boolean;
-  /** Fork: a captain's own final message of a turn, the only text that may show cards. */
-  readonly captainReply?: boolean;
 };
 
 // An acknowledged row stops being pending once the thread catches up to it,

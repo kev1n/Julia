@@ -806,6 +806,27 @@ the list to signed-in clients; no agent tool or instruction mentions it.
   distributor, which needs Google Play services and no Firebase project; other distributor apps are
   never used. To stop alerts, turn off the channel Alerts in Android's settings for the app: taking
   `alerts` out of the file only stops new subscriptions.
+- Cards (`PageCard.tsx` on web and phone, `packages/shared/src/markdownLoneLinks.ts`): a page's `cards`
+  names a folder on its origin. An address under it that stands alone in a paragraph of an agent's own
+  final message of a turn (`cardParts`) is drawn as that page between the message's texts, in their width,
+  in a captain's chat and in any other thread. Anywhere else, in a thread that a helper of another agent
+  or a captain's crew works in (`showsCards`), and where the page cannot be loaded, it stays a link. The frames
+  are those above, so the partition's rules hold; a pop-out window of the desktop app has none of the
+  partition's guards and shows the link.
+  - Height: in a browser the page posts `{type: "page-height", height}`, whole CSS pixels, to its parent
+    after each change; it counts only from that frame's window and the page's origin. The desktop app and
+    the phone measure `document.documentElement.offsetHeight` themselves. So `html`, `body` and the root
+    are `height: auto`, and nothing in the page is sized by the window's height. A page over 6,000 px
+    scrolls in its frame.
+  - Nothing reloads a card that was in use (`keptCardRowsAtom` keeps its row in the list): what is typed
+    outlives scrolling, new messages and a new theme, but not leaving the chat, so the page saves drafts
+    itself. The web's list moves rows in the document, which reloads a web view; `holdInPlace` stops
+    that for a row with a card. An unused card far off the screen is let go.
+  - Links: on the desktop and the phone one to anything but the card itself opens in the app, a thread or
+    a page, else in the browser. A browser lets no app catch them, so there they need `target="_blank"`
+    and open in a new tab, as from any page.
+  - The phone's script (`pageCardScript`) also tells the line that is typed in, since the system scrolls
+    only the app's own fields clear of the keyboard (`revealInFeed.ts`).
 - Links between pages stay in the window (the app hands their origins to the main process); any other
   opens in the default browser, a sign-in on another origin too. Pages get clipboard and
   notifications, and no other permission.
@@ -953,8 +974,9 @@ branch and the rest of the message are still checked.
   `[{"id": "mail", "label": "Mail", "icon": "mail", "url": "https://tools.example.com/mail"}]`. `icon`
   is `mail`, `users`, `shop`, `banknotes` or `wallet`; any other, or none, gets a plain window. A page whose
   address is not http or https is left out. Optional: `"alerts": {"subscribe": "/api/alerts", "show":
-  "/alerts"}`, paths on the page's own origin where the phone app subscribes to its alerts and shows one
-  (Outside pages). Clients notice a change within a minute. Without the file
+  "/alerts"}`, paths on the page's own origin where the phone app subscribes to its alerts and shows one,
+  and `"cards": "/mail/card/"`, the folder on that origin whose pages stand in a chat in place of their
+  links (Outside pages). Clients notice a change within a minute. Without the file
   there are none.
 - `fork-thread-history.json` (mode 600): offloading settled threads.
   `{"store": "azure-keyvault", "keyVault": "<vault name>", "secret": "<secret name>"}`, the same on
@@ -1233,7 +1255,11 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   partition's rules, `preload.ts`, `ipc/channels.ts` and `ipc/DesktopIpcHandlers.ts`: `setOutsidePages`; tests
   in `DesktopWindow.test.ts`, `Manager.test.ts` and `CdpRelay.test.ts`; in `apps/mobile/src/`,
   `Stack.tsx`: the screen, `native/useOpenPullRequest.ts`: links to them, `components/ui/AppSymbol.android.tsx`: four icons, `App.tsx`: mounts `PageAlertsSubscriber`; the
-  translations of both. `apps/mobile/modules/fork-page-alerts/` (new) is the alerts' native part,
+  translations of both. Their cards: `packages/shared/src/markdownLoneLinks.ts` (new) and `package.json` (its
+  export); in `apps/web/src/`, `components/chat/TimelineAssistantRows.tsx`: draws a message's text through
+  `MarkdownWithPageCards`, `chat/MessagesTimeline.tsx`: keeps rows with a used card, `routes/__root.tsx`:
+  mounts `DesktopPageLinks`; in `apps/mobile/src/`, `features/threads/ThreadFeed.tsx`: `WithPageCards`, the
+  kept rows and `revealInFeed`, `lib/filePreview.test.ts` stands in for `PageCard`. `apps/mobile/modules/fork-page-alerts/` (new) is the alerts' native part,
   `apps/mobile/plugins/withForkColdStartLink.cjs` (new, added in `src/fork/appConfig.ts`) lets a tap open its
   link in an app Android had stopped.
 - Tickets, server: `packages/contracts/src/issue.ts` (`mentions` on a connection);

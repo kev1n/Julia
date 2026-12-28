@@ -328,6 +328,18 @@ it("draws a captain's card as the page, as high as it says, and keeps what is ty
   expect(cardFrame().contentDocument!.querySelector("textarea")!.value).toBe("Dear Ada");
 });
 
+it("draws a card in an ordinary thread too, without a bubble around its texts", async () => {
+  const card = url("mail/card/7");
+  // Out of the crew it is a thread of the user's own.
+  const threads = reply(`The reply:\n\n${card}`).map((thread) =>
+    thread.id === "form-audit" ? { ...thread, shell: { ...thread.shell, crew: null } } : thread,
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/form-audit`, threads);
+  await expect.element(page.getByText("The reply:")).toBeVisible();
+  await vi.waitFor(() => expect(cards()).toHaveLength(1));
+  await drawStandIn(500);
+});
+
 it("leaves the link where a card's page cannot be loaded, and in every other text", async () => {
   const away = "http://127.0.0.1:1/card/7";
   {
@@ -335,7 +347,7 @@ it("leaves the link where a card's page cannot be loaded, and in every other tex
     await expect.element(page.getByRole("link", { name: away })).toBeVisible();
     expect(cards()).toHaveLength(0);
   }
-  // A thread of the crew is no captain's chat.
+  // A captain's crew talks to its captain.
   const card = url("mail/card/7");
   await using _app = await openApp(`/${ENVIRONMENT_ID}/form-audit`, reply(card));
   await expect.element(page.getByRole("link", { name: card })).toBeVisible();

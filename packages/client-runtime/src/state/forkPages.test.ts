@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
 import {
@@ -7,6 +7,7 @@ import {
   pageForLink,
   pagePlace,
   readPageHeight,
+  showsCards,
   threadForPageLink,
 } from "./forkPages.ts";
 
@@ -120,4 +121,20 @@ it.each([
   [null, null],
 ])("reads the height in %j", (message, height) => {
   expect(readPageHeight(message)).toBe(height);
+});
+
+it("shows cards only in threads whose agent the user talks with", () => {
+  const lineage = {
+    parentThreadId: null,
+    relationshipToParent: null,
+    rootThreadId: ThreadId.make("t"),
+  };
+  const own = { lineage } as Parameters<typeof showsCards>[0];
+  const captain = { environmentId: EnvironmentId.make("pc-1"), threadId: ThreadId.make("ops") };
+  expect(showsCards(own)).toBe(true);
+  expect(showsCards({ lineage: { ...lineage, sideChat: true } })).toBe(true);
+  expect(showsCards({ lineage: { ...lineage, relationshipToParent: "subagent" } })).toBe(false);
+  expect(showsCards({ lineage: { ...lineage, workflowStep: true } })).toBe(false);
+  expect(showsCards({ ...own, delegatedFrom: captain as never })).toBe(false);
+  expect(showsCards({ ...own, crew: { captain, state: "open" } })).toBe(false);
 });

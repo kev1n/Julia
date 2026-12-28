@@ -2217,6 +2217,9 @@ type AssistantMessageRowProps = {
   readonly formatMessageTime: (input: string) => string;
   readonly iconSubtleColor: string | ColorValue;
   readonly replyActionSize: { readonly button: number; readonly icon: number };
+  /** Fork: fork/pages. */
+  readonly rowId: string;
+  readonly revealInFeed: RevealInFeed;
 };
 
 /**
@@ -2255,7 +2258,16 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
     >
       {renderedText.trim().length > 0 ? (
         // Fork: gives the images their width, and in a captain's chat a bubble (fork/captains).
-        <WithPageCards text={shownMarkdown}>
+        <WithPageCards
+          message={{
+            text: shownMarkdown,
+            isFinal: showAssistantMeta,
+            environmentId: props.environmentId,
+            threadId: props.threadId,
+          }}
+          rowId={props.rowId}
+          reveal={props.revealInFeed}
+        >
           {(markdown, foldId) => (
             <CaptainReplyBubble
               imageWidth={props.markdownContentWidth}
@@ -2390,6 +2402,8 @@ function renderPlainFeedEntry(
     readonly renderReasoning: RenderReasoning;
     readonly iconSubtleColor: string | import("react-native").ColorValue;
     readonly replyActionSize: { readonly button: number; readonly icon: number };
+    /** Fork: fork/pages. */
+    readonly revealInFeed: RevealInFeed;
     readonly screenColor: string;
     readonly userBubbleColor: string | import("react-native").ColorValue;
     readonly markdownStyles: MarkdownStyleSets;
@@ -3224,6 +3238,8 @@ function renderPlainFeedEntry(
         formatMessageTime={props.formatMessageTime}
         iconSubtleColor={iconSubtleColor}
         replyActionSize={props.replyActionSize}
+        rowId={entry.id}
+        revealInFeed={props.revealInFeed}
       />
     );
   }
@@ -3266,10 +3282,7 @@ function renderPlainFeedEntry(
 /** Fork: the row, dressed when the chat is a captain's (fork/captains). */
 function renderFeedEntry(
   info: Parameters<typeof renderPlainFeedEntry>[0],
-  props: Parameters<typeof renderPlainFeedEntry>[1] & {
-    readonly captainFeed: CaptainFeed | null;
-    readonly revealInFeed: RevealInFeed;
-  },
+  props: Parameters<typeof renderPlainFeedEntry>[1] & { readonly captainFeed: CaptainFeed | null },
 ) {
   const { captainFeed } = props;
   return (
@@ -3278,7 +3291,6 @@ function renderFeedEntry(
       row={info.item}
       environmentId={props.environmentId}
       threadId={props.threadId}
-      revealInFeed={props.revealInFeed}
       onToggleWork={(runId) => props.onToggleTurnFold(runId, info.item.id)}
     >
       {renderPlainFeedEntry(info, { ...props, ...captainRowStyle(captainFeed, info.item) })}

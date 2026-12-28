@@ -131,9 +131,6 @@ interface Reply {
   /** False where the reply above or below shows it for both. */
   readonly named: boolean;
   readonly faced: boolean;
-  /** Its texts and cards in turn; null where it is all text. */
-  readonly cards: ReturnType<typeof usePageCards>;
-  readonly revealInFeed: RevealInFeed;
 }
 
 const ReplyContext = createContext<Reply | null>(null);
@@ -149,7 +146,6 @@ interface CaptainFeedRowProps {
   readonly row: Row;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly revealInFeed: RevealInFeed;
   readonly onToggleWork: (runId: RunId) => void;
   readonly children: ReactNode;
 }
@@ -170,14 +166,11 @@ function CaptainReply(props: CaptainFeedRowProps & { readonly feed: CaptainFeed 
     onToggle: () => work?.runIds.forEach(props.onToggleWork),
   });
   const open = work ? work.open : actionsOpen;
-  const cards = usePageCards(row);
   const reply: Reply = {
     feed,
     rowId: row.id,
     named: row.type !== "message" || row.unnamed !== true,
     faced: row.type !== "message" || row.faceless !== true,
-    cards,
-    revealInFeed: props.revealInFeed,
     portrait:
       work || row.terminalAssistant || row.type === "sent-message"
         ? { open, onPress: work ? deferred.toggle : () => setActionsOpen(!open) }
@@ -330,10 +323,10 @@ export function CaptainReplyBubble(props: {
   );
 }
 
-function ReplyCard({ link, url }: { readonly link: ReactNode; readonly url: string }) {
+/** A card in place of a bubble; in any other chat it is only the card. */
+function CardBubble({ children }: { readonly children: ReactNode }) {
   const reply = use(ReplyContext);
-  const [failed, setFailed] = useState(false);
-  if (reply === null || failed) return link;
+  if (reply === null) return children;
   const { feed } = reply;
   return (
     <View style={{ marginLeft: -REPLY_INDENT }}>
@@ -346,48 +339,69 @@ function ReplyCard({ link, url }: { readonly link: ReactNode; readonly url: stri
         named={reply.named}
         portrait={reply.faced ? <ReplyPortrait reply={reply} /> : <View />}
       >
-        <PageCard
-          url={url}
-          rowId={reply.rowId}
-          placeholderColor={feed.replyColor}
-          reveal={reply.revealInFeed}
-          onFailed={() => setFailed(true)}
-        />
+        {children}
       </Said>
     </View>
   );
 }
 
+function CardOrLink(props: {
+  readonly url: string;
+  readonly rowId: string;
+  readonly reveal: RevealInFeed;
+  readonly link: ReactNode;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return props.link;
+  return (
+    <CardBubble>
+      <PageCard
+        url={props.url}
+        rowId={props.rowId}
+        reveal={props.reveal}
+        onFailed={() => setFailed(true)}
+      />
+    </CardBubble>
+  );
+}
+
 /**
- * Fork: a message's text as `children` draws it, or in a captain's final message its texts with the
- * cards between them, under one name and beside one portrait.
+ * Fork: a message's text as `children` draws it, or in a final message with cards its texts and the
+ * cards between them, in a captain's chat under one name and beside one portrait.
  */
 export function WithPageCards(props: {
-  readonly text: string;
+  readonly message: Parameters<typeof usePageCards>[0];
+  readonly rowId: string;
+  readonly reveal: RevealInFeed;
   readonly children: (text: string, foldId: string) => ReactNode;
 }) {
+  const { children, message, rowId } = props;
   const reply = use(ReplyContext);
-  if (reply === null || reply.cards === null) return props.children(props.text, "");
-  const { cards } = reply;
-  return cards.map((part, index) => (
+  const parts = usePageCards(message);
+  if (parts === null) return children(message.text, "");
+  return parts.map((part, index) => (
     <ReplyContext
       // The parts of a finished message stay as they are.
       // oxlint-disable-next-line react/no-array-index-key
       key={index}
-      value={{
-        ...reply,
-        named: reply.named && index === 0,
-        faced: reply.faced && index === cards.length - 1,
-      }}
+      value={
+        reply && {
+          ...reply,
+          named: reply.named && index === 0,
+          faced: reply.faced && index === parts.length - 1,
+        }
+      }
     >
       <View style={{ marginTop: index === 0 ? 0 : 6 }}>
         {part.kind === "text" ? (
-          props.children(part.text, `\0${index}`)
+          children(part.text, `\0${index}`)
         ) : (
-          <ReplyCard
+          <CardOrLink
             key={part.url}
             url={part.url}
-            link={props.children(`<${part.url}>`, `\0${index}`)}
+            rowId={rowId}
+            reveal={props.reveal}
+            link={children(`<${part.url}>`, `\0${index}`)}
           />
         )}
       </View>

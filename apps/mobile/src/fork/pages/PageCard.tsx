@@ -2,16 +2,19 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   cardParts,
   firstCardHeight,
+  mayHaveCards,
   MAX_CARD_HEIGHT,
   type PageField,
   rememberCardHeight,
+  showsCards,
 } from "@t3tools/client-runtime/state/fork-pages";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { View, type ViewInstance } from "react-native";
 import { KeyboardEvents } from "react-native-keyboard-controller";
 
-import type { GroupedThreadFeedRow } from "../../features/threads/pending-thread-feed";
+import { useThreadShell } from "../../state/entities";
 import { pagesAtom } from "./pagesState";
 import type { RevealInFeed } from "./revealInFeed";
 import { originOf, PageWebView, useLeavePage, usePageLook } from "./PageWebView";
@@ -19,19 +22,28 @@ import { originOf, PageWebView, useLeavePage, usePageLook } from "./PageWebView"
 /** The rows with a card that was in use. The list keeps them mounted, or what is typed would be lost. */
 export const keptCardRowsAtom = Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive);
 
-/** The texts and cards of a captain's own final message; null for any other, and for one without a card. */
-export function usePageCards(row: GroupedThreadFeedRow): ReturnType<typeof cardParts> {
+/**
+ * The texts and cards of an agent's final message to the user; null for any other, and for one
+ * without a card.
+ */
+export function usePageCards(message: {
+  readonly text: string;
+  /** Whether it ends its turn, and that turn is over. */
+  readonly isFinal: boolean;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}): ReturnType<typeof cardParts> {
   const { pages } = useAtomValue(pagesAtom);
-  return row.type === "message" && row.captainReply === true
-    ? cardParts(pages, row.message.text)
-    : null;
+  const { environmentId, text, threadId } = message;
+  const mayHave = message.isFinal && mayHaveCards(pages, text);
+  const thread = useThreadShell(mayHave ? { environmentId, threadId } : null);
+  return mayHave && thread !== null && showsCards(thread) ? cardParts(pages, text) : null;
 }
 
 /** Fork: one page of the user's own app, as high as it is itself (FORK.md "Outside pages"). */
 export function PageCard(props: {
   readonly url: string;
   readonly rowId: string;
-  readonly placeholderColor: string;
   readonly reveal: RevealInFeed;
   readonly onFailed: () => void;
 }) {
@@ -68,12 +80,7 @@ export function PageCard(props: {
   }, []);
   return (
     <View ref={frame} collapsable={false} style={{ height }} onTouchStart={keep}>
-      {ready ? null : (
-        <View
-          className="absolute inset-0 rounded-[20px]"
-          style={{ backgroundColor: props.placeholderColor, opacity: 0.6 }}
-        />
-      )}
+      {ready ? null : <View className="absolute inset-0 rounded-[20px] bg-subtle" />}
       <PageWebView
         url={url}
         look={look}

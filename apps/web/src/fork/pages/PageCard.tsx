@@ -2,11 +2,12 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   cardParts,
   firstCardHeight,
+  mayHaveCards,
   rememberCardHeight,
+  showsCards,
 } from "@t3tools/client-runtime/state/fork-pages";
 import * as Atom from "effect/reactivity/Atom";
 import {
-  createContext,
   use,
   useEffect,
   useEffectEvent,
@@ -17,31 +18,36 @@ import {
 } from "react";
 
 import ChatMarkdown from "../../components/ChatMarkdown";
-import type { TimelineRow } from "../../components/chat/timelineRowContext";
+import { type TimelineRow, TimelineRowCtx } from "../../components/chat/timelineRowContext";
 import { isElectron } from "../../env";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
+import { useThreadShell } from "../../state/entities";
 import { PageIframe, PageWebview } from "./PageFrame";
 import { pagesAtom } from "./pagesState";
 
 /** The rows with a card that was in use. The list keeps them mounted, or what is typed would be lost. */
 export const keptCardRowsAtom = Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive);
 
-interface Cards {
-  readonly rowId: string;
-  readonly parts: NonNullable<ReturnType<typeof cardParts>>;
-}
-
-export const PageCardsContext = createContext<Cards | null>(null);
-
-/** The cards in a captain's own final message; null for any other row, and for one without a card. */
-export function usePageCards(row: TimelineRow): Cards | null {
+/**
+ * The texts and cards of an agent's final message to the user; null for any other row, and for one
+ * without a card.
+ */
+export function usePageCards(row: TimelineRow): ReturnType<typeof cardParts> {
   const { pages } = useAtomValue(pagesAtom);
+  const { threadRef } = use(TimelineRowCtx);
   // The desktop guards the pages' partition in its main window only (DesktopWindow.ts).
   const isUnguarded = useOwnerWindow() !== window && isElectron;
-  if (row.kind !== "message" || row.captainReply !== true || isUnguarded) return null;
-  const parts = cardParts(pages, row.message.text);
-  return parts && { rowId: row.id, parts };
+  const text =
+    row.kind === "message" &&
+    row.message.role === "assistant" &&
+    (row.showAssistantMeta || row.assistantMetaBelow === true) &&
+    !isUnguarded &&
+    mayHaveCards(pages, row.message.text)
+      ? row.message.text
+      : null;
+  const thread = useThreadShell(text === null ? null : (threadRef ?? null));
+  return text !== null && thread !== null && showsCards(thread) ? cardParts(pages, text) : null;
 }
 
 const listsThatHold = new WeakSet<HTMLElement>();
@@ -141,36 +147,34 @@ function CardOrLink(props: {
   );
 }
 
-const Bubble = ({ children }: { readonly children: ReactNode }) => (
-  <div className="w-fit max-w-full rounded-2xl bg-message px-3.5 py-2.5">{children}</div>
-);
-
-/** Fork: a message's text, or in a captain's final message its texts as bubbles and the cards between them. */
-export function MarkdownWithPageCards(props: ComponentProps<typeof ChatMarkdown>) {
-  const cards = use(PageCardsContext);
-  if (cards === null) return <ChatMarkdown {...props} />;
-  return cards.parts.map((part, index) => (
+/**
+ * Fork: a message's text, or in a final message with cards its texts and the cards between them. A
+ * captain's chat makes a bubble of each text (CaptainTimelineRow.tsx).
+ */
+export function MarkdownWithPageCards({
+  row,
+  ...markdown
+}: ComponentProps<typeof ChatMarkdown> & {
+  readonly row: Extract<TimelineRow, { kind: "message" }>;
+}) {
+  const parts = usePageCards(row);
+  if (parts === null) return <ChatMarkdown {...markdown} />;
+  const say = (text: string) => (
+    <div data-beside-card>
+      <ChatMarkdown {...markdown} text={text} />
+    </div>
+  );
+  return parts.map((part, index) => (
     <div
       // The parts of a finished message stay as they are.
       // oxlint-disable-next-line react/no-array-index-key
       key={index}
-      className={cn("min-w-0", index > 0 && "mt-1.5")}
+      className={cn("min-w-0", index > 0 && "mt-2")}
     >
       {part.kind === "text" ? (
-        <Bubble>
-          <ChatMarkdown {...props} text={part.text} />
-        </Bubble>
+        say(part.text)
       ) : (
-        <CardOrLink
-          key={part.url}
-          url={part.url}
-          rowId={cards.rowId}
-          link={
-            <Bubble>
-              <ChatMarkdown {...props} text={`<${part.url}>`} />
-            </Bubble>
-          }
-        />
+        <CardOrLink key={part.url} url={part.url} rowId={row.id} link={say(`<${part.url}>`)} />
       )}
     </div>
   ));
