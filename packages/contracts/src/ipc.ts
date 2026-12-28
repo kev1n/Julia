@@ -1270,6 +1270,8 @@ export interface DesktopBridge {
   openExternal: (url: string) => Promise<boolean>;
   /** Fork: fork/pages. */
   setOutsidePages?: (pages: DesktopOutsidePages) => Promise<void>;
+  /** Fork: a page's link that looks like a thread on one of the user's machines. */
+  onOutsidePageThreadLink?: (listener: (url: string) => void) => () => void;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */

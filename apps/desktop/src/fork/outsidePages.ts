@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import * as Electron from "electron";
 
 import { parseWebExternalUrl } from "../electron/ElectronShell.ts";
-import { SET_OUTSIDE_PAGES_CHANNEL } from "../ipc/channels.ts";
+import { OUTSIDE_PAGE_THREAD_LINK_CHANNEL, SET_OUTSIDE_PAGES_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 
 /** Must equal PARTITION in apps/web/src/fork/pages/PageFrame.tsx. */
@@ -32,6 +32,7 @@ const webOrigin = (url: string | undefined): string | null =>
   });
 
 let origins: ReadonlySet<string> = new Set();
+let environmentIds: ReadonlySet<string> = new Set();
 let backShortcuts: DesktopOutsidePages["backShortcuts"] = [];
 /** Set once the first page was attached. */
 let pagesSession: Electron.Session | null = null;
@@ -43,6 +44,7 @@ export const setOutsidePages = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.outsidePages.set")((pages) =>
     Effect.sync(() => {
       origins = new Set(pages.origins.map(webOrigin).filter((origin) => origin !== null));
+      environmentIds = new Set(pages.environmentIds);
       backShortcuts = pages.backShortcuts;
     }),
   ),
@@ -92,8 +94,15 @@ export const reachesPastTab = (
   method !== "Target.detachFromTarget" &&
   !(method === "Target.getTargetInfo" && params?.["targetId"] === undefined);
 
+/** Whether a web address is `/<one of the user's machines>/<thread>`, as every T3 Code server has it. */
+const namesThread = (url: string) => {
+  const [environmentId = "", threadId = "", ...rest] = new URL(url).pathname.slice(1).split("/");
+  return environmentIds.has(environmentId) && threadId !== "" && rest.length === 0;
+};
+
 /**
- * Keeps the page on the origins of the user's pages; any other link goes to the default browser.
+ * Keeps the page on the origins of the user's pages. A link to one of the user's threads opens in
+ * the app around the page, and any other goes to the default browser.
  * Back, by key or mouse, goes back in the page first, and in the app once the page has no way back.
  */
 export function prepareOutsidePage(
@@ -104,7 +113,10 @@ export function prepareOutsidePage(
   const staysHere = (url: string) => {
     const origin = webOrigin(url);
     if (origin !== null && origins.has(origin)) return true;
-    if (origin !== null) openExternal(url);
+    if (origin === null) return false;
+    const app = contents.hostWebContents;
+    if (app && namesThread(url)) app.send(OUTSIDE_PAGE_THREAD_LINK_CHANNEL, url);
+    else openExternal(url);
     return false;
   };
   contents.on("will-navigate", (event) => {

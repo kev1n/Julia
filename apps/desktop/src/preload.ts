@@ -289,6 +289,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   startFileDrag: (input) => ipcRenderer.invoke(IpcChannels.START_FILE_DRAG_CHANNEL, input),
   openExternal: (url: string) => ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL_CHANNEL, url),
   setOutsidePages: (pages) => ipcRenderer.invoke(IpcChannels.SET_OUTSIDE_PAGES_CHANNEL, pages),
+  onOutsidePageThreadLink: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, url: unknown) => {
+      if (typeof url === "string") listener(url);
+    };
+    ipcRenderer.on(IpcChannels.OUTSIDE_PAGE_THREAD_LINK_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.OUTSIDE_PAGE_THREAD_LINK_CHANNEL, handler);
+  },
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
   ...(clientPlatform === "linux" && (process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP)
     ? { takeWslImagePaste: () => ipcRenderer.invoke(IpcChannels.TAKE_WSL_IMAGE_PASTE_CHANNEL) }

@@ -1,7 +1,8 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { pagePlace } from "@t3tools/client-runtime/state/fork-pages";
+import { pagePlace, threadForPageLink } from "@t3tools/client-runtime/state/fork-pages";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "../../components/ui/empty";
@@ -10,7 +11,7 @@ import { isElectron } from "../../env";
 import { effectiveShortcutsForCommand } from "../../keybindings";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { PageIframe, PageWebview } from "./PageFrame";
-import { pageLoadsAtom, pagesAtom } from "./pagesState";
+import { pageLoadsAtom, pagesAtom, pageThreadEnvironmentsAtom } from "./pagesState";
 
 /** Keeps the page clear of the sidebar button and the window's own controls, where there are any. */
 function ControlsStrip() {
@@ -33,14 +34,27 @@ export function OutsidePage(props: {
   const [loads, setLoads] = useAtom(pageLoadsAtom);
   const [failedLoad, setFailedLoad] = useState<string | null>(null);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const environmentIds = useAtomValue(pageThreadEnvironmentsAtom);
+  const navigate = useNavigate();
   const frameKey = page ? `${loads} ${page.id} ${url}` : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the desktop's main process decides which links stay in the window, and hears a page's keys
   useEffect(() => {
     void window.desktopBridge?.setOutsidePages?.({
       origins: pages.map(({ url }) => new URL(url).origin),
+      environmentIds,
       backShortcuts: effectiveShortcutsForCommand(keybindings, "navigation.back"),
     });
-  }, [keybindings, pages]);
+  }, [environmentIds, keybindings, pages]);
+  const openThreadLink = useEffectEvent((href: string) => {
+    const thread = threadForPageLink(environmentIds, href);
+    if (thread) void navigate({ to: "/$environmentId/$threadId", params: thread });
+    else void window.desktopBridge?.openExternal(href);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the desktop's main process catches a page's links and hands on those to a thread
+  useEffect(
+    () => window.desktopBridge?.onOutsidePageThreadLink?.((href) => openThreadLink(href)),
+    [],
+  );
 
   const Frame = isElectron ? PageWebview : PageIframe;
   const problem = page

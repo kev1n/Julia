@@ -5,7 +5,9 @@
  */
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ForkPage, ForkPages } from "@t3tools/contracts/forkPages";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -95,6 +97,22 @@ export function pageForLink(
   return link.href === home.href
     ? { pageId }
     : { pageId, at: `${link.pathname}${link.search}${link.hash}` };
+}
+
+/**
+ * The thread a page's link names: the web address of one on a machine this client knows, whichever
+ * address that machine is reached at. Null for any other link.
+ */
+export function threadForPageLink(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  href: string,
+): ScopedThreadRef | null {
+  const origin = URL.parse(href)?.origin;
+  const link = origin === undefined ? null : parseThreadLinkHref(href, [origin]);
+  const environmentId = environmentIds.find((id) => id === link?.environmentId);
+  return link === null || environmentId === undefined
+    ? null
+    : { environmentId, threadId: link.threadId };
 }
 
 function showsAlert(page: ForkPage, place: URL): boolean {

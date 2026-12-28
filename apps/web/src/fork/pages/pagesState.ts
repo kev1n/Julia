@@ -10,5 +10,8 @@ export const pagesAtom = createForkPagesAtom(
   environmentSummaries.environmentIdsAtom,
 );
 
+/** Fork: the machines whose threads a page's link opens in the app. */
+export const pageThreadEnvironmentsAtom = environmentSummaries.environmentIdsAtom;
+
 /** Counts the loads of the open page from its own address; raising it starts a new one. */
 export const pageLoadsAtom = Atom.make(0);
