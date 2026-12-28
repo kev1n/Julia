@@ -1,7 +1,9 @@
 import {
   type CardHeight,
+  PAGE_HIDDEN_SCRIPT,
   PAGE_LEAVE_MS,
   PAGE_SETTLE_MS,
+  PAGE_SHOWN_SCRIPT,
   type PageField,
   type PageLook,
   pageAddress,
@@ -119,7 +121,10 @@ export function PageWebView(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits out a press that was aimed at what the page now covers
   useEffect(() => {
     if (!loaded) return;
-    const timer = setTimeout(() => setSettled(true), PAGE_SETTLE_MS);
+    const timer = setTimeout(() => {
+      setSettled(true);
+      webView.current?.injectJavaScript(PAGE_SHOWN_SCRIPT);
+    }, PAGE_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [loaded]);
   // The look goes into the address once. A new address would reload the page and lose what is typed.
@@ -178,6 +183,7 @@ export function PageWebView(props: {
         decelerationRate={webViewDecelerationRate}
         allowsInlineMediaPlayback
         setSupportMultipleWindows={false}
+        injectedJavaScriptBeforeContentLoaded={PAGE_HIDDEN_SCRIPT}
         onNavigationStateChange={(state) => setCanGoBack(state.canGoBack)}
         onMessage={({ nativeEvent }: WebViewMessageEvent) => {
           if (originOf(nativeEvent.url) !== originOf(url)) return;
@@ -212,6 +218,8 @@ export function PageWebView(props: {
         }}
         onLoad={() => {
           setLoaded(true);
+          // The next document of a page that is shown already.
+          if (settled) webView.current?.injectJavaScript(PAGE_SHOWN_SCRIPT);
           tellLook();
           props.onReady?.();
         }}

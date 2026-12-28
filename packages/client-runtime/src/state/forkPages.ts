@@ -345,3 +345,22 @@ export const PAGE_LEAVE_MS = 300;
  */
 export const pageLeaveScript = (url: string): string =>
   `if (location.origin === ${JSON.stringify(new URL(url).origin)}) dispatchEvent(new PageTransitionEvent("pagehide")); window.ReactNativeWebView?.postMessage('{"type":"page-left"}'); true;`;
+
+/**
+ * For a phone, where a hardware keyboard reaches a page that cannot be touched yet: from its first
+ * moment the page takes no focus and no key but Tab, until `PAGE_SHOWN_SCRIPT` runs in it.
+ */
+export const PAGE_HIDDEN_SCRIPT = `(() => {
+  const hold = (event) => {
+    if (event.key === "Tab") return;
+    event.stopImmediatePropagation();
+    if (event.type === "keydown") event.preventDefault();
+    else if (event.target instanceof Element) event.target.blur();
+  };
+  const types = ["keydown", "focus", "focusin"];
+  for (const type of types) addEventListener(type, hold, true);
+  addEventListener("t3code-page-shown", () => {
+    for (const type of types) removeEventListener(type, hold, true);
+  });
+})(); true;`;
+export const PAGE_SHOWN_SCRIPT = `dispatchEvent(new Event("t3code-page-shown")); true;`;

@@ -6,6 +6,7 @@ import { expect, it, onTestFinished, vi } from "vite-plus/test";
 const phone = vi.hoisted(() => ({
   webView: null as null | {
     readonly scrollEnabled?: boolean;
+    readonly injectedJavaScriptBeforeContentLoaded: string;
     readonly onLoad: () => void;
     readonly onHttpError: () => void;
     readonly onMessage: (event: { readonly nativeEvent: object }) => void;
@@ -114,13 +115,29 @@ function showCard() {
   };
 }
 
-it("takes no press until the page has been in view for a moment", () => {
+it("takes no press, key or focus until the page has been in view for a moment", () => {
   const card = showCard();
+  const button = document.createElement("button");
+  const onKeyDown = vi.fn();
+  button.addEventListener("keydown", onKeyDown);
+  document.body.append(button);
+  onTestFinished(() => button.remove());
+  const use = () => {
+    button.focus();
+    const isFocused = document.activeElement === button;
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    return [isFocused, onKeyDown.mock.calls.length];
+  };
+  // The scripts of the page, run in this one.
+  phone.injected.mockImplementation((code) => void new Function(code)());
+  new Function(phone.webView!.injectedJavaScriptBeforeContentLoaded)();
   expect(card.takesPresses()).toBe(false);
   act(() => phone.webView!.onLoad());
   expect(card.takesPresses()).toBe(false);
+  expect(use()).toEqual([false, 0]);
   act(() => vi.advanceTimersByTime(500));
   expect(card.takesPresses()).toBe(true);
+  expect(use()).toEqual([true, 1]);
 });
 
 it("gives way to the link when the server answers with an error", () => {

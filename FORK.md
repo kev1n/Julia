@@ -819,7 +819,8 @@ the list to signed-in clients; no agent tool or instruction mentions it.
     are `height: auto`, and nothing in the page is sized by the window's height. A page over 6,000 px
     scrolls in its frame.
   - A page takes no press, focus or key until it has been in view for half a second (`PAGE_SETTLE_MS`), a
-    page over the whole window too: a press meant for the placeholder must not hit a button.
+    page over the whole window too: a press meant for the placeholder must not hit a button. The phone has
+    no `inert`, and a hardware keyboard gets past `pointerEvents`, so there a script holds the page's keys.
   - An error page is no card. A browser does not tell one, so there a card counts only once it said its
     height, and gives way to the link after five seconds in view without one; out of view a browser halts
     the page. The desktop app and the phone read the main frame's status.
