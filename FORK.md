@@ -785,6 +785,9 @@ the list to signed-in clients; no agent tool or instruction mentions it.
   question, at `/pages/<id>?at=<path>` (`useOpenPageLink.ts` on web and phone); Back leads to the chat.
   A click with a key held, and any other path of the same site, go to the browser: a page that needs
   one, for push say, can live beside the others.
+- A page's link to a thread, its web address `https://<machine>/<environment id>/<thread id>`, opens in the
+  desktop app and on the phone when this client knows the machine (`threadForPageLink`), whatever
+  address the machine has there. In a browser it opens in a new tab.
 - Alerts, on Android only (`apps/mobile/src/fork/pages/pageAlerts.ts`,
   `apps/mobile/modules/fork-page-alerts/`): a page's `alerts` names two paths on its origin.
   `GET <subscribe>` answers `{publicKey, phones}`: the VAPID key, and the lowercase hex SHA-256 of each

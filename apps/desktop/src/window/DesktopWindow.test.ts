@@ -1038,6 +1038,7 @@ describe("DesktopWindow", () => {
 
         yield* setOutsidePages.handler({
           origins: ["https://tools.example.com", "https://money.example.com"],
+          environmentIds: ["pc-1"],
           backShortcuts: [parseKeybindingShortcut("mod+[")],
         });
         const listeners = new Map<string, Array<(event: unknown, input?: unknown) => void>>();
@@ -1048,13 +1049,17 @@ describe("DesktopWindow", () => {
         const loadURL = vi.fn(async () => {});
         let canGoBack = true;
         const wentBack: string[] = [];
+        const sentToApp: Array<ReadonlyArray<unknown>> = [];
         const guest = {
           session,
           navigationHistory: {
             canGoBack: () => canGoBack,
             goBack: () => wentBack.push("page"),
           },
-          hostWebContents: { navigationHistory: { goBack: () => wentBack.push("app") } },
+          hostWebContents: {
+            navigationHistory: { goBack: () => wentBack.push("app") },
+            send: (...sent: ReadonlyArray<unknown>) => sentToApp.push(sent),
+          },
           isFocused: () => false,
           on: (name: string, listener: (event: unknown) => void) =>
             listeners.set(name, [...(listeners.get(name) ?? []), listener]),
@@ -1102,6 +1107,9 @@ describe("DesktopWindow", () => {
         assert.deepEqual(wentBack, ["page", "page", "app"]);
         assert.deepEqual(openWindow({ url: "https://money.example.com/new" }), { action: "deny" });
         assert.deepEqual(openWindow({ url: "https://other.example.com/new" }), { action: "deny" });
+        const thread = "https://pc.example.com/pc-1/mcp%3Acrew";
+        assert.deepEqual(openWindow({ url: thread }), { action: "deny" });
+        assert.deepEqual(sentToApp, [["desktop:fork-outside-page-thread-link", thread]]);
         assert.deepEqual(loadURL.mock.calls as unknown, [["https://money.example.com/new"]]);
         yield* Effect.promise(() => Promise.resolve());
         assert.deepEqual(openedExternalUrls, [

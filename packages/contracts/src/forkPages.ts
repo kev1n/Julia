@@ -30,6 +30,8 @@ export type ForkPages = typeof ForkPages.Type;
 export const DesktopOutsidePages = Schema.Struct({
   /** Links between these stay in the window. */
   origins: Schema.Array(Schema.String),
+  /** The user's machines: a page's link to a thread on one of them opens in the app. */
+  environmentIds: Schema.Array(Schema.String),
   /** The user's keys for Back, which a page with the keyboard would keep to itself. */
   backShortcuts: Schema.Array(KeybindingShortcut),
 });

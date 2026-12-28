@@ -24,7 +24,7 @@ import {
   installFakeEnvironment,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
-import { render } from "../../../test/render";
+import { render, stubGlobal } from "../../../test/render";
 
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- the socket is the only fake layer of a whole-app render, as in ChatView.browser.test.tsx
 vi.mock(
@@ -168,6 +168,30 @@ it("opens a chat's link to a page in the app, at its place, and leaves other lin
   await vi.waitFor(() => expect(new URL(frame().src).searchParams.has("thread")).toBe(false));
   app.router.history.back();
   await expect.element(page.getByRole("link", { name: "The reply" })).toBeVisible();
+});
+
+it("opens a thread that the desktop caught a page's link to, and other links outside", async () => {
+  await using app = await openApp("/needs-you");
+  await expect.element(row("Mail")).toBeVisible();
+  let follow: (href: string) => void = () => {};
+  const openExternal = vi.fn(async () => true);
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => true,
+    openExternal,
+    onOutsidePageThreadLink: (listener: typeof follow) => {
+      follow = listener;
+      return () => {};
+    },
+  });
+  await userEvent.click(row("Mail"));
+  await vi.waitFor(() => expect(frame()).not.toBeNull());
+  follow("https://pc.example.com/unknown/thread");
+  expect(openExternal).toHaveBeenCalledWith("https://pc.example.com/unknown/thread");
+  follow(`https://pc.example.com/${ENVIRONMENT_ID}/customers`);
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/customers`),
+  );
+  expect(openExternal).toHaveBeenCalledTimes(1);
 });
 
 it("says so when a page cannot be loaded, and tries again", async () => {

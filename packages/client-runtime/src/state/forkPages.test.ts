@@ -1,6 +1,7 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
-import { pageForLink, pagePlace } from "./forkPages.ts";
+import { pageForLink, pagePlace, threadForPageLink } from "./forkPages.ts";
 
 const page = (id: string, url: string) => ({ id, label: id, url });
 const mail = page("mail", "https://tools.example.com:8445/mail");
@@ -21,6 +22,16 @@ it.each([
   ["mail", null],
 ])("finds the page of %s", (href, found) => {
   expect(pageForLink(pages, href)).toEqual(found);
+});
+
+it.each([
+  ["https://pc.example.com/pc-1/mcp%3Acrew%3A7", { environmentId: "pc-1", threadId: "mcp:crew:7" }],
+  ["https://pc.example.com/pc-2/thread", null],
+  ["https://pc.example.com/pc-1", null],
+  ["https://pc.example.com/pc-1/thread/files", null],
+  ["mailto:pc-1/thread", null],
+])("finds the thread of %s", (href, found) => {
+  expect(threadForPageLink([EnvironmentId.make("pc-1")], href)).toEqual(found);
 });
 
 it("keeps a place inside its page", () => {
