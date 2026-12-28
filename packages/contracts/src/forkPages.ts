@@ -16,6 +16,8 @@ export const ForkPage = Schema.Struct({
   url: Schema.String,
   /** Where the page's origin takes push subscriptions, and shows the text of one alert. */
   alerts: Schema.optional(Schema.Struct({ subscribe: PagePath, show: PagePath })),
+  /** The folder on the page's origin whose pages a chat shows in place of their links. */
+  cards: Schema.optional(PagePath),
 });
 export type ForkPage = typeof ForkPage.Type;
 
@@ -30,6 +32,8 @@ export type ForkPages = typeof ForkPages.Type;
 export const DesktopOutsidePages = Schema.Struct({
   /** Links between these stay in the window. */
   origins: Schema.Array(Schema.String),
+  /** The folders of their cards; a card's link to anywhere else opens in the app around it. */
+  cards: Schema.Array(Schema.String),
   /** The user's machines: a page's link to a thread on one of them opens in the app. */
   environmentIds: Schema.Array(Schema.String),
   /** The user's keys for Back, which a page with the keyboard would keep to itself. */

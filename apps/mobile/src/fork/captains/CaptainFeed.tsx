@@ -23,6 +23,8 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useNowMinuteMs } from "../../lib/clock";
 import { themeColorWithAlpha, type MobileThemeVariables } from "../../lib/mobileTheme";
 import type { NativeMarkdownTextStyle } from "../../native/SelectableMarkdownText.types";
+import { PageCard, usePageCards } from "../pages/PageCard";
+import type { RevealInFeed } from "../pages/revealInFeed";
 import { WorkingMark } from "./CaptainPortrait";
 import { useCaptainRecordOfChat } from "./captainsState";
 import { CrewEvents } from "./CrewEvents";
@@ -279,6 +281,8 @@ function ReplyPortrait({ reply }: { readonly reply: Reply }) {
 export function CaptainReplyBubble(props: {
   readonly imageWidth: number;
   readonly wide: boolean;
+  /** Tells apart the bubbles of one reply that has cards between them. */
+  readonly foldId?: string;
   readonly children: ReactNode;
 }) {
   const reply = use(ReplyContext);
@@ -303,7 +307,7 @@ export function CaptainReplyBubble(props: {
       >
         <ScopedVariables variables={feed.replyVariables}>
           <CollapsibleUserMessageBody
-            foldKey={`captain\0${reply.rowId}`}
+            foldKey={`captain\0${reply.rowId}${props.foldId ?? ""}`}
             availableWidth={props.imageWidth}
             typographyKey={`${fontFamily}:${fontSize}`}
             collapsible
@@ -317,4 +321,90 @@ export function CaptainReplyBubble(props: {
       </Said>
     </View>
   );
+}
+
+/** A card in place of a bubble; in any other chat it is only the card. */
+function CardBubble({ children }: { readonly children: ReactNode }) {
+  const reply = use(ReplyContext);
+  if (reply === null) return children;
+  const { feed } = reply;
+  return (
+    <View style={{ marginLeft: -REPLY_INDENT }}>
+      <Said
+        by={feed.captain}
+        color={feed.replyColor}
+        maxWidth={feed.bubbleWidth}
+        wide
+        bare
+        named={reply.named}
+        portrait={reply.faced ? <ReplyPortrait reply={reply} /> : <View />}
+      >
+        {children}
+      </Said>
+    </View>
+  );
+}
+
+function CardOrLink(props: {
+  readonly url: string;
+  readonly rowId: string;
+  readonly reveal: RevealInFeed;
+  readonly link: ReactNode;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return props.link;
+  return (
+    <CardBubble>
+      <PageCard
+        url={props.url}
+        rowId={props.rowId}
+        reveal={props.reveal}
+        onFailed={() => setFailed(true)}
+      />
+    </CardBubble>
+  );
+}
+
+/**
+ * Fork: a message's text as `children` draws it, or in a final message with cards its texts and the
+ * cards between them, in a captain's chat under one name and beside one portrait.
+ */
+export function WithPageCards(props: {
+  readonly message: Parameters<typeof usePageCards>[0];
+  readonly rowId: string;
+  readonly reveal: RevealInFeed;
+  readonly children: (text: string, foldId: string) => ReactNode;
+}) {
+  const { children, message, rowId } = props;
+  const reply = use(ReplyContext);
+  const parts = usePageCards(message);
+  if (parts === null) return children(message.text, "");
+  return parts.map((part, index) => (
+    <ReplyContext
+      // The parts of a finished message stay as they are.
+      // oxlint-disable-next-line react/no-array-index-key
+      key={index}
+      value={
+        reply && {
+          ...reply,
+          named: reply.named && index === 0,
+          faced: reply.faced && index === parts.length - 1,
+        }
+      }
+    >
+      <View style={{ marginTop: index === 0 ? 0 : 6 }}>
+        {part.kind === "text" ? (
+          children(part.text, `\0${index}`)
+        ) : (
+          <CardOrLink
+            key={part.url}
+            url={part.url}
+            rowId={rowId}
+            reveal={props.reveal}
+            link={children(`<${part.url}>`, `\0${index}`)}
+          />
+        )}
+      </View>
+    </ReplyContext>
+  ));
 }

@@ -11,6 +11,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/toolt
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
+import { usePageCards } from "../pages/PageCard";
 import { TicketPlaceContext } from "../tickets/TicketText";
 import { ACCENT_MESSAGE } from "./accent";
 import { Exchange } from "./AskChat";
@@ -33,8 +34,13 @@ const OWN_MESSAGE_CLASS = cn(
  */
 const REPLY_CLASS =
   "grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2.5 pe-12 sm:pe-24 [&>div]:contents [&>div>*]:col-start-2";
+const REPLY_TEXT_CLASS = "[&>div>div:first-of-type]:row-start-2 [&>div>div:first-of-type]:min-w-0";
 const REPLY_BUBBLE_CLASS =
-  "[&>div>div:first-of-type]:row-start-2 [&>div>div:first-of-type]:w-fit [&>div>div:first-of-type]:min-w-0 [&>div>div:first-of-type]:max-w-full [&>div>div:first-of-type]:rounded-2xl [&>div>div:first-of-type]:bg-message [&>div>div:first-of-type]:px-3.5 [&>div>div:first-of-type]:py-2.5";
+  "[&>div>div:first-of-type]:w-fit [&>div>div:first-of-type]:max-w-full [&>div>div:first-of-type]:rounded-2xl [&>div>div:first-of-type]:bg-message [&>div>div:first-of-type]:px-3.5 [&>div>div:first-of-type]:py-2.5";
+
+/** With cards in the reply, each text between them is a bubble of its own (PageCard.tsx). */
+const CARD_BUBBLES_CLASS =
+  "[&_[data-beside-card]]:w-fit [&_[data-beside-card]]:max-w-full [&_[data-beside-card]]:rounded-2xl [&_[data-beside-card]]:bg-message [&_[data-beside-card]]:px-3.5 [&_[data-beside-card]]:py-2.5";
 
 /** A text longer than a glance is cut until it is asked for. */
 const CUT_BUBBLE_CLASS =
@@ -69,6 +75,7 @@ function ReplyPortrait({ captain, work }: { captain: Captain; work?: CaptainWork
 }
 
 function CaptainReply(props: {
+  row: TimelineRow;
   captain: Captain;
   hasActions: boolean;
   work?: CaptainWork | undefined;
@@ -80,6 +87,7 @@ function CaptainReply(props: {
   const { captain, children } = props;
   const [cut, setCut] = useState(false);
   const [open, setOpen] = useState(false);
+  const cards = usePageCards(props.row);
   const measure = (element: HTMLDivElement | null) => {
     const bubble = element?.querySelector<HTMLElement>(":scope > div > div:first-of-type");
     return bubble
@@ -93,9 +101,10 @@ function CaptainReply(props: {
       ref={measure}
       className={cn(
         REPLY_CLASS,
-        REPLY_BUBBLE_CLASS,
-        !open && CUT_BUBBLE_CLASS,
-        !open && cut && FADED_BUBBLE_CLASS,
+        REPLY_TEXT_CLASS,
+        cards ? CARD_BUBBLES_CLASS : REPLY_BUBBLE_CLASS,
+        !cards && !open && CUT_BUBBLE_CLASS,
+        !cards && !open && cut && FADED_BUBBLE_CLASS,
         props.hasActions && HOVER_ACTIONS_CLASS,
       )}
     >
@@ -116,7 +125,7 @@ function CaptainReply(props: {
         </span>
       ) : null}
       {children}
-      {cut || open ? (
+      {!cards && (cut || open) ? (
         <span className="col-start-2 mt-1 ps-3.5">
           <InlineButton tone="muted" aria-expanded={open} onClick={() => setOpen(!open)}>
             <span className="text-xs">{open ? <T>Show less</T> : <T>Show all</T>}</span>
@@ -203,6 +212,7 @@ function dressed(row: TimelineRow, captain: Captain, children: ReactNode): React
   if ((row.kind === "message" && row.message.role === "assistant") || row.kind === "sent-message")
     return (
       <CaptainReply
+        row={row}
         captain={captain}
         hasActions={row.kind === "message" && row.showAssistantMeta === true}
         work={row.kind === "message" ? row.captainWork : undefined}

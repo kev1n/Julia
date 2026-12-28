@@ -22,6 +22,7 @@ import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { CaptainDialogHost } from "../fork/captains/CaptainDialog";
+import { DesktopPageLinks } from "../fork/pages/DesktopPageLinks";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
@@ -222,6 +223,8 @@ function RootRouteBranch() {
       <ThreadGroupDialogHost />
       {/* Fork: fork/captains. */}
       <CaptainDialogHost />
+      {/* Fork: fork/pages. */}
+      <DesktopPageLinks />
       <GuestShareDialogHost />
       <ThreadHandoffDialogHost />
       <ThreadWorkspaceDialogHost />

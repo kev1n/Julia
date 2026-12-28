@@ -32,6 +32,7 @@ const webOrigin = (url: string | undefined): string | null =>
   });
 
 let origins: ReadonlySet<string> = new Set();
+let cards: ReadonlyArray<string> = [];
 let environmentIds: ReadonlySet<string> = new Set();
 let backShortcuts: DesktopOutsidePages["backShortcuts"] = [];
 /** Set once the first page was attached. */
@@ -44,6 +45,7 @@ export const setOutsidePages = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.outsidePages.set")((pages) =>
     Effect.sync(() => {
       origins = new Set(pages.origins.map(webOrigin).filter((origin) => origin !== null));
+      cards = pages.cards;
       environmentIds = new Set(pages.environmentIds);
       backShortcuts = pages.backShortcuts;
     }),
@@ -100,9 +102,15 @@ const namesThread = (url: string) => {
   return environmentIds.has(environmentId) && threadId !== "" && rest.length === 0;
 };
 
+/** Whether a link on a card leads to anything but that card itself. */
+const leavesCard = (from: string, to: string) =>
+  cards.some((folder) => from.startsWith(folder)) &&
+  !`${new URL(to).pathname}/`.startsWith(`${new URL(from).pathname.replace(/\/$/, "")}/`);
+
 /**
  * Keeps the page on the origins of the user's pages. A link to one of the user's threads opens in
- * the app around the page, and any other goes to the default browser.
+ * the app around the page, as does every link that leads away from a card, and any other goes to the
+ * default browser.
  * Back, by key or mouse, goes back in the page first, and in the app once the page has no way back.
  */
 export function prepareOutsidePage(
@@ -110,12 +118,14 @@ export function prepareOutsidePage(
   platform: NodeJS.Platform,
   openExternal: (url: string) => void,
 ): void {
-  const staysHere = (url: string) => {
+  const staysHere = (url: string, isLink = true) => {
     const origin = webOrigin(url);
-    if (origin !== null && origins.has(origin)) return true;
     if (origin === null) return false;
+    const isPage = origins.has(origin);
+    const leaves = isPage && isLink && leavesCard(contents.getURL(), url);
+    if (isPage && !leaves) return true;
     const app = contents.hostWebContents;
-    if (app && namesThread(url)) app.send(OUTSIDE_PAGE_THREAD_LINK_CHANNEL, url);
+    if (app && (leaves || namesThread(url))) app.send(OUTSIDE_PAGE_THREAD_LINK_CHANNEL, url);
     else openExternal(url);
     return false;
   };
@@ -123,7 +133,8 @@ export function prepareOutsidePage(
     if (!staysHere(event.url)) event.preventDefault();
   });
   contents.on("will-redirect", (event) => {
-    if (event.isMainFrame && !staysHere(event.url)) event.preventDefault();
+    // One on the way to a card, to sign in say, is no link that somebody followed.
+    if (event.isMainFrame && !staysHere(event.url, false)) event.preventDefault();
   });
   contents.setWindowOpenHandler(({ url }) => {
     if (staysHere(url)) void contents.loadURL(url).catch(() => {});
