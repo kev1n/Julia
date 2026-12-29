@@ -837,7 +837,8 @@ the list to signed-in clients; no agent tool or instruction mentions it.
   - The phone's script (`pageCardScript`) also tells the line that is typed in, since the system scrolls
     only the app's own fields clear of the keyboard (`revealInFeed.ts`).
 - Links between pages stay in the window (the app hands their origins to the main process); any other
-  opens in the default browser, a sign-in on another origin too. Pages get clipboard and
+  opens in the default browser, a sign-in on another origin too. A `discord:` link opens Discord's app
+  (`isDiscordLink`), on the desktop and the phone; every other scheme that is no web address is refused. Pages get clipboard and
   notifications, and no other permission.
 
 **Tickets** (`packages/issue-tracker-tickets`, `fork/tickets/` in `apps/server/src`, `apps/web/src`

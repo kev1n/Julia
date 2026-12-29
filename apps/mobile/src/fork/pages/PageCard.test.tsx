@@ -8,12 +8,15 @@ const phone = vi.hoisted(() => ({
     readonly scrollEnabled?: boolean;
     readonly injectedJavaScriptBeforeContentLoaded: string;
     readonly onLoad: () => void;
+    readonly onShouldStartLoadWithRequest: (request: { readonly url: string }) => boolean;
     readonly onHttpError: () => void;
     readonly onMessage: (event: { readonly nativeEvent: object }) => void;
   },
   injected: vi.fn<(code: string) => void>(),
   beforeRemove: null as null | ((event: object) => void),
   dispatch: vi.fn(),
+  openApp: vi.fn(),
+  openInBrowser: vi.fn(),
 }));
 
 vi.mock("react-native", () => ({
@@ -72,7 +75,10 @@ vi.mock("../../features/threads/useOpenLinkedThread", () => ({
 }));
 vi.mock("../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
 vi.mock("../../lib/webViewDecelerationRate", () => ({ webViewDecelerationRate: 1 }));
-vi.mock("../../lib/openExternalUrl", () => ({ tryOpenWebLink: vi.fn() }));
+vi.mock("../../lib/openExternalUrl", () => ({
+  tryOpenExternalUrl: phone.openApp,
+  tryOpenWebLink: phone.openInBrowser,
+}));
 
 import { RegistryContext } from "@effect/atom-react";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -178,4 +184,13 @@ it("leaves the screen only once a page in use could save what is typed", () => {
   expect(remove()).toBe(true);
   act(() => vi.advanceTimersByTime(300));
   expect(phone.dispatch).toHaveBeenCalledTimes(2);
+});
+
+it("opens a link to Discord in its app, and hands any other scheme to the browser's rule", () => {
+  showCard();
+  const follow = (url: string) => phone.webView!.onShouldStartLoadWithRequest({ url });
+  expect(follow("discord://-/channels/@me/42")).toBe(false);
+  expect(follow("slack://open")).toBe(false);
+  expect(phone.openApp).toHaveBeenCalledExactlyOnceWith("discord://-/channels/@me/42");
+  expect(phone.openInBrowser).toHaveBeenCalledExactlyOnceWith("slack://open");
 });

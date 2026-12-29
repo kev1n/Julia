@@ -28,6 +28,9 @@ export const ForkPages = Schema.Struct({
 });
 export type ForkPages = typeof ForkPages.Type;
 
+/** The one link to another app that a page may open; the clients refuse every other scheme. */
+export const isDiscordLink = (href: string): boolean => URL.parse(href)?.protocol === "discord:";
+
 /** What the desktop's main process needs to know about the pages it shows. */
 export const DesktopOutsidePages = Schema.Struct({
   /** Links between these stay in the window. */
