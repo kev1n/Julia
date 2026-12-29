@@ -34,6 +34,8 @@ function run(change: {
   readonly atLast?: Partial<Seen>;
   readonly trusted?: boolean;
   readonly failsAt?: "setClipboard" | "restoreClipboard";
+  /** The Mac sleeps for an hour during the n-th look, or the n-th after pasting. */
+  readonly sleepsAt?: { readonly look: number; readonly pasted: boolean };
 }) {
   const box: Seen = {
     bundleId: "app",
@@ -48,6 +50,7 @@ function run(change: {
   let clipboard = "before";
   let now = 0;
   let looksAfterPaste = 0;
+  let looksBefore = 0;
   const seen = (): Seen => {
     if (!done.includes("paste")) return { ...box, ...change.before };
     const last = looksAfterPaste > 1 ? change.atLast : {};
@@ -57,14 +60,23 @@ function run(change: {
     if (change.failsAt === name) throw new Error("no");
   };
   const result = sendInDiscord(
-    { bundleId: "app", channelId: "42", url: "discord://-/channels/@me/42", body: BODY },
+    {
+      bundleId: "app",
+      channelId: "42",
+      url: "discord://-/channels/@me/42",
+      body: BODY,
+      enterBefore: 30_000,
+    },
     {
       now: () => now,
       sleep: (ms: number) => (now += ms),
       trusted: () => change.trusted ?? true,
       open: (url: string) => done.push(`open ${url}`),
       front: () => {
-        if (done.includes("paste")) looksAfterPaste += 1;
+        const isPasted = done.includes("paste");
+        const look = isPasted ? (looksAfterPaste += 1) : (looksBefore += 1);
+        const { sleepsAt } = change;
+        if (sleepsAt?.look === look && sleepsAt.pasted === isPasted) now += 3_600_000;
         const { bundleId, pid } = seen();
         return { bundleId, pid };
       },
@@ -145,6 +157,18 @@ describe("the steps in Discord", () => {
     expect(done).not.toContain("enter");
   });
 
+  it("pastes nothing, and never presses Enter, once its time is over", () => {
+    const early = run({ sleepsAt: { look: 1, pasted: false } });
+    expect(early.result.detail).toContain("took too long");
+    expect(early.done).not.toContain("paste");
+    for (const look of [1, 2]) {
+      const late = run({ sleepsAt: { look, pasted: true } });
+      expect(late.result.detail).toContain("took too long");
+      expect(late.done).toContain("paste");
+      expect(late.done).not.toContain("enter");
+    }
+  });
+
   it("never calls a message aborted once Enter was pressed", () => {
     expect(run({ failsAt: "setClipboard" }).result.outcome).toBe("aborted");
     expect(run({ failsAt: "restoreClipboard" }).result).toEqual({ outcome: "submitted" });
@@ -176,7 +200,9 @@ describe("an attempt of a page", () => {
         },
       },
     } as unknown as Electron.WebContents;
-    const type = vi.fn(async () => ({ outcome: "submitted" as const }));
+    const type = vi.fn(async (_claim: object, _enterBefore: number) => ({
+      outcome: "submitted" as const,
+    }));
     const offerAccessibility = vi.fn();
     const send = () => sendThroughDiscord({ page, folder, attempt, offerAccessibility, type });
     return { calls, heard, offerAccessibility, send, type };
@@ -200,9 +226,14 @@ describe("an attempt of a page", () => {
   });
 
   it("types what the page's server hands out, and tells the server and the page", async () => {
-    const page = open(answer({ ...claimed, url: "https://evil.example.com" }));
+    using now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const page = open(() => {
+      // The time counts from before the claim was asked for, however long the answer takes.
+      now.mockReturnValue(9_000);
+      return answer({ ...claimed, url: "https://evil.example.com" })();
+    });
     await page.send();
-    expect(page.type).toHaveBeenCalledExactlyOnceWith(claimed);
+    expect(page.type).toHaveBeenCalledExactlyOnceWith(claimed, 31_000);
     expect(page.calls).toEqual([
       ["/claim", attempt],
       ["/result", { ...attempt, outcome: "submitted" }],

@@ -30,11 +30,14 @@ function sendInDiscord(request, mac) {
     if (path === null || !path[1].endsWith("/channels/@me/" + request.channelId))
       return { problem: "Discord did not show that conversation." };
     if (typeof focused.text !== "string") return { problem: "The message box could not be read." };
+    // Last, since reading can take long and the Mac may have slept: after this time the page lets the
+    // user settle the attempt, so Enter would send it twice.
+    if (mac.now() >= request.enterBefore) return { problem: "It took too long." };
     return { pid: front.pid, element: focused.element, text: plain(focused.text) };
   };
   /** Looks until `problemOf` has nothing against what it sees; the last problem once time is up. */
   const waitFor = (problemOf) => {
-    const deadline = mac.now() + STEP_MS;
+    const deadline = Math.min(mac.now() + STEP_MS, request.enterBefore);
     for (;;) {
       const seen = look();
       const problem = seen.problem || problemOf(seen);

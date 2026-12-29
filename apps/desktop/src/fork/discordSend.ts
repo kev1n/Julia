@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- This native boundary runs one osascript process.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- This native boundary runs one osascript process, up to a time of the clock that both share.
 /**
  * Fork: sends one direct message through the user's own Discord app, for a page that asks for it
  * (FORK.md "Outside pages"). The page only names an attempt. Its text and its conversation come from
@@ -13,8 +13,13 @@ import steps from "./discordSend.jxa.js?raw";
 
 const DISCORD_APP = "com.hnc.Discord";
 const SERVER_MS = 10_000;
-/** Longer than the two waits of the script together. */
-const STEPS_MS = 40_000;
+/**
+ * From before the claim is asked for until the last moment at which Enter is pressed. The page shows
+ * "Sending" for this, `END_MS` and `SERVER_MS` together, so a change here is one of its contract.
+ */
+const ENTER_MS = 30_000;
+/** What the script gets after that to end before it is stopped. */
+const END_MS = 5_000;
 
 export interface DiscordAttempt {
   readonly attemptId: string;
@@ -49,17 +54,23 @@ const decodeOutcome = Schema.decodeUnknownSync(Schema.fromJsonString(Outcome));
 const aborted = (detail: string): Result => ({ outcome: "aborted", detail });
 
 /** Opens the conversation, checks, pastes, checks again and presses Enter. */
-function typeInDiscord({ body, channelId }: typeof Claim.Type): Promise<Result> {
+function typeInDiscord(
+  { body, channelId }: typeof Claim.Type,
+  /** A time of the clock, which goes on while the Mac sleeps and when this app has quit. */
+  enterBefore: number,
+): Promise<Result> {
   const request = {
     bundleId: DISCORD_APP,
     channelId,
     url: `discord://-/channels/@me/${channelId}`,
     body,
+    enterBefore,
   };
   return new Promise((resolve) => {
     const child = NodeChildProcess.spawn("/usr/bin/osascript", JXA_STDIN_ARGS, {
       stdio: ["pipe", "pipe", "ignore"],
-      timeout: STEPS_MS,
+      timeout: Math.max(1, enterBefore - Date.now() + END_MS),
+      killSignal: "SIGKILL",
     });
     let output = "";
     child.stdout.setEncoding("utf8");
@@ -111,6 +122,7 @@ export async function sendThroughDiscord(input: {
         "This app needs Accessibility in System Settings to type into Discord. Nothing was pasted.",
       );
     }
+    const enterBefore = Date.now() + ENTER_MS;
     let claim: typeof Claim.Type;
     try {
       const response = await post("claim", attempt);
@@ -121,7 +133,7 @@ export async function sendThroughDiscord(input: {
     } catch {
       return aborted("The page's server did not say what to send. Nothing was pasted.");
     }
-    return type(claim);
+    return type(claim, enterBefore);
   };
   let result: Result;
   if (isSending) result = aborted("Another message is being sent. Nothing was pasted.");
