@@ -4,7 +4,7 @@
  * agent can drive may ever hold one of these pages: the Browser's code refuses what
  * `isOutsidePage` knows.
  */
-import { DesktopOutsidePages } from "@t3tools/contracts/forkPages";
+import { DesktopOutsidePages, isDiscordLink } from "@t3tools/contracts/forkPages";
 import { matchesKeybindingShortcut } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -109,8 +109,8 @@ const leavesCard = (from: string, to: string) =>
 
 /**
  * Keeps the page on the origins of the user's pages. A link to one of the user's threads opens in
- * the app around the page, as does every link that leads away from a card, and any other goes to the
- * default browser.
+ * the app around the page, as does every link that leads away from a card, one to Discord opens in its
+ * app, and any other goes to the default browser.
  * Back, by key or mouse, goes back in the page first, and in the app once the page has no way back.
  */
 export function prepareOutsidePage(
@@ -120,7 +120,13 @@ export function prepareOutsidePage(
 ): void {
   const staysHere = (url: string, isLink = true) => {
     const origin = webOrigin(url);
-    if (origin === null) return false;
+    if (origin === null) {
+      // Not through ElectronShell, which would then open such a link from anywhere in the app.
+      const isFromPage = origins.has(webOrigin(contents.getURL()) ?? "");
+      if (isLink && isFromPage && isDiscordLink(url))
+        void Electron.shell.openExternal(url).catch(() => {});
+      return false;
+    }
     const isPage = origins.has(origin);
     const leaves = isPage && isLink && leavesCard(contents.getURL(), url);
     if (isPage && !leaves) return true;

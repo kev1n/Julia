@@ -24,6 +24,7 @@ vi.mock("electron", async (importOriginal) => ({
       setUserAgent: vi.fn(),
     })),
   },
+  shell: { openExternal: vi.fn(async () => {}) },
   screen: {
     getAllDisplays: vi.fn(() => [
       {
@@ -1129,6 +1130,19 @@ describe("DesktopWindow", () => {
           [...left, other, left[0]],
         );
         assert.equal(loadURL.mock.calls.length, 1);
+
+        // Discord's app opens from a card and from a page, and no other app from anywhere.
+        const openApp = vi.mocked(Electron.shell.openExternal);
+        const discord = "discord://-/channels/@me/42";
+        assert.isFalse(stays("will-navigate", discord));
+        shown = "https://tools.example.com/mail";
+        assert.deepEqual(openWindow({ url: discord }), { action: "deny" });
+        assert.isFalse(stays("will-redirect", discord));
+        for (const url of ["slack://open", "discordx://-/", "file:///etc/hosts"])
+          assert.isFalse(stays("will-navigate", url));
+        shown = "https://other.example.com/";
+        assert.isFalse(stays("will-navigate", discord));
+        assert.deepEqual(openApp.mock.calls as unknown, [[discord], [discord]]);
 
         yield* Effect.promise(() => Promise.resolve());
         assert.deepEqual(openedExternalUrls, [

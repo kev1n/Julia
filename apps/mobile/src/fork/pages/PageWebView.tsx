@@ -16,6 +16,7 @@ import {
   readPageHeight,
   threadForPageLink,
 } from "@t3tools/client-runtime/state/fork-pages";
+import { isDiscordLink } from "@t3tools/contracts/forkPages";
 import { useAtomValue } from "@effect/atom-react";
 import { type EventArg, type NavigationAction, useNavigation } from "@react-navigation/native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -25,12 +26,12 @@ import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { useHtmlRenderTheme } from "../../features/threads/HtmlRenderWebView";
 import { useOpenLinkedThread } from "../../features/threads/useOpenLinkedThread";
 import { useHardwareBack } from "../../lib/backHandler";
-import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { tryOpenExternalUrl, tryOpenWebLink } from "../../lib/openExternalUrl";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { environmentIdentitiesAtom } from "../../state/presentation";
 import { pagesAtom } from "./pagesState";
 
-/** Opens what a page or a card links to: a thread, another page, or anything else in the browser. */
+/** Opens what a page or a card links to: a thread, another page, Discord's app, or else the browser. */
 export function useLeavePage(): (url: string) => void {
   const { pages } = useAtomValue(pagesAtom);
   const machines = useAtomValue(environmentIdentitiesAtom);
@@ -44,6 +45,7 @@ export function useLeavePage(): (url: string) => void {
     const place = pageForLink(pages, url);
     if (thread) openThread(thread);
     else if (place) navigation.navigate("OutsidePage", place);
+    else if (isDiscordLink(url)) void tryOpenExternalUrl(url);
     else void tryOpenWebLink(url);
   };
 }
