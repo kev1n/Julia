@@ -231,7 +231,11 @@ describe("an attempt of a page", () => {
   const folder = "https://tools.example.com/api/discord-send";
   const attempt = { attemptId: "a-1", token: "t-1" };
 
-  function open(claim: () => Promise<Response>, attemptId = attempt.attemptId) {
+  function open(
+    claim: () => Promise<Response>,
+    attemptId = attempt.attemptId,
+    result = async () => new Response(null, { status: 204 }),
+  ) {
     const calls: Array<readonly [string, unknown]> = [];
     const heard: MessageEvent[] = [];
     let isClosed = false;
@@ -239,7 +243,7 @@ describe("an attempt of a page", () => {
       fetch: async (url: string, init: RequestInit) => {
         expect(init).toMatchObject({ method: "POST", credentials: "include", redirect: "error" });
         calls.push([url.slice(folder.length), JSON.parse(init.body as string)]);
-        return url.endsWith("/claim") ? claim() : new Response(null, { status: 204 });
+        return url.endsWith("/claim") ? claim() : result();
       },
     };
     const page = {
@@ -362,6 +366,19 @@ describe("an attempt of a page", () => {
       ["/result", { ...attempt, outcome: "submitted" }],
     ]);
     expect(page.heard).toHaveLength(1);
+  });
+
+  it("keeps an attempt under way until its result was answered or failed", async () => {
+    const answered = Promise.withResolvers<Response>();
+    const page = open(answer(claimed), attempt.attemptId, () => answered.promise);
+    const first = page.send();
+    await vi.waitFor(() => expect(page.calls).toHaveLength(2));
+    const again = page.send();
+    expect(page.calls).toHaveLength(2);
+    answered.reject(new Error("offline"));
+    await Promise.all([first, again]);
+    await page.send();
+    expect(page.calls.map(([path]) => path)).toEqual(["/claim", "/result", "/claim", "/result"]);
   });
 
   it("tells the server the result of a page that was closed meanwhile", async () => {

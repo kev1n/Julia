@@ -147,19 +147,24 @@ export async function sendThroughDiscord(input: {
     }
     return type(claim, enterBefore);
   };
+  const report = async (result: Result) => {
+    // An unknown fate is the user's to settle, so the server is told of none.
+    if (result.outcome !== "unknown")
+      await post("result", { ...attempt, ...result }).catch(() => undefined);
+    return result;
+  };
   let result: Result;
-  if (sending !== null) result = aborted("Another message is being sent. Nothing was pasted.");
+  if (sending !== null)
+    result = await report(aborted("Another message is being sent. Nothing was pasted."));
   else {
     sending = attempt.attemptId;
     try {
-      result = await send();
+      // Under way until its result has arrived, or the same attempt could report another one first.
+      result = await report(await send());
     } finally {
       sending = null;
     }
   }
-  // An unknown fate is the user's to settle, so the server is told of none.
-  if (result.outcome !== "unknown")
-    await post("result", { ...attempt, ...result }).catch(() => undefined);
   if (page.isDestroyed()) return;
   const data = { type: "discord-send-result", attemptId: attempt.attemptId, ...result };
   await page
