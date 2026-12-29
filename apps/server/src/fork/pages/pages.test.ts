@@ -16,6 +16,7 @@ const mail = {
   icon: "mail",
   url: "https://tools.example.com/mail",
   cards: "/mail/card/",
+  discordSend: "/api/discord-send",
 };
 const alerts = { subscribe: "/api/alerts", show: "/alerts" };
 const payouts = {
@@ -51,6 +52,7 @@ it.effect("lists the web pages of the machine's file, and says when it cannot re
         JSON.stringify([{ ...mail, alerts: { ...alerts, subscribe } }]),
       ),
       ...elsewhere.map((cards) => JSON.stringify([{ ...mail, cards }])),
+      ...elsewhere.map((discordSend) => JSON.stringify([{ ...mail, discordSend }])),
     ]) {
       write(broken);
       const { pages, error } = yield* listPages;

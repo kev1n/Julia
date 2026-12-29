@@ -15,6 +15,9 @@ import * as Electron from "electron";
 import { parseWebExternalUrl } from "../electron/ElectronShell.ts";
 import { OUTSIDE_PAGE_THREAD_LINK_CHANNEL, SET_OUTSIDE_PAGES_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
+import { MAC_PERMISSION_SETTINGS_URLS } from "../permissions/MacPermission.ts";
+import { MacPermissions } from "../permissions/MacPermissions.ts";
+import { discordAttempt, sendThroughDiscord } from "./discordSend.ts";
 
 /** Must equal PARTITION in apps/web/src/fork/pages/PageFrame.tsx. */
 export const OUTSIDE_PAGES_PARTITION = "persist:fork-pages";
@@ -33,6 +36,8 @@ const webOrigin = (url: string | undefined): string | null =>
 
 let origins: ReadonlySet<string> = new Set();
 let cards: ReadonlyArray<string> = [];
+let discordSends: ReadonlyArray<string> = [];
+let showAccessibilityHelper = () => {};
 let environmentIds: ReadonlySet<string> = new Set();
 let backShortcuts: DesktopOutsidePages["backShortcuts"] = [];
 /** Set once the first page was attached. */
@@ -42,14 +47,20 @@ export const setOutsidePages = DesktopIpc.makeIpcMethod({
   channel: SET_OUTSIDE_PAGES_CHANNEL,
   payload: DesktopOutsidePages,
   result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.outsidePages.set")((pages) =>
-    Effect.sync(() => {
-      origins = new Set(pages.origins.map(webOrigin).filter((origin) => origin !== null));
-      cards = pages.cards;
-      environmentIds = new Set(pages.environmentIds);
-      backShortcuts = pages.backShortcuts;
-    }),
-  ),
+  handler: Effect.fn("desktop.ipc.outsidePages.set")(function* (pages) {
+    origins = new Set(pages.origins.map(webOrigin).filter((origin) => origin !== null));
+    cards = pages.cards;
+    discordSends = pages.discordSends;
+    environmentIds = new Set(pages.environmentIds);
+    backShortcuts = pages.backShortcuts;
+    const permissions = yield* Effect.serviceOption(MacPermissions);
+    const run = Effect.runPromiseWith(yield* Effect.context<never>());
+    showAccessibilityHelper = () => {
+      if (Option.isNone(permissions)) return;
+      const owner = Electron.BrowserWindow.getFocusedWindow();
+      void run(permissions.value.showHelper("accessibility", owner));
+    };
+  }),
 });
 
 function openPagesSession(): Electron.Session {
@@ -136,6 +147,21 @@ export function prepareOutsidePage(
     return false;
   };
   contents.on("will-navigate", (event) => {
+    const attempt = discordAttempt(event.url);
+    if (attempt !== null) {
+      event.preventDefault();
+      const from = webOrigin(contents.getURL());
+      const folder = discordSends.find((address) => webOrigin(address) === from);
+      if (platform !== "darwin" || from === null || folder === undefined) return;
+      const offerAccessibility = () => {
+        void Electron.shell.openExternal(MAC_PERMISSION_SETTINGS_URLS.accessibility).then(
+          () => showAccessibilityHelper(),
+          () => {},
+        );
+      };
+      void sendThroughDiscord({ page: contents, folder, attempt, offerAccessibility });
+      return;
+    }
     if (!staysHere(event.url)) event.preventDefault();
   });
   contents.on("will-redirect", (event) => {

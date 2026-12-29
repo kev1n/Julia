@@ -62,6 +62,7 @@ export function OutsidePage(props: {
             key={frameKey}
             url={url}
             label={page.label}
+            sendsDiscord={page.discordSend !== undefined}
             onFailed={() => setFailedLoad(frameKey)}
           />
         ) : null}

@@ -1040,6 +1040,7 @@ describe("DesktopWindow", () => {
         yield* setOutsidePages.handler({
           origins: ["https://tools.example.com", "https://money.example.com"],
           cards: ["https://tools.example.com/mail/card/"],
+          discordSends: [],
           environmentIds: ["pc-1"],
           backShortcuts: [parseKeybindingShortcut("mod+[")],
         });
@@ -1138,7 +1139,8 @@ describe("DesktopWindow", () => {
         shown = "https://tools.example.com/mail";
         assert.deepEqual(openWindow({ url: discord }), { action: "deny" });
         assert.isFalse(stays("will-redirect", discord));
-        for (const url of ["slack://open", "discordx://-/", "file:///etc/hosts"])
+        const handOver = "t3code-page://discord-send?attempt=a-1&token=t-1";
+        for (const url of ["slack://open", "discordx://-/", "file:///etc/hosts", handOver])
           assert.isFalse(stays("will-navigate", url));
         shown = "https://other.example.com/";
         assert.isFalse(stays("will-navigate", discord));

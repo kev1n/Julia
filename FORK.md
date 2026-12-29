@@ -836,6 +836,24 @@ the list to signed-in clients; no agent tool or instruction mentions it.
     and open in a new tab, as from any page.
   - The phone's script (`pageCardScript`) also tells the line that is typed in, since the system scrolls
     only the app's own fields clear of the keyboard (`revealInFeed.ts`).
+- Sending through Discord, in the desktop app on a Mac (`apps/desktop/src/fork/discordSend.ts`, its steps in
+  `discordSend.jxa.js`): a page whose row has `discordSend` can have a direct message typed into the user's
+  own Discord app. Never through Discord's API.
+  - The page is opened with `sends=discord` in its address. It hands over by going to
+    `t3code-page://discord-send?attempt=<id>&token=<token>`; the app stops that navigation, and the page stays.
+  - The main process asks the page's own server, with the page's cookies: `POST <discordSend>/claim`,
+    `{attemptId, token}`, answers `{channelId, body}` once. `POST <discordSend>/result` gets `outcome`
+    `aborted` with a `detail`, or `submitted`. The page then gets a `discord-send-result` message, as
+    `host-theme` comes. Nothing that a script in the page says is ever typed.
+  - Each check that fails, or cannot be read, stops before Enter: Discord in front, the box "Message @…" of
+    exactly that conversation, empty; after pasting the same box in the same process with exactly that text,
+    and all of it once more right before Enter. Key presses go to that process only, and the clipboard is put
+    back. When the typing breaks off, nobody can say whether Enter was pressed: the server is told nothing and
+    the page `unknown`.
+  - An Electron app shows its page to Accessibility two seconds after it was asked, and asking again starts
+    those seconds anew, so the steps ask once.
+  - It needs Accessibility for this app. While that is off an attempt ends as `aborted` before it is claimed,
+    and System Settings opens with the app's own helper.
 - Links between pages stay in the window (the app hands their origins to the main process); any other
   opens in the default browser, a sign-in on another origin too. A `discord:` link opens Discord's app
   (`isDiscordLink`), on the desktop and the phone; every other scheme that is no web address is refused. Pages get clipboard and
@@ -986,7 +1004,8 @@ branch and the rest of the message are still checked.
   address is not http or https is left out. Optional: `"alerts": {"subscribe": "/api/alerts", "show":
   "/alerts"}`, paths on the page's own origin where the phone app subscribes to its alerts and shows one,
   and `"cards": "/mail/card/"`, the folder on that origin whose pages stand in a chat in place of their
-  links (Outside pages). Clients notice a change within a minute. Without the file
+  links, and `"discordSend": "/api/discord-send"`, the folder that hands out a direct message to send through
+  the user's Discord app (Outside pages). Clients notice a change within a minute. Without the file
   there are none.
 - `fork-thread-history.json` (mode 600): offloading settled threads.
   `{"store": "azure-keyvault", "keyVault": "<vault name>", "secret": "<secret name>"}`, the same on

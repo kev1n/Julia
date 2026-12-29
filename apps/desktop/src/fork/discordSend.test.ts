@@ -1,0 +1,257 @@
+import type * as Electron from "electron";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+const mac = vi.hoisted(() => ({ isTrusted: true }));
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- macOS itself says whether the app may type
+vi.mock("electron", () => ({
+  systemPreferences: { isTrustedAccessibilityClient: () => mac.isTrusted },
+}));
+
+import { discordAttempt, sendThroughDiscord } from "./discordSend.ts";
+import steps from "./discordSend.jxa.js?raw";
+
+interface Seen {
+  bundleId: string;
+  pid: number;
+  element: string;
+  role: string;
+  names: ReadonlyArray<string>;
+  text: string | null;
+  page: string | null;
+}
+
+const BODY = "Hi Ada\n\nsecond line";
+const sendInDiscord = new Function(`${steps}; return sendInDiscord;`)() as (
+  request: object,
+  mac: object,
+) => { readonly outcome: string; readonly detail?: string };
+
+/** Runs the script's own steps on a made-up Mac that shows the right box, but for what `change` says. */
+function run(change: {
+  readonly before?: Partial<Seen>;
+  readonly after?: Partial<Seen>;
+  /** Holds from the look right before Enter on. */
+  readonly atLast?: Partial<Seen>;
+  readonly trusted?: boolean;
+  readonly failsAt?: "setClipboard" | "restoreClipboard";
+}) {
+  const box: Seen = {
+    bundleId: "app",
+    pid: 7,
+    element: "box",
+    role: "AXTextArea",
+    names: ["Message @ada"],
+    text: "\uFEFF",
+    page: "https://discord.example.com/channels/@me/42",
+  };
+  const done: string[] = [];
+  let clipboard = "before";
+  let now = 0;
+  let looksAfterPaste = 0;
+  const seen = (): Seen => {
+    if (!done.includes("paste")) return { ...box, ...change.before };
+    const last = looksAfterPaste > 1 ? change.atLast : {};
+    return { ...box, text: `${clipboard}\n`, ...change.after, ...last };
+  };
+  const failing = (name: string) => {
+    if (change.failsAt === name) throw new Error("no");
+  };
+  const result = sendInDiscord(
+    { bundleId: "app", channelId: "42", url: "discord://-/channels/@me/42", body: BODY },
+    {
+      now: () => now,
+      sleep: (ms: number) => (now += ms),
+      trusted: () => change.trusted ?? true,
+      open: (url: string) => done.push(`open ${url}`),
+      front: () => {
+        if (done.includes("paste")) looksAfterPaste += 1;
+        const { bundleId, pid } = seen();
+        return { bundleId, pid };
+      },
+      focused: () => seen(),
+      same: (a: string, b: string) => a === b,
+      saveClipboard: () => clipboard,
+      setClipboard: (text: string) => {
+        failing("setClipboard");
+        clipboard = text;
+      },
+      restoreClipboard: (saved: string) => {
+        failing("restoreClipboard");
+        clipboard = saved;
+      },
+      pressPaste: (pid: number) => {
+        expect(pid).toBe(box.pid);
+        done.push("paste");
+      },
+      pressEnter: (pid: number) => {
+        expect(pid).toBe(box.pid);
+        done.push("enter");
+      },
+    },
+  );
+  return { result, done, clipboard: () => clipboard };
+}
+
+describe("the steps in Discord", () => {
+  it("opens the conversation, pastes the text, presses Enter and puts the clipboard back", () => {
+    const { result, done, clipboard } = run({});
+    expect(result).toEqual({ outcome: "submitted" });
+    expect(done).toEqual(["open discord://-/channels/@me/42", "paste", "enter"]);
+    expect(clipboard()).toBe("before");
+  });
+
+  it.each<[string, Partial<Seen>, string]>([
+    ["another app is in front", { bundleId: "other" }, "not in front"],
+    ["no text box has the keyboard", { role: "AXButton" }, "did not have the keyboard"],
+    ["it is a server's channel", { names: ["Message #general"] }, "did not have the keyboard"],
+    ["it edits a sent message", { names: ["Edit message"] }, "did not have the keyboard"],
+    ["another conversation is open", { page: "https://d.example/channels/@me/421" }, "not show"],
+    ["the id is only in the query", { page: "https://d.example/x?/channels/@me/42" }, "not show"],
+    ["the page cannot be read", { page: null }, "not show that conversation"],
+    ["the box cannot be read", { text: null }, "could not be read"],
+    ["something is typed already", { text: "half a thought" }, "was not empty"],
+  ])("pastes nothing when %s", (_, before, reason) => {
+    const { result, done, clipboard } = run({ before });
+    expect(result.outcome).toBe("aborted");
+    expect(result.detail).toContain(reason);
+    expect(done).toEqual(["open discord://-/channels/@me/42"]);
+    expect(clipboard()).toBe("before");
+  });
+
+  it("does not even open Discord while Accessibility is off", () => {
+    const { result, done } = run({ trusted: false });
+    expect(result.outcome).toBe("aborted");
+    expect(done).toEqual([]);
+  });
+
+  const changes: ReadonlyArray<[string, Partial<Seen>, string]> = [
+    ["the text is not exactly the approved one", { text: `${BODY}!` }, "exactly the approved text"],
+    ["the box can no longer be read", { text: null }, "could not be read"],
+    ["another box has the keyboard", { element: "other" }, "Another message box"],
+    ["Discord was started anew", { pid: 8 }, "Another message box"],
+    ["another conversation is open", { page: "https://d.example/channels/@me/43" }, "not show"],
+    ["another app is in front", { bundleId: "other" }, "not in front"],
+  ];
+  it.each(changes)("does not press Enter when after pasting %s", (_, after, reason) => {
+    const { result, done, clipboard } = run({ after });
+    expect(result.outcome).toBe("aborted");
+    expect(result.detail).toContain(reason);
+    expect(done).not.toContain("enter");
+    expect(clipboard()).toBe("before");
+  });
+  it.each(changes)("does not press Enter when at the last look %s", (_, atLast, reason) => {
+    const { result, done } = run({ atLast });
+    expect(result.detail).toContain(reason);
+    expect(done).not.toContain("enter");
+  });
+
+  it("never calls a message aborted once Enter was pressed", () => {
+    expect(run({ failsAt: "setClipboard" }).result.outcome).toBe("aborted");
+    expect(run({ failsAt: "restoreClipboard" }).result).toEqual({ outcome: "submitted" });
+  });
+});
+
+describe("an attempt of a page", () => {
+  beforeEach(() => {
+    mac.isTrusted = true;
+  });
+  const folder = "https://tools.example.com/api/discord-send";
+  const attempt = { attemptId: "a-1", token: "t-1" };
+
+  function open(claim: () => Promise<Response>) {
+    const calls: Array<readonly [string, unknown]> = [];
+    const heard: MessageEvent[] = [];
+    const page = {
+      getURL: () => "https://tools.example.com/mail",
+      isDestroyed: () => false,
+      executeJavaScript: async (code: string) => {
+        const window = { dispatchEvent: (event: MessageEvent) => heard.push(event) };
+        new Function("window", "location", code)(window, { origin: "https://tools.example.com" });
+      },
+      session: {
+        fetch: async (url: string, init: RequestInit) => {
+          expect(init).toMatchObject({ method: "POST", credentials: "include", redirect: "error" });
+          calls.push([url.slice(folder.length), JSON.parse(init.body as string)]);
+          return url.endsWith("/claim") ? claim() : new Response(null, { status: 204 });
+        },
+      },
+    } as unknown as Electron.WebContents;
+    const type = vi.fn(async () => ({ outcome: "submitted" as const }));
+    const offerAccessibility = vi.fn();
+    const send = () => sendThroughDiscord({ page, folder, attempt, offerAccessibility, type });
+    return { calls, heard, offerAccessibility, send, type };
+  }
+  const answer =
+    (body: unknown, status = 200) =>
+    async () =>
+      new Response(JSON.stringify(body), { status });
+  const claimed = { channelId: "42", body: BODY };
+
+  it("is named by the app's own address and nothing else", () => {
+    expect(discordAttempt("t3code-page://discord-send?attempt=a-1&token=t-1&body=x")).toEqual(
+      attempt,
+    );
+    for (const href of [
+      "t3code-page://discord-send?attempt=a-1",
+      "t3code-page://other?attempt=a-1&token=t-1",
+      "https://discord-send/?attempt=a-1&token=t-1",
+    ])
+      expect(discordAttempt(href)).toBeNull();
+  });
+
+  it("types what the page's server hands out, and tells the server and the page", async () => {
+    const page = open(answer({ ...claimed, url: "https://evil.example.com" }));
+    await page.send();
+    expect(page.type).toHaveBeenCalledExactlyOnceWith(claimed);
+    expect(page.calls).toEqual([
+      ["/claim", attempt],
+      ["/result", { ...attempt, outcome: "submitted" }],
+    ]);
+    expect(page.heard.map(({ data, origin }) => [origin, data])).toEqual([
+      ["t3code://app", { type: "discord-send-result", attemptId: "a-1", outcome: "submitted" }],
+    ]);
+  });
+
+  it.each([
+    ["refuses", answer({ error: "The draft changed." }, 409), "The draft changed."],
+    ["does not answer", () => Promise.reject(new Error("offline")), "did not say what to send"],
+    ["names no conversation", answer({ ...claimed, channelId: "../7" }), "did not say"],
+    ["names no text", answer({ ...claimed, body: " \n" }), "did not say what to send"],
+  ])("types nothing when the server %s", async (_, claim, reason) => {
+    const page = open(claim);
+    await page.send();
+    expect(page.type).not.toHaveBeenCalled();
+    expect(page.calls.at(-1)).toEqual([
+      "/result",
+      { ...attempt, outcome: "aborted", detail: expect.stringContaining(reason) },
+    ]);
+  });
+
+  it("claims nothing while Accessibility is off, and offers the switch", async () => {
+    mac.isTrusted = false;
+    const page = open(answer(claimed));
+    await page.send();
+    expect(page.offerAccessibility).toHaveBeenCalledTimes(1);
+    expect(page.type).not.toHaveBeenCalled();
+    expect(page.calls).toEqual([
+      [
+        "/result",
+        { ...attempt, outcome: "aborted", detail: expect.stringContaining("Accessibility") },
+      ],
+    ]);
+  });
+
+  it("sends one at a time", async () => {
+    const page = open(answer(claimed));
+    const typed = Promise.withResolvers<{ readonly outcome: "submitted" }>();
+    page.type.mockReturnValueOnce(typed.promise);
+    const first = page.send();
+    const second = open(answer(claimed));
+    await second.send();
+    expect(second.calls.map(([path]) => path)).toEqual(["/result"]);
+    typed.resolve({ outcome: "submitted" });
+    await first;
+    await second.send();
+    expect(second.type).toHaveBeenCalledTimes(1);
+  });
+});
