@@ -123,7 +123,7 @@ function run(change: {
       },
     },
   );
-  return { result, done, clipboard: () => clipboard };
+  return { result, done, clipboard: () => clipboard, elapsed: () => now };
 }
 
 describe("the steps in Discord", () => {
@@ -211,8 +211,9 @@ describe("the steps in Discord", () => {
   });
 
   it("ends without Enter, and puts the clipboard back, once the app was quit", () => {
-    const { result, done, clipboard } = run({ quitsAfterPaste: true });
+    const { result, done, clipboard, elapsed } = run({ quitsAfterPaste: true });
     expect(result.detail).toContain("The app was quit");
+    expect(elapsed()).toBeLessThan(1_000);
     expect(done).not.toContain("enter");
     expect(clipboard()).toBe("before");
   });

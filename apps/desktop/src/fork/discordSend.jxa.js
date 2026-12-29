@@ -49,7 +49,7 @@ function sendInDiscord(request, mac) {
       const seen = look();
       const problem = seen.problem || problemOf(seen);
       if (!problem) return seen;
-      if (mac.now() >= deadline) return { problem };
+      if (mac.isOrphan() || mac.now() >= deadline) return { problem };
       mac.sleep(100);
     }
   };
