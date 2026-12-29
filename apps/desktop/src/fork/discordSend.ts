@@ -54,10 +54,11 @@ const decodeOutcome = Schema.decodeUnknownSync(Schema.fromJsonString(Outcome));
 const aborted = (detail: string): Result => ({ outcome: "aborted", detail });
 
 /** Opens the conversation, checks, pastes, checks again and presses Enter. */
-function typeInDiscord(
+export function typeInDiscord(
   { body, channelId }: typeof Claim.Type,
   /** A time of the clock, which goes on while the Mac sleeps and when this app has quit. */
   enterBefore: number,
+  spawn: typeof NodeChildProcess.spawn = NodeChildProcess.spawn,
 ): Promise<Result> {
   const request = {
     bundleId: DISCORD_APP,
@@ -67,20 +68,26 @@ function typeInDiscord(
     enterBefore,
   };
   return new Promise((resolve) => {
-    const child = NodeChildProcess.spawn("/usr/bin/osascript", JXA_STDIN_ARGS, {
+    const child = spawn("/usr/bin/osascript", JXA_STDIN_ARGS, {
       stdio: ["pipe", "pipe", "ignore"],
       timeout: Math.max(1, enterBefore - Date.now() + END_MS),
       killSignal: "SIGKILL",
     });
+    const brokeOff = () =>
+      resolve({ outcome: "unknown", detail: "The steps in Discord broke off. Look there." });
+    let hasStarted = false;
+    child.on("spawn", () => (hasStarted = true));
     let output = "";
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => (output += chunk));
-    child.on("error", () => resolve(aborted("The steps in Discord could not be started.")));
+    child.on("error", () =>
+      hasStarted ? brokeOff() : resolve(aborted("The steps in Discord could not be started.")),
+    );
     child.on("close", () => {
       try {
         resolve(decodeOutcome(output));
       } catch {
-        resolve({ outcome: "unknown", detail: "The steps in Discord broke off. Look there." });
+        brokeOff();
       }
     });
     sendJxaScript(
@@ -90,7 +97,8 @@ function typeInDiscord(
   });
 }
 
-let isSending = false;
+/** The attempt that is under way. */
+let sending: string | null = null;
 
 export async function sendThroughDiscord(input: {
   readonly page: Pick<
@@ -101,12 +109,16 @@ export async function sendThroughDiscord(input: {
   readonly folder: string;
   readonly attempt: DiscordAttempt;
   readonly offerAccessibility: () => void;
-  readonly type?: typeof typeInDiscord;
+  readonly type?: (...claim: [typeof Claim.Type, number]) => Promise<Result>;
 }): Promise<void> {
   const { attempt, folder, page, type = typeInDiscord } = input;
   const { origin } = new URL(folder);
+  // A press that came twice: the first one reports how it ended.
+  if (sending === attempt.attemptId) return;
+  // Taken now, since a page that is closed meanwhile no longer gives it.
+  const { session } = page;
   const post = (action: "claim" | "result", body: object) =>
-    page.session.fetch(`${folder}/${action}`, {
+    session.fetch(`${folder}/${action}`, {
       method: "POST",
       credentials: "include",
       redirect: "error",
@@ -136,13 +148,13 @@ export async function sendThroughDiscord(input: {
     return type(claim, enterBefore);
   };
   let result: Result;
-  if (isSending) result = aborted("Another message is being sent. Nothing was pasted.");
+  if (sending !== null) result = aborted("Another message is being sent. Nothing was pasted.");
   else {
-    isSending = true;
+    sending = attempt.attemptId;
     try {
       result = await send();
     } finally {
-      isSending = false;
+      sending = null;
     }
   }
   // An unknown fate is the user's to settle, so the server is told of none.

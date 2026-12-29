@@ -1,3 +1,7 @@
+// oxlint-disable effecttsgo/node-builtin-import -- stands in for the process that types
+import * as NodeEvents from "node:events";
+import * as NodeStream from "node:stream";
+
 import type * as Electron from "electron";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -7,7 +11,7 @@ vi.mock("electron", () => ({
   systemPreferences: { isTrustedAccessibilityClient: () => mac.isTrusted },
 }));
 
-import { discordAttempt, sendThroughDiscord } from "./discordSend.ts";
+import { discordAttempt, sendThroughDiscord, typeInDiscord } from "./discordSend.ts";
 import steps from "./discordSend.jxa.js?raw";
 
 interface Seen {
@@ -36,6 +40,11 @@ function run(change: {
   readonly failsAt?: "setClipboard" | "restoreClipboard";
   /** The Mac sleeps for an hour during the n-th look, or the n-th after pasting. */
   readonly sleepsAt?: { readonly look: number; readonly pasted: boolean };
+  /** What changes while the old clipboard is saved. */
+  readonly whileSaving?: Partial<Seen>;
+  /** The look, before or after pasting, during which the keyboard goes elsewhere. */
+  readonly losesFocusAt?: { readonly look: number; readonly pasted: boolean };
+  readonly quitsAfterPaste?: boolean;
 }) {
   const box: Seen = {
     bundleId: "app",
@@ -49,11 +58,16 @@ function run(change: {
   const done: string[] = [];
   let clipboard = "before";
   let now = 0;
-  let looksAfterPaste = 0;
-  let looksBefore = 0;
+  /** Looks that asked their last question, before and after pasting. */
+  const looks = { before: 0, pasted: 0 };
+  let isSaving = false;
+  const phase = () => (done.includes("paste") ? "pasted" : "before");
+  const isAt = (at: { readonly look: number; readonly pasted: boolean } | undefined) =>
+    at !== undefined && at.pasted === (phase() === "pasted") && at.look === looks[phase()] + 1;
   const seen = (): Seen => {
-    if (!done.includes("paste")) return { ...box, ...change.before };
-    const last = looksAfterPaste > 1 ? change.atLast : {};
+    if (!done.includes("paste"))
+      return { ...box, ...change.before, ...(isSaving ? change.whileSaving : {}) };
+    const last = looks.pasted > 0 ? change.atLast : {};
     return { ...box, text: `${clipboard}\n`, ...change.after, ...last };
   };
   const failing = (name: string) => {
@@ -73,16 +87,24 @@ function run(change: {
       trusted: () => change.trusted ?? true,
       open: (url: string) => done.push(`open ${url}`),
       front: () => {
-        const isPasted = done.includes("paste");
-        const look = isPasted ? (looksAfterPaste += 1) : (looksBefore += 1);
-        const { sleepsAt } = change;
-        if (sleepsAt?.look === look && sleepsAt.pasted === isPasted) now += 3_600_000;
         const { bundleId, pid } = seen();
         return { bundleId, pid };
       },
-      focused: () => seen(),
+      focused: () => {
+        if (isAt(change.sleepsAt)) now += 3_600_000;
+        return seen();
+      },
+      isOrphan: () => change.quitsAfterPaste === true && done.includes("paste"),
+      hasFocus: (_pid: number, element: string) => {
+        const has = element === seen().element && !isAt(change.losesFocusAt);
+        looks[phase()] += 1;
+        return has;
+      },
       same: (a: string, b: string) => a === b,
-      saveClipboard: () => clipboard,
+      saveClipboard: () => {
+        isSaving = true;
+        return clipboard;
+      },
       setClipboard: (text: string) => {
         failing("setClipboard");
         clipboard = text;
@@ -169,6 +191,32 @@ describe("the steps in Discord", () => {
     }
   });
 
+  it("pastes nothing when the box changes while the old clipboard is saved", () => {
+    const changes: ReadonlyArray<Partial<Seen>> = [
+      { page: "https://d.example/channels/@me/43" },
+      { element: "other" },
+      { text: "typed meanwhile" },
+    ];
+    for (const whileSaving of changes) {
+      const { result, done, clipboard } = run({ whileSaving });
+      expect(result.detail).toContain("Nothing was pasted");
+      expect(done).not.toContain("paste");
+      expect(clipboard()).toBe("before");
+    }
+  });
+
+  it("presses no key when the keyboard goes elsewhere while the box is read", () => {
+    expect(run({ losesFocusAt: { look: 2, pasted: false } }).done).not.toContain("paste");
+    expect(run({ losesFocusAt: { look: 2, pasted: true } }).done).not.toContain("enter");
+  });
+
+  it("ends without Enter, and puts the clipboard back, once the app was quit", () => {
+    const { result, done, clipboard } = run({ quitsAfterPaste: true });
+    expect(result.detail).toContain("The app was quit");
+    expect(done).not.toContain("enter");
+    expect(clipboard()).toBe("before");
+  });
+
   it("never calls a message aborted once Enter was pressed", () => {
     expect(run({ failsAt: "setClipboard" }).result.outcome).toBe("aborted");
     expect(run({ failsAt: "restoreClipboard" }).result).toEqual({ outcome: "submitted" });
@@ -182,30 +230,44 @@ describe("an attempt of a page", () => {
   const folder = "https://tools.example.com/api/discord-send";
   const attempt = { attemptId: "a-1", token: "t-1" };
 
-  function open(claim: () => Promise<Response>) {
+  function open(claim: () => Promise<Response>, attemptId = attempt.attemptId) {
     const calls: Array<readonly [string, unknown]> = [];
     const heard: MessageEvent[] = [];
+    let isClosed = false;
+    const session = {
+      fetch: async (url: string, init: RequestInit) => {
+        expect(init).toMatchObject({ method: "POST", credentials: "include", redirect: "error" });
+        calls.push([url.slice(folder.length), JSON.parse(init.body as string)]);
+        return url.endsWith("/claim") ? claim() : new Response(null, { status: 204 });
+      },
+    };
     const page = {
       getURL: () => "https://tools.example.com/mail",
-      isDestroyed: () => false,
+      isDestroyed: () => isClosed,
       executeJavaScript: async (code: string) => {
         const window = { dispatchEvent: (event: MessageEvent) => heard.push(event) };
         new Function("window", "location", code)(window, { origin: "https://tools.example.com" });
       },
-      session: {
-        fetch: async (url: string, init: RequestInit) => {
-          expect(init).toMatchObject({ method: "POST", credentials: "include", redirect: "error" });
-          calls.push([url.slice(folder.length), JSON.parse(init.body as string)]);
-          return url.endsWith("/claim") ? claim() : new Response(null, { status: 204 });
-        },
+      // As Electron does once the page is gone.
+      get session() {
+        if (isClosed) throw new TypeError("Object has been destroyed");
+        return session;
       },
     } as unknown as Electron.WebContents;
     const type = vi.fn(async (_claim: object, _enterBefore: number) => ({
       outcome: "submitted" as const,
     }));
     const offerAccessibility = vi.fn();
-    const send = () => sendThroughDiscord({ page, folder, attempt, offerAccessibility, type });
-    return { calls, heard, offerAccessibility, send, type };
+    const send = () =>
+      sendThroughDiscord({
+        page,
+        folder,
+        attempt: { ...attempt, attemptId },
+        offerAccessibility,
+        type,
+      });
+    const close = () => (isClosed = true);
+    return { calls, close, heard, offerAccessibility, send, type };
   }
   const answer =
     (body: unknown, status = 200) =>
@@ -277,12 +339,52 @@ describe("an attempt of a page", () => {
     const typed = Promise.withResolvers<{ readonly outcome: "submitted" }>();
     page.type.mockReturnValueOnce(typed.promise);
     const first = page.send();
-    const second = open(answer(claimed));
+    const second = open(answer(claimed), "a-2");
     await second.send();
     expect(second.calls.map(([path]) => path)).toEqual(["/result"]);
     typed.resolve({ outcome: "submitted" });
     await first;
     await second.send();
     expect(second.type).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores the same attempt while it is under way", async () => {
+    const page = open(answer(claimed));
+    const typed = Promise.withResolvers<{ readonly outcome: "submitted" }>();
+    page.type.mockReturnValueOnce(typed.promise);
+    const first = page.send();
+    await page.send();
+    typed.resolve({ outcome: "submitted" });
+    await first;
+    expect(page.calls).toEqual([
+      ["/claim", attempt],
+      ["/result", { ...attempt, outcome: "submitted" }],
+    ]);
+    expect(page.heard).toHaveLength(1);
+  });
+
+  it("tells the server the result of a page that was closed meanwhile", async () => {
+    const page = open(answer(claimed));
+    page.type.mockImplementationOnce(async () => {
+      page.close();
+      return { outcome: "submitted" };
+    });
+    await page.send();
+    expect(page.calls.at(-1)).toEqual(["/result", { ...attempt, outcome: "submitted" }]);
+    expect(page.heard).toEqual([]);
+  });
+
+  it.each([
+    [true, "unknown"],
+    [false, "aborted"],
+  ])("calls an error of the typing process that has started (%s) %s", async (started, outcome) => {
+    const child = Object.assign(new NodeEvents.EventEmitter(), {
+      stdin: new NodeStream.PassThrough(),
+      stdout: new NodeStream.PassThrough(),
+    });
+    const result = typeInDiscord(claimed, 30_000, (() => child) as never);
+    if (started) child.emit("spawn");
+    child.emit("error", new Error("kill EPERM"));
+    expect((await result).outcome).toBe(outcome);
   });
 });

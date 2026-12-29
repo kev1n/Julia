@@ -845,10 +845,13 @@ the list to signed-in clients; no agent tool or instruction mentions it.
     `{attemptId, token}`, answers `{channelId, body}` once. `POST <discordSend>/result` gets `outcome`
     `aborted` with a `detail`, or `submitted`. The page then gets a `discord-send-result` message, as
     `host-theme` comes. Nothing that a script in the page says is ever typed.
+  - The same attempt handed over again while it is under way is ignored; another one meanwhile is `aborted`.
+    A page that is closed after its claim still gets its result to the server.
   - Each check that fails, or cannot be read, stops before Enter: Discord in front, the box "Message @…" of
-    exactly that conversation, empty; after pasting the same box in the same process with exactly that text,
+    exactly that conversation, empty, and the same again right before the paste; after pasting that same box in the same process with exactly that text,
     and all of it once more right before Enter. Enter is never pressed later than 30 s after the claim was
-    asked for, by the clock, so also not after the Mac slept or this app quit. With 5 s for the script to end
+    asked for, by the clock, so also not after the Mac slept, and not once this app has quit: the script
+    then ends by itself and puts the clipboard back. With 5 s for the script to end
     and 10 s for the `result` call, the page may offer to settle an attempt 45 s after its claim. Key presses go to that process only, and the clipboard is put
     back. When the typing breaks off, nobody can say whether Enter was pressed: the server is told nothing and
     the page `unknown`.

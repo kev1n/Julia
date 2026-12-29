@@ -30,8 +30,15 @@ function sendInDiscord(request, mac) {
     if (path === null || !path[1].endsWith("/channels/@me/" + request.channelId))
       return { problem: "Discord did not show that conversation." };
     if (typeof focused.text !== "string") return { problem: "The message box could not be read." };
-    // Last, since reading can take long and the Mac may have slept: after this time the page lets the
-    // user settle the attempt, so Enter would send it twice.
+    // Reading all that can take long, so what follows is what a key press needs to be true right now.
+    if (mac.isOrphan()) return { problem: "The app was quit." };
+    const stillInFront = mac.front();
+    if (stillInFront === null || stillInFront.pid !== front.pid)
+      return { problem: "Discord was not in front." };
+    if (!mac.hasFocus(front.pid, focused.element))
+      return { problem: "The keyboard went elsewhere while the message box was read." };
+    // The Mac may have slept too. After this time the page lets the user settle the attempt, so Enter
+    // would send it twice.
     if (mac.now() >= request.enterBefore) return { problem: "It took too long." };
     return { pid: front.pid, element: focused.element, text: plain(focused.text) };
   };
@@ -50,17 +57,22 @@ function sendInDiscord(request, mac) {
 
   if (!mac.trusted()) return aborted("Accessibility is switched off for this app.");
   mac.open(request.url);
-  const box = waitFor((seen) => (seen.text === "" ? null : "The message box was not empty."));
+  const notEmpty = (seen) => (seen.text === "" ? null : "The message box was not empty.");
+  const box = waitFor(notEmpty);
   if (box.problem) return aborted(box.problem + " Nothing was pasted.");
+  const isSameBox = (seen) => seen.pid === box.pid && mac.same(seen.element, box.element);
 
   const clipboard = mac.saveClipboard();
   let isPressed = false;
   try {
     mac.setClipboard(request.body);
+    // Once more: another app can take long to give its part of the old clipboard.
+    const now = look();
+    const moved = now.problem || notEmpty(now) || (isSameBox(now) ? null : "The box changed.");
+    if (moved) return aborted(moved + " Nothing was pasted.");
     mac.pressPaste(box.pid);
     const problemOf = (seen) => {
-      if (seen.pid !== box.pid || !mac.same(seen.element, box.element))
-        return "Another message box had the keyboard after pasting.";
+      if (!isSameBox(seen)) return "Another message box had the keyboard after pasting.";
       return seen.text === plain(request.body)
         ? null
         : "The message box did not hold exactly the approved text after pasting.";
@@ -92,6 +104,7 @@ function sendInDiscord(request, mac) {
 function thisMac() {
   ObjC.import("AppKit");
   ObjC.import("ApplicationServices");
+  ObjC.import("unistd");
   // As objects: an element that one of these gives cannot be handed to the next as a plain pointer.
   ObjC.bindFunction("AXUIElementCreateApplication", ["id", ["int"]]);
   ObjC.bindFunction("AXUIElementCopyAttributeValue", ["int", ["id", "id", "id *"]]);
@@ -128,6 +141,8 @@ function thisMac() {
     now: () => Date.now(),
     sleep: (ms) => $.NSThread.sleepForTimeInterval(ms / 1000),
     trusted: () => $.AXIsProcessTrusted(),
+    /** The app that started this has quit or crashed. */
+    isOrphan: () => $.getppid() === 1,
     open: (url) => $.NSWorkspace.sharedWorkspace.openURL($.NSURL.URLWithString(url)),
     front: () => {
       // The frontmost app is only kept up to date while the run loop turns.
@@ -156,6 +171,10 @@ function thisMac() {
         text: text(element, "AXValue"),
         page: pageOf(element),
       };
+    },
+    hasFocus: (pid, element) => {
+      const now = attribute($.AXUIElementCreateApplication(pid), "AXFocusedUIElement");
+      return now !== null && $.CFEqual(now, element);
     },
     same: (a, b) => $.CFEqual(a, b),
     saveClipboard: () => {
