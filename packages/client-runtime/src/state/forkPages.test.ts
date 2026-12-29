@@ -3,8 +3,10 @@ import { expect, it } from "vite-plus/test";
 
 import {
   cardParts,
+  discordSendAddress,
   holdRow,
   letRowGo,
+  pageAddress,
   pageForLink,
   pagePlace,
   readPageHeight,
@@ -158,4 +160,16 @@ it("keeps a row while any card in it still holds it", () => {
   expect(letRowGo(held, "a")).toEqual(["a", "b"]);
   expect(letRowGo(letRowGo(held, "a"), "a")).toEqual(["b"]);
   expect(letRowGo(["b"], "a")).toEqual(["b"]);
+});
+
+it("tells a page that this app sends through Discord, and where its server is asked", () => {
+  const look = { appearance: "dark", theme: {} } as Parameters<typeof pageAddress>[1];
+  expect(pageAddress(mail.url, look)).not.toContain("sends");
+  const told = new URL(pageAddress(`${mail.url}?thread=7#end`, look, true));
+  expect(told.searchParams.get("sends")).toBe("discord");
+  expect(told.hash).toBe("#end");
+  expect(discordSendAddress(mail)).toBeNull();
+  expect(discordSendAddress({ ...mail, discordSend: "/api/discord-send/" })).toBe(
+    "https://tools.example.com:8445/api/discord-send",
+  );
 });

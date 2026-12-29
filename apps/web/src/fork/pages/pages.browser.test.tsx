@@ -224,6 +224,7 @@ it("shows a desktop page once it has loaded, and tells it the theme", async () =
   );
   const view = screen.container.querySelector("webview")!;
   expect(view.inert).toBe(true);
+  expect(new URL(view.getAttribute("src")!).searchParams.has("sends")).toBe(false);
   expect(view.getAttribute("partition")).toBe("persist:fork-pages");
   const executeJavaScript = vi.fn<(code: string) => Promise<unknown>>(async () => undefined);
   const history = { canGoBack: vi.fn(() => true), goBack: vi.fn() };

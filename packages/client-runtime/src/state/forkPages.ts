@@ -107,6 +107,11 @@ export function cardsAddress({ cards, url }: ForkPage): string | null {
   return cards === undefined ? null : new URL(cards.replace(/\/?$/, "/"), url).href;
 }
 
+/** The address of a page's folder for sending through Discord, without a slash at its end. */
+export function discordSendAddress({ discordSend, url }: ForkPage): string | null {
+  return discordSend === undefined ? null : new URL(discordSend.replace(/\/$/, ""), url).href;
+}
+
 function isCardAddress(pages: ReadonlyArray<ForkPage>, href: string): boolean {
   const link = URL.parse(href);
   // The parsed address starts with its name and password, if it has any, and so matches no folder.
@@ -203,10 +208,17 @@ export interface PageLook {
   readonly theme: PageTheme;
 }
 
-/** The address that asks a page for its content alone, drawn in this app's look. */
-export function pageAddress(url: string, { appearance, theme }: PageLook): string {
+/**
+ * The address that asks a page for its content alone, drawn in this app's look. `sendsDiscord` tells
+ * it that this app can send its direct messages through Discord.
+ */
+export function pageAddress(
+  url: string,
+  { appearance, theme }: PageLook,
+  sendsDiscord = false,
+): string {
   const [address = url, ...fragment] = url.split("#");
-  const query = `shell=none&appearance=${appearance}&theme=${encodeURIComponent(JSON.stringify(theme))}`;
+  const query = `shell=none&appearance=${appearance}&theme=${encodeURIComponent(JSON.stringify(theme))}${sendsDiscord ? "&sends=discord" : ""}`;
   return [`${address}${address.includes("?") ? "&" : "?"}${query}`, ...fragment].join("#");
 }
 

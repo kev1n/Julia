@@ -18,6 +18,8 @@ export const ForkPage = Schema.Struct({
   alerts: Schema.optional(Schema.Struct({ subscribe: PagePath, show: PagePath })),
   /** The folder on the page's origin whose pages a chat shows in place of their links. */
   cards: Schema.optional(PagePath),
+  /** Where the page's origin hands out a direct message to send through the user's Discord app. */
+  discordSend: Schema.optional(PagePath),
 });
 export type ForkPage = typeof ForkPage.Type;
 
@@ -37,6 +39,8 @@ export const DesktopOutsidePages = Schema.Struct({
   origins: Schema.Array(Schema.String),
   /** The folders of their cards; a card's link to anywhere else opens in the app around it. */
   cards: Schema.Array(Schema.String),
+  /** The folders that a page's attempt to send through Discord is claimed from. */
+  discordSends: Schema.Array(Schema.String),
   /** The user's machines: a page's link to a thread on one of them opens in the app. */
   environmentIds: Schema.Array(Schema.String),
   /** The user's keys for Back, which a page with the keyboard would keep to itself. */

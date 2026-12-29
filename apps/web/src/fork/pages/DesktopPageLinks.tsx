@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   cardsAddress,
+  discordSendAddress,
   pageForLink,
   threadForPageLink,
 } from "@t3tools/client-runtime/state/fork-pages";
@@ -25,6 +26,7 @@ export function DesktopPageLinks() {
     void window.desktopBridge?.setOutsidePages?.({
       origins: pages.map(({ url }) => new URL(url).origin),
       cards: pages.map(cardsAddress).filter((address) => address !== null),
+      discordSends: pages.map(discordSendAddress).filter((address) => address !== null),
       environmentIds,
       backShortcuts: effectiveShortcutsForCommand(keybindings, "navigation.back"),
     });

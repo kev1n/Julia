@@ -83,6 +83,10 @@ function PageCard(props: {
   readonly onFailed: () => void;
 }) {
   const { onFailed, rowId, url } = props;
+  const { pages } = useAtomValue(pagesAtom);
+  const sendsDiscord = pages.some(
+    (page) => page.discordSend !== undefined && new URL(page.url).origin === new URL(url).origin,
+  );
   const cardRef = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(() => firstCardHeight(url));
   const [ready, setReady] = useState(false);
@@ -127,6 +131,7 @@ function PageCard(props: {
       <Frame
         url={url}
         label={new URL(url).host}
+        sendsDiscord={sendsDiscord}
         onFailed={onFailed}
         onReady={() => setReady(true)}
         onHeight={({ height: next }) => {

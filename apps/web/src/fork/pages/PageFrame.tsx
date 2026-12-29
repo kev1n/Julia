@@ -14,13 +14,15 @@ import {
 import { useBlocker } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { cn } from "../../lib/utils";
+import { cn, isMacPlatform } from "../../lib/utils";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { onPageLookChange, readPageLook } from "./pageLook";
 
 interface PageFrameProps {
   readonly url: string;
   readonly label: string;
+  /** Whether the page's server hands out messages to send through Discord. */
+  readonly sendsDiscord?: boolean;
   readonly onFailed: () => void;
   /** Once the page is drawn. */
   readonly onReady?: () => void;
@@ -45,7 +47,8 @@ function useSettled(ready: boolean): boolean {
 }
 
 /** The look goes into the address once. A new address would reload the page and lose what is typed. */
-const useFirstAddress = (url: string) => useState(() => pageAddress(url, readPageLook()))[0];
+const useFirstAddress = (url: string, sendsDiscord = false) =>
+  useState(() => pageAddress(url, readPageLook(), sendsDiscord))[0];
 
 function useLookChanges(tell: (look: PageLook) => void) {
   const onChange = useEffectEvent(tell);
@@ -151,8 +154,10 @@ type PageView = HTMLElementTagNameMap["webview"] & {
 const PARTITION = "persist:fork-pages";
 
 /** The desktop app's own origin is no web site, so a page in an iframe there would lose its login. */
-export function PageWebview({ url, label, onFailed, onReady, onHeight }: PageFrameProps) {
-  const src = useFirstAddress(url);
+export function PageWebview(props: PageFrameProps) {
+  const { url, label, onFailed, onReady, onHeight } = props;
+  // Only a Mac lets the app type into another one (apps/desktop/src/fork/discordSend.ts).
+  const src = useFirstAddress(url, props.sendsDiscord && isMacPlatform(navigator.platform));
   const viewRef = useRef<PageView | null>(null);
   const [ready, setReady] = useState(false);
   const settled = useSettled(ready);
