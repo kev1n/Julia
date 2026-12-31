@@ -4164,26 +4164,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <SidebarThreadHeader
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={
-                <>
-                  <SidebarOrderToggle />
-                  <SidebarProjectScopeMenu
-                    triggerRef={projectScopeTriggerRef}
-                    environments={environments}
-                    excludedEnvironmentIds={excludedEnvironmentIds}
-                    onChangeEnvironmentFilter={changeEnvironmentFilter}
-                    scopeGroups={sortedScopeGroups}
-                    scopedProjectGroups={scopedProjectGroups}
-                    projectScopeKeys={projectScopeKeys}
-                    showProjectEnvironments={showProjectEnvironments}
-                    primaryEnvironmentId={primaryEnvironmentId}
-                    environmentMachineById={environmentMachineById}
-                    keybindings={keybindings}
-                    onSetProjectScopeKeys={setProjectScopeKeys}
-                    onToggleProjectScopeKey={toggleProjectScopeKey}
-                    onOpenProjectSettings={openProjectSettings}
-                    onOpenAddProject={openAddProjectCommandPalette}
-                  />
-                </>
+                <SidebarProjectScopeMenu
+                  triggerRef={projectScopeTriggerRef}
+                  environments={environments}
+                  excludedEnvironmentIds={excludedEnvironmentIds}
+                  onChangeEnvironmentFilter={changeEnvironmentFilter}
+                  scopeGroups={sortedScopeGroups}
+                  scopedProjectGroups={scopedProjectGroups}
+                  projectScopeKeys={projectScopeKeys}
+                  showProjectEnvironments={showProjectEnvironments}
+                  primaryEnvironmentId={primaryEnvironmentId}
+                  environmentMachineById={environmentMachineById}
+                  keybindings={keybindings}
+                  onSetProjectScopeKeys={setProjectScopeKeys}
+                  onToggleProjectScopeKey={toggleProjectScopeKey}
+                  onOpenProjectSettings={openProjectSettings}
+                  onOpenAddProject={openAddProjectCommandPalette}
+                />
               }
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0}
@@ -4371,7 +4368,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 onOpenThread={navigateToThread}
                 onThreadMenu={handleSearchResultContextMenu}
               />
-              <SidebarListHeading>
+              <SidebarListHeading actions={<SidebarOrderToggle />}>
                 <T>Threads</T>
               </SidebarListHeading>
             </div>

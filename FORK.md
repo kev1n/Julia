@@ -649,7 +649,7 @@ sidebar state; phone: the list's own, as its project headers). Dragging (web) an
 only among threads of one project, stage, urgency and importance (the phone's folder mode has
 moving off, as upstream).
 One button switches the open threads to a single list, newest first by the user's last message, and
-back (web and desktop: beside the project filter; phone: the filter menu, on iOS a chip; both: the
+back (web and desktop: on the Threads heading; phone: the filter menu, on iOS a chip; both: the
 command palette). That list has no project or stage headings and no Working shelf, so a thread just
 written to is on top; each row carries its project's icon. Messages agents sent do not count, a
 thread nobody wrote to takes its creation time, and a chat with several tabs takes the tab last

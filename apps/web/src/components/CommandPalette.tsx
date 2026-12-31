@@ -2112,7 +2112,7 @@ function OpenCommandPaletteDialog(props: {
     run: () => updateClientSettings({ boringSidebarEnabled: !boringSidebarEnabled }),
   });
 
-  // Fork: the sidebar header's order button (fork/threadTriage/SidebarOrderToggle.tsx).
+  // Fork: the button on the Threads heading (fork/threadTriage/SidebarOrderToggle.tsx).
   actionItems.push({
     kind: "action",
     value: "action:toggle-sidebar-order",
