@@ -79,6 +79,42 @@ const row = (name: string | RegExp) =>
   page.getByTestId("sidebar-captains").getByRole("button", { name });
 const frame = () => document.querySelector<HTMLIFrameElement>("main iframe")!;
 
+/** The desktop's word of a link it caught in a page. */
+async function openLinks(router: Awaited<ReturnType<typeof openApp>>["router"]) {
+  await using stack = new AsyncDisposableStack();
+  let listener: (href: string) => void = () => {};
+  const openExternal = vi.fn(async () => true);
+  stack.use(
+    stubGlobal("desktopBridge", {
+      getLocalEnvironmentEnabled: () => true,
+      getLocalEnvironmentBootstraps: () => [],
+      getWindowZoomFactor: () => 1,
+      openExternal,
+      onOutsidePageThreadLink: (next: typeof listener) => {
+        listener = next;
+        return () => {};
+      },
+    }),
+  );
+  // The app has mounted its own before there was a bridge.
+  stack.use(
+    await render(
+      <RegistryContext value={appAtomRegistry}>
+        <RouterContextProvider router={router}>
+          <DesktopPageLinks />
+        </RouterContextProvider>
+      </RegistryContext>,
+      { router: false },
+    ),
+  );
+  const resources = stack.move();
+  return {
+    follow: (href: string) => listener(href),
+    openExternal,
+    [Symbol.asyncDispose]: () => resources.disposeAsync(),
+  };
+}
+
 it("gives each page a row under Needs you, in the order of the file", async () => {
   await using app = await openApp("/needs-you");
   await expect.element(row("Payouts")).toBeVisible();
@@ -180,25 +216,8 @@ it("opens a chat's link to a page in the app, at its place, and leaves other lin
 it("opens what the desktop caught in a page: a thread, another page, and other links outside", async () => {
   await using app = await openApp("/needs-you");
   await expect.element(row("Mail")).toBeVisible();
-  let follow: (href: string) => void = () => {};
-  const openExternal = vi.fn(async () => true);
-  using _bridge = stubGlobal("desktopBridge", {
-    getLocalEnvironmentEnabled: () => true,
-    openExternal,
-    onOutsidePageThreadLink: (listener: typeof follow) => {
-      follow = listener;
-      return () => {};
-    },
-  });
-  // The app has mounted its own before there was a bridge.
-  await using _links = await render(
-    <RegistryContext value={appAtomRegistry}>
-      <RouterContextProvider router={app.router}>
-        <DesktopPageLinks />
-      </RouterContextProvider>
-    </RegistryContext>,
-    { router: false },
-  );
+  await using links = await openLinks(app.router);
+  const { follow, openExternal } = links;
   follow("https://pc.example.com/unknown/thread");
   expect(openExternal).toHaveBeenCalledWith("https://pc.example.com/unknown/thread");
   follow(`https://pc.example.com/${ENVIRONMENT_ID}/customers`);
@@ -208,6 +227,63 @@ it("opens what the desktop caught in a page: a thread, another page, and other l
   follow(url("mail?thread=7"));
   await vi.waitFor(() => expect(app.router.state.location.pathname).toBe("/pages/mail"));
   expect(openExternal).toHaveBeenCalledTimes(1);
+});
+
+it("opens a page's link to a thread as a chat beside the page, which stays as it is", async () => {
+  await using app = await openApp("/pages/mail");
+  await vi.waitFor(() => expect(getComputedStyle(frame()).opacity).toBe("1"));
+  const mail = frame();
+  await using links = await openLinks(app.router);
+  links.follow(`https://pc.example.com/${ENVIRONMENT_ID}/customers`);
+  const chat = page.getByRole("heading", { name: "Customers", exact: true });
+  await expect.element(chat).toBeVisible();
+  const pane = document.querySelector("[data-side-chat-pane]")!;
+  await vi.waitFor(() => expect(pane.querySelector("[contenteditable=true]")).not.toBeNull());
+  expect(app.router.state.location.pathname).toBe("/pages/mail");
+  expect(frame()).toBe(mail);
+  expect(mail.getBoundingClientRect().right).toBeLessThanOrEqual(pane.getBoundingClientRect().left);
+
+  await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
+  await expect.element(chat).not.toBeInTheDocument();
+  expect(frame()).toBe(mail);
+
+  links.follow(`https://pc.example.com/${ENVIRONMENT_ID}/customers`);
+  await userEvent.click(page.getByRole("button", { name: "Open in main view" }));
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/customers`),
+  );
+});
+
+it("hears from a desktop page which thread belongs to what it shows", async () => {
+  const heard: string[] = [];
+  await using screen = await render(
+    <PageWebview
+      url={url("mail")}
+      label="Mail"
+      onFailed={() => {}}
+      onThread={(href) => heard.push(href)}
+    />,
+  );
+  const view = screen.container.querySelector("webview")!;
+  // This document stands in for the page's own.
+  const root = document.documentElement;
+  using _attribute = { [Symbol.dispose]: () => delete root.dataset.thread };
+  root.dataset.thread = "";
+  Object.assign(view, {
+    executeJavaScript: async (code: string): Promise<unknown> => window.eval(code),
+  });
+  view.dispatchEvent(new Event("did-finish-load"));
+  await vi.waitFor(() => expect(heard).toEqual([""]));
+  root.dataset.thread = "https://pc.example.com/pc-1/a";
+  await vi.waitFor(() => expect(heard).toHaveLength(2));
+  root.dataset.thread = "https://pc.example.com/pc-1/a";
+  root.dataset.thread = "https://pc.example.com/pc-1/b";
+  await vi.waitFor(() =>
+    expect(heard.slice(1)).toEqual([
+      "https://pc.example.com/pc-1/a",
+      "https://pc.example.com/pc-1/b",
+    ]),
+  );
 });
 
 it("says so when a page cannot be loaded, and tries again", async () => {

@@ -61,7 +61,11 @@ export default function WorkflowThreadPane({
   return <ConnectedWorkflowThreadPane threadRef={threadRef} />;
 }
 
-function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+export function ConnectedWorkflowThreadPane({
+  threadRef,
+}: {
+  readonly threadRef: ScopedThreadRef;
+}) {
   const gt = useGT();
   const openThreadPage = useOpenThreadPage();
   const shell = useQuietThreadShell(threadRef);

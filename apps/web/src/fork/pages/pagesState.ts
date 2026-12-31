@@ -13,5 +13,13 @@ export const pagesAtom = createForkPagesAtom(
 /** Fork: the machines whose threads a page's link opens in the app. */
 export const pageThreadEnvironmentsAtom = environmentSummaries.environmentIdsAtom;
 
+/**
+ * The thread that stands beside a page: the one whose link was clicked there, and from then on the
+ * one that belongs to what the page shows. `href` is its web address, empty while there is none.
+ */
+export const sideThreadAtom = Atom.make<{ readonly pageId: string; readonly href: string } | null>(
+  null,
+);
+
 /** Counts the loads of the open page from its own address; raising it starts a new one. */
 export const pageLoadsAtom = Atom.make(0);
