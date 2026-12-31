@@ -1,7 +1,7 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { pagePlace } from "@t3tools/client-runtime/state/fork-pages";
 import { T, useGT } from "gt-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "../../components/ui/empty";
@@ -31,6 +31,8 @@ export function OutsidePage(props: {
   const url = page && pagePlace(page, at);
   const [loads, setLoads] = useAtom(pageLoadsAtom);
   const [side, setSide] = useAtom(sideThreadAtom);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a page left behind starts anew when the user returns, so its chat goes with it
+  useEffect(() => () => setSide(null), [setSide]);
   const [failedLoad, setFailedLoad] = useState<string | null>(null);
   const frameKey = page ? `${loads} ${page.id} ${url}` : null;
   const Frame = isElectron ? PageWebview : PageIframe;

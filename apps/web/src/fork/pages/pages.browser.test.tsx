@@ -247,6 +247,15 @@ it("opens a page's link to a thread as a chat beside the page, which stays as it
   await expect.element(chat).not.toBeInTheDocument();
   expect(frame()).toBe(mail);
 
+  // A page that was left starts anew, without the chat.
+  links.follow(`https://pc.example.com/${ENVIRONMENT_ID}/customers`);
+  await expect.element(chat).toBeVisible();
+  await userEvent.click(row("Payouts"));
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toBe("/pages/payouts"));
+  await userEvent.click(row("Mail"));
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toBe("/pages/mail"));
+  await expect.element(chat).not.toBeInTheDocument();
+
   links.follow(`https://pc.example.com/${ENVIRONMENT_ID}/customers`);
   await userEvent.click(page.getByRole("button", { name: "Open in main view" }));
   await vi.waitFor(() =>

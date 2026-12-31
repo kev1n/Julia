@@ -37,7 +37,7 @@ export function DesktopPageLinks() {
     const thread = threadForPageLink(environmentIds, href);
     const { pageId }: { readonly pageId?: string } = router.state.matches.at(-1)?.params ?? {};
     const place = thread ? null : pageForLink(pages, href);
-    // A link in a card has a chat around it already, not a page.
+    // Also from a card in the chat beside the page: the page stays.
     if (thread && pageId !== undefined) showBeside({ pageId, href });
     else if (thread) void navigate({ to: "/$environmentId/$threadId", params: thread });
     else if (place)
