@@ -300,6 +300,32 @@ export const pageHeightScript = (url: string, last: number | null): string =>
   seen.observe(document.documentElement);
 }) : null;`;
 
+/**
+ * For a desktop web view: run in the page, it gives a promise of the thread that belongs to what the
+ * page shows, once that is another than `last`. The page names it as `data-thread` of its root
+ * element: the thread's web address, empty for none. A page without the attribute never answers.
+ */
+export const pageThreadScript = (url: string, last: string | null): string =>
+  `location.origin === ${JSON.stringify(new URL(url).origin)} ? new Promise((tell) => {
+  const root = document.documentElement;
+  const look = () => {
+    const href = root.dataset.thread;
+    if (href === undefined || href === ${JSON.stringify(last)}) return;
+    seen.disconnect();
+    tell({ type: "page-thread", href });
+  };
+  const seen = new MutationObserver(look);
+  seen.observe(root, { attributes: true, attributeFilter: ["data-thread"] });
+  look();
+}) : null;`;
+
+/** The address in such an answer, empty for none; null for anything else. */
+export function readPageThread(message: unknown): string | null {
+  if (typeof message !== "object" || message === null) return null;
+  if (!("type" in message) || message.type !== "page-thread" || !("href" in message)) return null;
+  return typeof message.href === "string" ? message.href : null;
+}
+
 /** Where in a card's document the user types, in CSS pixels from its top. */
 export interface PageField {
   readonly top: number;

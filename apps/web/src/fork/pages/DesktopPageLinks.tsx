@@ -1,16 +1,16 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   cardsAddress,
   discordSendAddress,
   pageForLink,
   threadForPageLink,
 } from "@t3tools/client-runtime/state/fork-pages";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useEffectEvent } from "react";
 
 import { effectiveShortcutsForCommand } from "../../keybindings";
 import { primaryServerKeybindingsAtom } from "../../state/server";
-import { pagesAtom, pageThreadEnvironmentsAtom } from "./pagesState";
+import { pagesAtom, pageThreadEnvironmentsAtom, sideThreadAtom } from "./pagesState";
 
 /**
  * Fork: mounted once, whichever pages and cards are open: tells the desktop's main process about the
@@ -21,6 +21,8 @@ export function DesktopPageLinks() {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const environmentIds = useAtomValue(pageThreadEnvironmentsAtom);
   const navigate = useNavigate();
+  const router = useRouter();
+  const showBeside = useAtomSet(sideThreadAtom);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the desktop's main process decides which links stay in the window, and hears a page's keys
   useEffect(() => {
     void window.desktopBridge?.setOutsidePages?.({
@@ -33,8 +35,11 @@ export function DesktopPageLinks() {
   }, [environmentIds, keybindings, pages]);
   const openLink = useEffectEvent((href: string) => {
     const thread = threadForPageLink(environmentIds, href);
+    const { pageId }: { readonly pageId?: string } = router.state.matches.at(-1)?.params ?? {};
     const place = thread ? null : pageForLink(pages, href);
-    if (thread) void navigate({ to: "/$environmentId/$threadId", params: thread });
+    // Also from a card in the chat beside the page: the page stays.
+    if (thread && pageId !== undefined) showBeside({ pageId, href });
+    else if (thread) void navigate({ to: "/$environmentId/$threadId", params: thread });
     else if (place)
       void navigate({
         to: "/pages/$pageId",

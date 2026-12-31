@@ -9,7 +9,9 @@ import {
   pageLeaveScript,
   pageThemeMessage,
   pageThemeScript,
+  pageThreadScript,
   readPageHeight,
+  readPageThread,
 } from "@t3tools/client-runtime/state/fork-pages";
 import { useBlocker } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -28,6 +30,8 @@ interface PageFrameProps {
   readonly onReady?: () => void;
   /** Makes it a card: hears each height of the page's document. */
   readonly onHeight?: (height: CardHeight) => void;
+  /** Hears each thread that the page names for what it shows, empty for none. The desktop app's only. */
+  readonly onThread?: (href: string) => void;
 }
 
 /** Hidden until the page is drawn: a browser paints an empty frame white. */
@@ -155,7 +159,7 @@ const PARTITION = "persist:fork-pages";
 
 /** The desktop app's own origin is no web site, so a page in an iframe there would lose its login. */
 export function PageWebview(props: PageFrameProps) {
-  const { url, label, onFailed, onReady, onHeight } = props;
+  const { url, label, onFailed, onReady, onHeight, onThread } = props;
   // Only a Mac lets the app type into another one (apps/desktop/src/fork/discordSend.ts).
   const src = useFirstAddress(url, props.sendsDiscord && isMacPlatform(navigator.platform));
   const viewRef = useRef<PageView | null>(null);
@@ -192,12 +196,25 @@ export function PageWebview(props: PageFrameProps) {
       onHeight(height);
     }
   };
+  const followThread = async () => {
+    const load = loadRef.current;
+    let last: string | null = null;
+    while (onThread) {
+      const message: unknown = await viewRef.current
+        ?.executeJavaScript(pageThreadScript(url, last))
+        .catch(() => null);
+      last = readPageThread(message);
+      if (last === null || load !== loadRef.current) return;
+      onThread(last);
+    }
+  };
   const finished = useEffectEvent(() => {
     finishedRef.current = true;
     setReady(true);
     tell(readPageLook());
     onReady?.();
     void measure();
+    void followThread();
   });
   // Back in a chat leaves the chat, whatever a card in it went through.
   const goesBack = useEffectEvent(() => finishedRef.current && !onHeight);

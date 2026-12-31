@@ -10,6 +10,7 @@ import {
   pageForLink,
   pagePlace,
   readPageHeight,
+  readPageThread,
   showsCards,
   threadForPageLink,
 } from "./forkPages.ts";
@@ -172,4 +173,14 @@ it("tells a page that this app sends through Discord, and where its server is as
   expect(discordSendAddress({ ...mail, discordSend: "/api/discord-send/" })).toBe(
     "https://tools.example.com:8445/api/discord-send",
   );
+});
+
+it.each([
+  [{ type: "page-thread", href: "https://pc.example.com/pc-1/t" }, "https://pc.example.com/pc-1/t"],
+  [{ type: "page-thread", href: "" }, ""],
+  [{ type: "page-thread", href: 7 }, null],
+  [{ type: "page-height", href: "https://pc.example.com/pc-1/t" }, null],
+  [null, null],
+])("reads the thread in %j", (message, href) => {
+  expect(readPageThread(message)).toBe(href);
 });

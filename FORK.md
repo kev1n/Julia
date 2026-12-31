@@ -788,6 +788,11 @@ the list to signed-in clients; no agent tool or instruction mentions it.
 - A page's link to a thread, its web address `https://<machine>/<environment id>/<thread id>`, opens in the
   desktop app and on the phone when this client knows the machine (`threadForPageLink`), whatever
   address the machine has there. In a browser it opens in a new tab.
+- The side thread (`PageSideThread.tsx`), in the desktop app: a link to a thread that is clicked in a page
+  opens beside the page, which stays loaded, as the same chat as anywhere; in a narrow window it covers the
+  page. A page that names the thread of what it shows as `data-thread` of its root element, the thread's web
+  address or empty for none, has the open chat follow it (`pageThreadScript`). The chat never opens by itself.
+  On the phone the link opens the thread's own screen, and Back leads to the page.
 - Alerts, on Android only (`apps/mobile/src/fork/pages/pageAlerts.ts`,
   `apps/mobile/modules/fork-page-alerts/`): a page's `alerts` names two paths on its origin.
   `GET <subscribe>` answers `{publicKey, phones}`: the VAPID key, and the lowercase hex SHA-256 of each
@@ -1284,7 +1289,8 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   (`setOutsidePages`); `packages/client-runtime/package.json` (the export); `ws.ts`,
   `auth/RpcAuthorization.ts` and `observability/RpcInstrumentation.ts` in `apps/server/src/`: the RPC;
   in `apps/web/src/`, `components/CommandPalette.tsx`: the pages, `components/ChatMarkdown.tsx`: links to them, `components/sidebar/mainAppLocation.ts`:
-  a page is no place Back leads to, `routes/_chat.pages.$pageId.tsx` (new), `routeTree.gen.ts`;
+  a page is no place Back leads to, `components/workflows/WorkflowThreadPane.tsx`: exports the pane that the
+  side thread is, `routes/_chat.pages.$pageId.tsx` (new), `routeTree.gen.ts`;
   in `apps/desktop/src/`, `window/DesktopWindow.ts`, `preview/Manager.ts` and `preview/CdpRelay.ts`: the
   partition's rules, `preload.ts`, `ipc/channels.ts` and `ipc/DesktopIpcHandlers.ts`: `setOutsidePages`; tests
   in `DesktopWindow.test.ts`, `Manager.test.ts` and `CdpRelay.test.ts`; in `apps/mobile/src/`,
