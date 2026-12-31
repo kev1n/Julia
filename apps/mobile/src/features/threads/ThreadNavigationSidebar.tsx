@@ -328,6 +328,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
+    sortByLastMessage,
+    toggleSortByLastMessage,
     collapsedProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
@@ -431,6 +433,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
+    sortByLastMessage,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
@@ -481,6 +484,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           scopes: projectScopes,
           collapsedKeys: collapsedProjectKeys,
           selectedThreadKey,
+          flatActive: sortByLastMessage,
         });
   // Fork: collapsed stage groups, kept with the project headers' state (fork/threadListStages.ts).
   const stagedListItems = collapseStageRows(baseListItems, collapsedProjectKeys, selectedThreadKey);
@@ -569,6 +573,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     jumpHintByKey,
     snoozeMenuLocale,
     groupedByProject,
+    sortByLastMessage,
     activeNewTask,
     selectedThreadKey: selectedThreadKey ?? "",
     selectionMode,
@@ -715,7 +720,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             // A project header already names grouped rows; pins sit outside the groups.
             folder={groupedByProject}
             project={
-              groupedByProject && !item.item.pinned ? null : (projectByKey.get(scopeKey) ?? null)
+              // Fork: open threads by last message sit under no project header.
+              groupedByProject &&
+              !item.item.pinned &&
+              !(sortByLastMessage && item.item.variant === "card")
+                ? null
+                : (projectByKey.get(scopeKey) ?? null)
             }
             projectDisplayName={projectDisplayNameByKey.get(scopeKey) ?? null}
             projectIconFallbacks={projectIconFallbacksByKey.get(scopeKey)}
@@ -890,6 +900,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             selectedProjectKey,
             onEnvironmentChange: setSelectedEnvironmentId,
             onProjectChange: setSelectedProjectKey,
+            sortByLastMessage,
+            onToggleSortByLastMessage: toggleSortByLastMessage,
             ...(visibleThreads.length > 0 && !selectionMode
               ? { onSelectThreads: () => startSelection() }
               : {}),

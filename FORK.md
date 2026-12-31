@@ -648,6 +648,13 @@ project and stage keeps its own state, where that surface keeps its folders' (we
 sidebar state; phone: the list's own, as its project headers). Dragging (web) and moving (phone) reorder
 only among threads of one project, stage, urgency and importance (the phone's folder mode has
 moving off, as upstream).
+One button switches the open threads to a single list, newest first by the user's last message, and
+back (web and desktop: beside the project filter; phone: the filter menu, on iOS a chip; both: the
+command palette). That list has no project or stage headings and no Working shelf, so a thread just
+written to is on top; each row carries its project's icon. Messages agents sent do not count, a
+thread nobody wrote to takes its creation time, and a chat with several tabs takes the tab last
+written in. Rows cannot be dragged within it. Pins, Snoozed and Settled stay as they are. The choice
+(`sidebarSortByLastMessage`) is kept per device.
 Old threads are not backfilled; they stay Uncataloged until their agent next catalogs them.
 On the web sidebar each cataloged row carries two small bars left of its title: the first one's
 height is the urgency, colored by it (red, amber, grey), the second one's is the importance;

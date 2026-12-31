@@ -2,6 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type ThreadTriage } from "@t3tools/contracts/threadTriage";
 import { describe, expect, it } from "vite-plus/test";
 
+import { sessionSortAnchor } from "./workspaceChatSessions.ts";
 import { partitionThreadList } from "./threadList.ts";
 import {
   stageHeadings,
@@ -135,4 +136,68 @@ it("partitionThreadList lists open threads by stage and leaves pinned threads al
   });
   expect(partition.activeThreads.map((row) => row.id)).toEqual(["waiting", "done", "plain"]);
   expect(partition.pinnedThreads.map((row) => row.id)).toEqual(["pinned"]);
+});
+
+it("partitionThreadList by last message ignores stages, Working and messages agents sent", () => {
+  const thread = (id: string, authoredAt: string | null, extra: object = {}) =>
+    ({
+      environmentId,
+      projectId: "project",
+      id: ThreadId.make(id),
+      archivedAt: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      settledOverride: null,
+      pinnedAt: null,
+      activeOrderKey: null,
+      latestUserMessageAt: authoredAt,
+      latestUserAuthoredMessageAt: authoredAt,
+      ...extra,
+    }) as unknown as Parameters<typeof partitionThreadList>[0]["threads"][number];
+  const partition = partitionThreadList({
+    now: "2026-06-01T00:00:00.000Z",
+    sortByLastMessage: true,
+    workingShelfEnabled: true,
+    isWorking: (row) => row.id === "working",
+    threads: [
+      thread("waiting", "2026-05-01T00:00:00.000Z", { triage: triage("waiting_on_user", "high") }),
+      thread("agent-wrote", "2026-04-01T00:00:00.000Z", {
+        latestUserMessageAt: "2026-05-30T00:00:00.000Z",
+      }),
+      thread("done", "2026-05-03T00:00:00.000Z", { triage: triage("done") }),
+      thread("working", "2026-05-04T00:00:00.000Z", { triage: triage("doing") }),
+    ],
+  });
+  expect(partition.activeThreads.map((row) => row.id)).toEqual([
+    "working",
+    "done",
+    "waiting",
+    "agent-wrote",
+  ]);
+  expect(partition.workingThreads).toEqual([]);
+});
+
+it("a chat with several tabs sorts by the tab the user last wrote in", () => {
+  const tab = (id: string, authoredAt: string, extra: object = {}) => ({
+    id: ThreadId.make(id),
+    environmentId,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    latestRun: null,
+    latestUserAuthoredMessageAt: authoredAt,
+    pinnedAt: null,
+    pinOrderKey: null,
+    activeOrderKey: null,
+    ...extra,
+  });
+  const dragged = tab("dragged", "2026-05-01T00:00:00.000Z", { activeOrderKey: "a0" });
+  const written = tab("written", "2026-05-03T00:00:00.000Z");
+  const agentWrote = tab("agent-wrote", "2026-05-02T00:00:00.000Z");
+  const session = {
+    section: "active" as const,
+    chats: [dragged, written, agentWrote],
+    latest: agentWrote,
+  };
+  expect(sessionSortAnchor(session).id).toBe("dragged");
+  expect(sessionSortAnchor(session, true).id).toBe("written");
 });

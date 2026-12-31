@@ -135,6 +135,7 @@ import {
 import { isCaptainMenuId, runCaptainMenu, showThreadMenu } from "../fork/captains/captainMenu";
 import { useThreadsOutsideCaptains } from "../fork/captains/captainsState";
 import { SidebarCaptains, SidebarListHeading } from "../fork/captains/SidebarCaptains";
+import { SidebarOrderToggle } from "../fork/threadTriage/SidebarOrderToggle";
 import { SidebarStageHeader } from "../fork/threadTriage/SidebarStageHeader";
 import {
   isStageExpanded,
@@ -451,6 +452,7 @@ interface SidebarThreadPartitionInput {
   readonly workingShelfEnabled: boolean;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
+  readonly sortByLastMessage: boolean;
   readonly routeThreadRef: ScopedThreadRef | null;
   // Snooze wakes and the Working shelf's exit grace depend on the clock, so the
   // precise snooze-wake tick and the inbox tracker's expiry version are inputs:
@@ -587,9 +589,13 @@ function useSidebarThreads(input: {
     routeThreadRef !== null && scopedThreadKey(routeThreadRef) === departingThreadKey
       ? null
       : routeRowThreadKey;
+  // Fork: one list by the user's last message, without projects, stages or Working.
+  const sortByLastMessage = useClientSettings((s) => s.sidebarSortByLastMessage);
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
-    useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
+    useClientSettings((s) => s.sidebarWorkingShelfEnabled) &&
+    folderGroups === null &&
+    !sortByLastMessage;
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -639,6 +645,7 @@ function useSidebarThreads(input: {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend: folderGroups !== null,
+    sortByLastMessage,
     routeThreadRef: routeRowThreadRef,
     clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
@@ -716,6 +723,17 @@ function useSidebarThreads(input: {
           };
         });
   const projectsInScope = scopedProjectGroups.length === 0 ? projectGroups : scopedProjectGroups;
+  const projectKeyByThreadProject = new Map(
+    projectGroups.flatMap((project) =>
+      project.memberProjectRefs.map(
+        (ref) => [`${ref.environmentId}:${ref.projectId}`, project.projectKey] as const,
+      ),
+    ),
+  );
+  const inHiddenProject = (thread: EnvironmentThreadShell) => {
+    const key = projectKeyByThreadProject.get(`${thread.environmentId}:${thread.projectId}`);
+    return key !== undefined && hiddenProjectKeys.includes(key);
+  };
   const projectSections = Object.fromEntries(
     Object.entries({
       pinned: pinnedThreads,
@@ -724,7 +742,8 @@ function useSidebarThreads(input: {
       snoozed: visibleSnoozedThreads,
       settled: renderedSettledThreads,
     }).map(([section, rows]) => {
-      const grouped = groupSidebarThreadsUnderProjects(rows, projectsInScope);
+      const flat = section === "active" && sortByLastMessage;
+      const grouped = groupSidebarThreadsUnderProjects(rows, flat ? [] : projectsInScope);
       return [
         section,
         {
@@ -772,17 +791,12 @@ function useSidebarThreads(input: {
                 ),
               };
             }),
-          ungrouped: grouped.ungrouped,
+          ungrouped: flat
+            ? grouped.ungrouped.filter((thread) => !inHiddenProject(thread))
+            : grouped.ungrouped,
         },
       ];
     }),
-  );
-  const projectKeyByThreadProject = new Map(
-    projectGroups.flatMap((project) =>
-      project.memberProjectRefs.map(
-        (ref) => [`${ref.environmentId}:${ref.projectId}`, project.projectKey] as const,
-      ),
-    ),
   );
   // Pins are one shared shelf, so they skip project headers but still honor
   // the project scope and hidden projects.
@@ -793,7 +807,7 @@ function useSidebarThreads(input: {
         return (
           (scopedProjectGroups.length === 0 ||
             scopedProjectGroups.some((group) => group.projectKey === key)) &&
-          (key === undefined || !hiddenProjectKeys.includes(key))
+          !inHiddenProject(thread)
         );
       });
     const grouped = projectSections[section]!;
@@ -823,6 +837,7 @@ function useSidebarThreads(input: {
   return {
     ...partition,
     workingShelfEnabled,
+    sortByLastMessage,
     threads,
     searchableThreads: [
       ...pinnedThreads,
@@ -888,10 +903,14 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend,
+    sortByLastMessage,
     routeThreadRef,
   } = input;
   const preciseNow = new Date().toISOString();
-  const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
+  // Fork: the list by last message keeps observing, so switching back finds the same order.
+  const inboxObservation = inboxReturns.observe(
+    workingShelfEnabled || sortByLastMessage ? threads : null,
+  );
   const partitionInput = {
     threads,
     now: preciseNow,
@@ -899,6 +918,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     delegatedUnderParent,
     workingShelfEnabled,
     sortActiveBySend,
+    sortByLastMessage,
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
   };
@@ -930,7 +950,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const sortProxyByThreadKey = new Map<string, EnvironmentThreadShell>();
   const sessionBySortProxy = new Map<EnvironmentThreadShell, (typeof sessions)[number]>();
   for (const session of sessions) {
-    const proxy = sessionSortAnchor(session);
+    const proxy = sessionSortAnchor(session, sortByLastMessage);
     sessionBySortProxy.set(proxy, session);
     if (proxy === session.thread) continue;
     shownBySortProxy.set(proxy, session.thread);
@@ -1646,6 +1666,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ),
   );
   const knownProjectKeys = new Set(projectByKey.keys());
+  const hiddenThreadProjectKeys = new Set(
+    [...projectKeyByThreadProject]
+      .filter(([, projectKey]) => hiddenProjectKeys.includes(projectKey))
+      .map(([threadProjectKey]) => threadProjectKey),
+  );
 
   const openProjectSettings = useStableCallback(
     (projectGroup: SidebarProjectSnapshot, projectRef?: ScopedProjectRef) => {
@@ -1764,6 +1789,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleSnoozedShelf,
     workingShelfExpanded,
     toggleWorkingShelf,
+    sortByLastMessage,
     projectFolders,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
@@ -2839,6 +2865,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     snoozedShelfExpanded,
     settledShelfExpanded,
     showEmptyState,
+    // Fork: switching the order moves nearly every row, so it does not animate.
+    sortByLastMessage,
   ].join(":");
   const previousShelfLayoutKeyRef = useRef(shelfLayoutKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
@@ -2922,6 +2950,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       (id) => {
         const target = resolveSidebarDropTarget(sidebarListItems, draggedThreadKey, id);
         if (target === null) return false;
+        // Fork: time orders the list by last message, not the hand.
+        if (sortByLastMessage && target.section === "active" && draggedFromSection === "active")
+          return false;
         // Rows only reorder within their own shelf, or move into Pins.
         if (
           target.section !== "pinned" &&
@@ -3030,7 +3061,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         plan.kind === "pin" ||
         plan.kind === "settle" ||
         (plan.kind === "move-active" && plan.unsnooze),
-      order: plan.kind === "settle" ? null : plan.order,
+      order:
+        plan.kind === "settle" || (sortByLastMessage && target.section === "active")
+          ? null
+          : plan.order,
       // Stored keys, not sort keys: an unpinned row gaining its implied key is not a foreign write.
       keysAtDrop:
         target.section === "active"
@@ -4130,23 +4164,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <SidebarThreadHeader
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={
-                <SidebarProjectScopeMenu
-                  triggerRef={projectScopeTriggerRef}
-                  environments={environments}
-                  excludedEnvironmentIds={excludedEnvironmentIds}
-                  onChangeEnvironmentFilter={changeEnvironmentFilter}
-                  scopeGroups={sortedScopeGroups}
-                  scopedProjectGroups={scopedProjectGroups}
-                  projectScopeKeys={projectScopeKeys}
-                  showProjectEnvironments={showProjectEnvironments}
-                  primaryEnvironmentId={primaryEnvironmentId}
-                  environmentMachineById={environmentMachineById}
-                  keybindings={keybindings}
-                  onSetProjectScopeKeys={setProjectScopeKeys}
-                  onToggleProjectScopeKey={toggleProjectScopeKey}
-                  onOpenProjectSettings={openProjectSettings}
-                  onOpenAddProject={openAddProjectCommandPalette}
-                />
+                <>
+                  <SidebarOrderToggle />
+                  <SidebarProjectScopeMenu
+                    triggerRef={projectScopeTriggerRef}
+                    environments={environments}
+                    excludedEnvironmentIds={excludedEnvironmentIds}
+                    onChangeEnvironmentFilter={changeEnvironmentFilter}
+                    scopeGroups={sortedScopeGroups}
+                    scopedProjectGroups={scopedProjectGroups}
+                    projectScopeKeys={projectScopeKeys}
+                    showProjectEnvironments={showProjectEnvironments}
+                    primaryEnvironmentId={primaryEnvironmentId}
+                    environmentMachineById={environmentMachineById}
+                    keybindings={keybindings}
+                    onSetProjectScopeKeys={setProjectScopeKeys}
+                    onToggleProjectScopeKey={toggleProjectScopeKey}
+                    onOpenProjectSettings={openProjectSettings}
+                    onOpenAddProject={openAddProjectCommandPalette}
+                  />
+                </>
               }
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0}
@@ -4438,7 +4475,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         pinningSupported: serverConfigs.has(thread.environmentId),
                         multiplePullRequestsSupported: serverConfigs.has(thread.environmentId),
                         isPinned: thread.pinnedAt != null,
-                        showProjectIcon: section === "pinned",
+                        showProjectIcon:
+                          section === "pinned" || (section === "active" && sortByLastMessage),
                         dimmed: dimmed(section, projectKeyByThreadProject.get(projectKey)),
                         dropVerb:
                           dragState?.activeKey === threadKey
@@ -4525,7 +4563,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             : null,
                         wokeAt: stripState.wokeAt,
                         projectIcon:
-                          section === "pinned" ? (projectByKey.get(projectKey) ?? null) : null,
+                          section === "pinned" || (section === "active" && sortByLastMessage)
+                            ? (projectByKey.get(projectKey) ?? null)
+                            : null,
                         activeThreadKey: routeThreadKey,
                         isActive: routeRowThreadKey === threadKey,
                         revealRef: routeRowThreadKey === threadKey ? revealActiveRow : undefined,
@@ -4744,7 +4784,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 projectByKey={projectByKey}
                                 projectIconFallbacksByKey={projectIconFallbacksByKey}
                                 projectDisplayNameByKey={projectDisplayNameByKey}
-                                excludedProjectKeys={knownProjectKeys}
+                                scopedProjectKeys={sortByLastMessage ? scopedProjectKeys : null}
+                                excludedProjectKeys={
+                                  sortByLastMessage ? hiddenThreadProjectKeys : knownProjectKeys
+                                }
                                 routeDraftId={routeDraftIdForRows}
                                 onNavigateToDraft={navigateToDraft}
                                 onDraftContextMenu={handleDraftContextMenu}

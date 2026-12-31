@@ -1,4 +1,5 @@
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
+import { THREAD_ORDER_LABEL } from "@t3tools/client-runtime/state/thread-triage-order";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import * as Arr from "effect/Array";
@@ -54,10 +55,20 @@ export function buildHomeListFilterMenuItems(
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
     readonly onSelectThreads?: () => void;
+    readonly sortByLastMessage: boolean;
+    readonly onToggleSortByLastMessage: () => void;
   },
   resolve: MessageResolver = mSource,
 ): AppBarMenuItem[] {
   const items: AppBarMenuItem[] = [
+    // Fork: open threads by the user's last message instead of by stage.
+    {
+      id: "sort-by-last-message",
+      title: THREAD_ORDER_LABEL.byLastMessage,
+      icon: "clock",
+      selected: props.sortByLastMessage,
+      onPress: props.onToggleSortByLastMessage,
+    },
     ...(props.onSelectThreads
       ? [
           {

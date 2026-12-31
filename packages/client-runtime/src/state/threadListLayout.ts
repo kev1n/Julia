@@ -1308,6 +1308,8 @@ export function buildThreadListItems(input: {
   readonly now: string;
   readonly workingShelfEnabled?: boolean;
   readonly workingShelfExpanded?: boolean;
+  /** Fork: open threads as one flat list by the user's last message, without stages. */
+  readonly sortByLastMessage?: boolean;
   readonly projectFolders?: ThreadListProjectFolders | null;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
   readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
@@ -1337,8 +1339,10 @@ export function buildThreadListItems(input: {
   const scopedProjectKeys = input.projectRefs
     ? new Set(input.projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
     : null;
-  const projectFolders = input.projectFolders ?? null;
-  const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
+  const sortByLastMessage = input.sortByLastMessage === true;
+  const projectFolders = sortByLastMessage ? null : (input.projectFolders ?? null);
+  const workingShelfEnabled =
+    input.workingShelfEnabled === true && projectFolders === null && !sortByLastMessage;
   sortSettledThreadsReusingLast ??= createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
   sortSectionsReusingLast ??= createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
   const partitionInput = {
@@ -1350,6 +1354,7 @@ export function buildThreadListItems(input: {
     queuedThreadKeys: input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined,
     workingShelfEnabled,
     sortActiveBySend: projectFolders !== null,
+    sortByLastMessage,
     isWorking: input.isWorking,
     inboxReturnAt: input.inboxReturnAt,
   };
@@ -1393,7 +1398,7 @@ export function buildThreadListItems(input: {
   for (const thread of ungrouped.visibleThreads) {
     const session = sessionByThread.get(thread);
     if (!session) continue;
-    const proxy = sessionSortAnchor(session);
+    const proxy = sessionSortAnchor(session, sortByLastMessage);
     shownBySortProxy.set(proxy, thread);
     sectionByProxy.set(proxy, session.section);
   }
@@ -1479,7 +1484,7 @@ export function buildThreadListItems(input: {
     applyPendingThreadOrder(partition.pinnedThreads, "pinned", pending),
   );
   const orderedActive =
-    projectFolders !== null || workingShelfEnabled
+    projectFolders !== null || workingShelfEnabled || sortByLastMessage
       ? partition.activeThreads
       : orderByThreadTriage(
           adjacentGroupMembers(
@@ -1514,7 +1519,7 @@ export function buildThreadListItems(input: {
   ) => {
     // A closed shelf keeps only the open thread. Its group cannot expand until the shelf opens.
     const grouped =
-      loaded === null || shape.variant === "folder"
+      loaded === null || shape.variant === "folder" || (section === "active" && sortByLastMessage)
         ? { threads: listed, outlines: null, headings: [], ends: null, activeIds: null }
         : layoutThreadGroupSection({
             threads: listed,
@@ -1560,7 +1565,9 @@ export function buildThreadListItems(input: {
   // Fork: with folders, each project's threads split by stage inside its folder.
   const stageHeadings = folders
     ? folderStageHeadings(items, folders, rowTriageOf)
-    : threadListStageHeadings(items, activeStart, items.length, rowTriageOf);
+    : sortByLastMessage
+      ? []
+      : threadListStageHeadings(items, activeStart, items.length, rowTriageOf);
   const workingShelfHeaderIndex = shelves.workingCount > 0 ? items.length : null;
   push(
     "working",

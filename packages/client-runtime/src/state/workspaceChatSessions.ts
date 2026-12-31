@@ -1,4 +1,5 @@
 import { threadRuntimeCanArchive, type EnvironmentThreadShell } from "./models.ts";
+import { sortWorkingThreadsBySend } from "./threadInbox.ts";
 import { canSnooze, effectiveSnoozed, threadWokeAt } from "./threadSettled.ts";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -120,14 +121,22 @@ export function groupWorkspaceChatSessions<T extends WorkspaceChat>(
  * tabs never jumps the row in the sidebar on web or mobile.
  */
 export function sessionSortAnchor<
-  T extends Pick<EnvironmentThreadShell, "pinnedAt" | "pinOrderKey" | "activeOrderKey">,
->(session: {
-  readonly section: WorkspaceChatSection;
-  readonly chats: readonly T[];
-  readonly latest: T;
-}): T {
+  T extends Pick<EnvironmentThreadShell, "pinnedAt" | "pinOrderKey" | "activeOrderKey"> &
+    Parameters<typeof sortWorkingThreadsBySend>[0][number],
+>(
+  session: {
+    readonly section: WorkspaceChatSection;
+    readonly chats: readonly T[];
+    readonly latest: T;
+  },
+  sortByLastMessage = false,
+): T {
   // A lone chat is its own anchor; reading its order key would cost the sidebar a sort pass.
   if (session.chats.length <= 1) return session.latest;
+  // Fork: `latest` counts messages agents sent, and a dragged tab would win below.
+  if (sortByLastMessage && session.section === "active") {
+    return sortWorkingThreadsBySend(session.chats)[0] ?? session.latest;
+  }
   if (session.section === "pinned" && session.latest.pinnedAt == null) {
     return session.chats.findLast((chat) => chat.pinnedAt != null) ?? session.latest;
   }
