@@ -1,6 +1,9 @@
+import { closingNeeds } from "./closingLine.ts";
 import { visitMarkdownLines } from "./markdownLinks.ts";
 
 export function shouldPreserveAssistantLineBreaks(text: string): boolean {
+  // Fork: asks on lines of their own would otherwise run together in one paragraph.
+  if (closingNeeds(text)?.length) return true;
   if (!text.includes("★ Insight")) return false;
   // An insight quoted inside a code block stays code, so it turns nothing on.
   let prose = "";

@@ -1031,6 +1031,9 @@ upstream edit is a hook (an import plus a call), marked `Fork:` where it is not 
 git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclude)fork/**' ':(glob,exclude)apps/*/src/fork/**'
 ```
 
+- `packages/shared/src/assistantInsights.ts`: a reply that ends in asks (Thread triage) keeps its line
+  breaks, so two asks under each other are not one paragraph; `apps/mobile/src/features/threads/ThreadFeed.tsx`
+  asks the same function, which upstream only does on the web.
 - `packages/contracts/src/resourceTelemetry.ts`: optional `freeDiskBytes` and `totalDiskBytes` on `HostResourcesSnapshot`.
 - `apps/server/src/resourceTelemetry/HostResources.ts`: fills both from the home volume it samples.
 - `apps/server/src/provider/ClaudeProvider.ts`: passes the Max tier into T3's plan label.
