@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 
+import { shouldPreserveAssistantLineBreaks } from "./assistantInsights.ts";
 import { closingNeeds, splitClosingLines, type ThreadNeed } from "./closingLine.ts";
 
 const money = { kind: "money", text: "Approve $341.04 to the US seller?" };
@@ -46,4 +47,12 @@ it("takes the closing lines off a reply and keeps its asks whole", () => {
   assert.deepEqual(splitClosingLines("Nothing needed from you."), { words: "", asks: [] });
   const open = "Needs you (x): a?\n\nDone.";
   assert.deepEqual(splitClosingLines(open), { words: open, asks: [] });
+});
+
+it("keeps the line breaks of a reply that ends in asks", () => {
+  const asks = `Needs you (money): ${money.text}\nNeeds you (taste): ${taste.text}`;
+  assert.isTrue(shouldPreserveAssistantLineBreaks(`Ready.\n\n${asks}`));
+  assert.isFalse(
+    shouldPreserveAssistantLineBreaks("A reply\nwrapped by hand.\n\nNothing needed from you."),
+  );
 });
