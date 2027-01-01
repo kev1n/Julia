@@ -1,6 +1,7 @@
 /** Fork: a chat beside its thread's notes, over the phone's rows. Its rule is in client-runtime. */
 import {
   backgroundTurnRows,
+  isBackgroundRun,
   type TurnRowRole,
 } from "@t3tools/client-runtime/state/background-turns";
 import type {
@@ -14,18 +15,37 @@ import { isAnswering, isKept } from "../captains/captainFeedRows";
 
 type Row = PendingThreadFeedEntry;
 
-const hasFailedHelper = (row: Row) =>
+/** A helper that failed, or a notice of something that did, such as the checks of a pull request. */
+const tellsFailure = (row: Row) =>
   row.type === "activity-group" &&
   row.activities.some(
-    ({ projectedItem: { item } }) => item.type === "subagent" && item.status === "failed",
+    ({ projectedItem: { item } }) =>
+      (item.type === "subagent" && item.status === "failed") ||
+      (item.type === "notification" && item.outcome === "failed"),
   );
+
+const noticeOf = (row: Row) => {
+  const first = row.type === "activity-group" ? row.activities[0] : undefined;
+  return first?.projectedItem.item.type === "notification" ? first.runId : undefined;
+};
 
 const roleOf = (row: Row): TurnRowRole<ThreadFeedMessage> =>
   row.type === "message"
     ? { is: "message", message: row.message }
     : row.type === "run-fold"
       ? { is: "fold", runId: row.runId }
-      : { is: "other", kept: hasFailedHelper(row) || isKept(row) };
+      : { is: "other", kept: tellsFailure(row) || isKept(row), noticeOf: noticeOf(row) };
+
+const runOf = (row: Row) =>
+  row.type === "message"
+    ? row.message.runId
+    : row.type === "activity-group"
+      ? (row.activities[0]?.runId ?? null)
+      : null;
+
+/** Whether the run that is live now was started by something other than a person. */
+export const isBackgroundWork = (rows: ReadonlyArray<Row>, run: ThreadFeedLatestRun | null) =>
+  run !== null && isAnswering(run) && isBackgroundRun(rows, run.runId, runOf, roleOf);
 
 /** The list draws a row again when it is another object, so an unchanged one stays the same. */
 const said = new WeakMap<ThreadFeedMessage, { readonly from: Row; readonly row: Row }>();

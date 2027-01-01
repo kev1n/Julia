@@ -534,9 +534,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // LegendList keys its WeakMap size cache by keyExtractor; a per-mount instance lets
   // unmounted timelines and their detached DOM be collected.
   const [keyExtractor] = useState(createTimelineKeyExtractor);
-  const openAtLastUserMessage = useClientSettings(
+  const opensAtLastUserMessage = useClientSettings(
     (settings) => settings.openThreadsAtLastUserMessage,
   );
+  // Fork: what came in the background since stands under the answer, not in its place.
+  const openAtLastUserMessage = opensAtLastUserMessage || asksStandInNotes;
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
   // announces its own navigation (threadFindStore's announceOpening).

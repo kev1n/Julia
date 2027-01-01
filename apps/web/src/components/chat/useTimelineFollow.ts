@@ -164,6 +164,8 @@ interface TimelineFollowInput {
   readonly activeRunningTurnId: RunId | null;
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly timelineAnchorMessageId: MessageId | null;
+  /** Fork: the live run that no person started; what the user reads stays where it is (fork/threadTriage). */
+  readonly backgroundRunId?: RunId | null;
   readonly setTimelineAnchor: Dispatch<SetStateAction<TimelineAnchor>>;
 }
 
@@ -226,6 +228,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     activeRunningTurnId,
     timelineEntries,
     timelineAnchorMessageId,
+    backgroundRunId = null,
     setTimelineAnchor,
   } = input;
   const [visitState, setVisit] = useState<TimelineFollowVisit>(() => ({
@@ -323,7 +326,12 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   if (!sameRunObservation(runObservation.observation, observedRun)) {
     setObservedRun(runObservation.observation);
     const startedRunAnchor = runObservation.anchorMessageId;
-    if (startedRunAnchor !== null && !anchorPending && timelineLiveFollowEnabled) {
+    if (
+      startedRunAnchor !== null &&
+      !anchorPending &&
+      timelineLiveFollowEnabled &&
+      backgroundRunId === null
+    ) {
       setShowScrollToBottom(false);
       setTimelineAnchor({ threadKey: activeThreadKey, messageId: startedRunAnchor });
     }
@@ -453,6 +461,14 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     if (releases) releaseFollowForNavigation();
   };
   const handleNavigationStable = useStableCallback(handleNavigation);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets go of the list's end when the server starts background work, which no handler here sees
+  useLayoutEffect(() => {
+    // Once per run, so the user can still follow it. Not through the viewport, whose navigation
+    // would cancel a position that is still being restored.
+    if (backgroundRunId === null) return;
+    const { before } = followStore.dispatch(visit, { type: "navigated" });
+    if (before.mode === "following") viewportRef.current?.followReleased();
+  }, [followStore, visit, backgroundRunId]);
   /**
    * Attached by the timeline's list ref callback, so follow hears the
    * viewport's navigation exactly as long as the scroll node exists.

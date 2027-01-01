@@ -19,7 +19,12 @@ export type TurnRowRole<Message> =
   | { readonly is: "message"; readonly message: Message }
   | { readonly is: "fold"; readonly runId: RunId }
   /** `kept`: it failed, waits for the user, or was made for them, so its turn never folds. */
-  | { readonly is: "other"; readonly kept: boolean };
+  | {
+      readonly is: "other";
+      readonly kept: boolean;
+      /** On a notice, such as "checks passed": the run it belongs to, which it mostly started. */
+      readonly noticeOf?: RunId | null | undefined;
+    };
 
 export interface BackgroundFold {
   /** Opens and closes it, in the same set as the turns' own folds. */
@@ -87,11 +92,13 @@ function turnsOf<Row, Message extends TurnMessage>(
         turn.byPerson = runId !== null && personRuns.has(runId);
       } else if (turn === undefined || (isNew && !(author === "assistant" && runId === null)))
         start(runId);
-    } else if (
-      turn === undefined ||
-      (role.is === "fold" && turn.hasReply && role.runId !== turn.runId)
-    )
-      start(role.is === "fold" ? role.runId : null);
+    } else {
+      const notice = role.is === "other" ? (role.noticeOf ?? null) : null;
+      const runId = role.is === "fold" ? role.runId : notice;
+      // A fold can have a key of its own, so only a reply before it tells that it starts a turn.
+      const isNext = notice !== null || turn?.hasReply === true;
+      if (turn === undefined || (runId !== null && isNext && runId !== turn.runId)) start(runId);
+    }
     const current = turns.at(-1)!;
     current.rows.push(row);
     if (role.is === "other") current.isKept ||= role.kept;
@@ -104,6 +111,28 @@ function turnsOf<Row, Message extends TurnMessage>(
     }
   }
   return turns;
+}
+
+/** Whether something other than a person started the run: a notice, another agent, a schedule. */
+export function isBackgroundRun<Row, Message extends TurnMessage>(
+  rows: ReadonlyArray<Row>,
+  runId: RunId | null,
+  runOf: (row: Row) => RunId | null,
+  roleOf: (row: Row) => TurnRowRole<Message> | null,
+): boolean {
+  if (runId === null) return false;
+  let isWoken = false;
+  for (const row of rows) {
+    // Most of a long thread is of other runs.
+    if (runOf(row) !== runId) continue;
+    const role = roleOf(row);
+    if (role?.is === "other") isWoken ||= role.noticeOf === runId;
+    if (role?.is !== "message" || role.message.role !== "user" || role.message.runId !== runId)
+      continue;
+    if (isPrompt(role.message)) return false;
+    isWoken = true;
+  }
+  return isWoken;
 }
 
 const isPrompt = (message: TurnMessage) => message.role === "user" && isByPerson(message);

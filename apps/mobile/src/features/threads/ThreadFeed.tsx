@@ -380,7 +380,7 @@ import { revealIn, type RevealInFeed } from "../../fork/pages/revealInFeed";
 import { CaptainIntro } from "../../fork/captains/CaptainChat";
 import { captainChatToolCalls, isByPerson } from "@t3tools/client-runtime/state/captain-rows";
 import { captainFeedRows, hiddenRunId } from "../../fork/captains/captainFeedRows";
-import { notedFeedRows } from "../../fork/threadNotes/notedFeedRows";
+import { isBackgroundWork, notedFeedRows } from "../../fork/threadNotes/notedFeedRows";
 import { useCaptainRecordOfChat } from "../../fork/captains/captainsState";
 import { useDeferredWork } from "./useDeferredWork";
 import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
@@ -4823,6 +4823,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       guestShare,
     ],
   );
+  // Fork: work that is no answer to the user leaves what they read where it is.
+  const holdsStill = asksStandInNotes && isBackgroundWork(basePresentedFeed, props.latestRun);
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
   const jumpRunId =
@@ -5720,7 +5722,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             // A send with the keyboard open scrolls to the end once the keyboard has closed; following
             // the new row while it closes jumps the feed against the keyboard.
             maintainScrollAtEnd={
-              jumpReady || props.sendingWithKeyboard ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END
+              jumpReady || props.sendingWithKeyboard || holdsStill
+                ? false
+                : THREAD_FEED_MAINTAIN_SCROLL_AT_END
             }
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
             maintainVisibleContentPosition

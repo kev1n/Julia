@@ -680,6 +680,9 @@ the ordinary message box.
   into "3 background updates", all but the newest that says something, so a reply the user is reading stays
   put. A turn with a failure, a failed helper, an approval or something made for the user never folds, and searching
   the chat or following a link into it shows it as it was written. Captains keep their own rules, and no notes.
+- What the user reads stays in sight: such a thread opens at the last message a person wrote, with its answer
+  under it, and a run that no person started makes the chat let go of its end, once per run. "Scroll to end"
+  follows it again. A notice such as "checks passed" belongs to the turn it starts.
 - A subagent or delegated child inherits neither its parent's catalog nor its notes.
 
 **Captains** (`apps/server/src/fork/captains/`, `packages/contracts/src/captain.ts`, `crewBrief.ts`,
@@ -1062,7 +1065,7 @@ git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclu
   `ThreadImportService.ts` and `peer/handoff/ThreadHandoff.ts` (`asks`: a move takes them along),
   `apps/server/src/provider/agentContextBudget.json`;
   `apps/web/src/components/`: `ChatView.tsx` and `chat/ThreadNow.tsx` (the line that leads to them), `chat/MessagesTimeline.tsx` (the folded
-  rows) and `chat/ThreadDetailsCard.tsx` (the card's place); `apps/mobile/src/features/threads/`:
+  rows, where a thread opens), `chat/useTimelinePositionRestore.ts` and `chat/useTimelineFollow.ts` (what stays in sight) and `chat/ThreadDetailsCard.tsx` (the card's place); `apps/mobile/src/features/threads/`:
   `ThreadDetailScreen.tsx` (the pill) and `ThreadFeed.tsx` (the folded rows).
 - `packages/shared/src/assistantInsights.ts`: a reply that ends in asks (Thread triage) keeps its line
   breaks, so two asks under each other are not one paragraph; `apps/mobile/src/features/threads/ThreadFeed.tsx`

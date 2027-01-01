@@ -1,13 +1,19 @@
 import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
-import { backgroundTurnRows, withoutAsks } from "./backgroundTurns.ts";
+import {
+  backgroundTurnRows,
+  isBackgroundRun,
+  type TurnRowRole,
+  withoutAsks,
+} from "./backgroundTurns.ts";
 
 type Message = Parameters<typeof withoutAsks>[0] & { readonly id: MessageId };
 type Row =
   | { readonly id: string; readonly message: Message }
   | { readonly id: string; readonly fold: string }
-  | { readonly id: string; readonly failed: true };
+  | { readonly id: string; readonly failed: true }
+  | { readonly id: string; readonly notice: string; readonly failing?: true };
 
 const message = (
   run: string,
@@ -38,6 +44,15 @@ const chat = [
   message("4", "agent", `Live.\n\n${asks}`),
 ];
 
+const roleOf = (row: Row): TurnRowRole<Message> =>
+  "message" in row
+    ? { is: "message", message: row.message }
+    : "notice" in row
+      ? { is: "other", kept: row.failing === true, noticeOf: RunId.make(row.notice) }
+      : "failed" in row
+        ? { is: "other", kept: true }
+        : { is: "fold", runId: RunId.make(row.fold) };
+
 const show = (
   rows: ReadonlyArray<Row>,
   {
@@ -50,15 +65,18 @@ const show = (
     runningRunId: running === null ? null : RunId.make(running),
     openRunIds: new Set(open.map((id) => RunId.make(id))),
     showAll,
-    roleOf: (row) =>
-      "message" in row
-        ? { is: "message", message: row.message }
-        : "failed" in row
-          ? { is: "other", kept: true }
-          : { is: "fold", runId: RunId.make(row.fold) },
+    roleOf,
     say: (row, said) => ({ id: row.id, message: said }),
     foldRow: ({ runId, count }) => ({ id: runId, fold: `${count} updates` }),
-  }).map((row) => ("message" in row ? row.message.text : "failed" in row ? "failed" : row.fold));
+  }).map((row) =>
+    "message" in row
+      ? row.message.text
+      : "failed" in row
+        ? "failed"
+        : "notice" in row
+          ? `notice ${row.notice}`
+          : row.fold,
+  );
 
 it("folds background turns but the newest, and leaves asks to the notes", () => {
   expect(show(chat)).toEqual(["ship it", "Queued.", "2 updates", "deployed", "Live."]);
@@ -133,4 +151,42 @@ it("reads imported history, which has no runs, and keeps a reply that only carri
   expect(show(imported)).toEqual(["Hello.", "hi", "Yes?"]);
   const file = message("2", "agent", asks, { attachments: [{}] });
   expect(show([...chat.slice(0, 2), file])).toEqual(["ship it", "Queued.", ""]);
+});
+
+it("gives each notice the turn it starts, also after one that got no reply", () => {
+  const notice = (run: string, failing = false): Row => ({
+    id: `notice-${run}`,
+    notice: run,
+    ...(failing ? { failing: true as const } : {}),
+  });
+  const rows = (failing: boolean) => [
+    ...chat.slice(0, 2),
+    notice("2", failing),
+    notice("3"),
+    message("3", "agent", "Checks passed."),
+    notice("4"),
+    message("4", "agent", "Live."),
+  ];
+  expect(show(rows(false))).toEqual(["ship it", "Queued.", "2 updates", "notice 4", "Live."]);
+  // One that failed stays, and keeps nothing else in sight with it.
+  expect(show(rows(true))).toEqual([
+    "ship it",
+    "Queued.",
+    "notice 2",
+    "1 updates",
+    "notice 4",
+    "Live.",
+  ]);
+});
+
+it("tells a run that a notice started from one a person wrote in", () => {
+  const runOf = (row: Row) =>
+    "message" in row ? row.message.runId : "notice" in row ? RunId.make(row.notice) : null;
+  const rows: Row[] = [
+    message("1", "user", "ship it"),
+    { id: "during", notice: "1" },
+    { id: "after", notice: "2" },
+  ];
+  const isWoken = (run: string) => isBackgroundRun(rows, RunId.make(run), runOf, roleOf);
+  expect([isWoken("1"), isWoken("2"), isWoken("3")]).toEqual([false, true, false]);
 });

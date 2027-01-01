@@ -381,6 +381,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       settledAt: shell.settledAt,
       lastVisitedAt: AT,
       deletedAt: thread.deleted ? AT : null,
+      ...(shell.triage === undefined ? {} : { triage: shell.triage }),
       ...(thread.notes === undefined ? {} : { notes: thread.notes }),
     },
     runs: [...thread.runs],

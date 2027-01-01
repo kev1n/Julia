@@ -681,9 +681,6 @@ function ThreadDetailBody(
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
     ? (preferences.value.toolCallVisibility ?? "showAll")
     : "showAll";
-  const openAtLastUserMessage = AsyncResult.isSuccess(preferences)
-    ? preferences.value.openThreadsAtLastUserMessage === true
-    : false;
   // Fork: follow limit failover into the new tab when it happens while this
   // thread is open. Reopening a thread that already moved on stays put.
   const selectDetail = useSelectWorkspaceDetail();
@@ -692,6 +689,10 @@ function ThreadDetailBody(
   // Fork: a thread's asks stand in its notes, above the message box (fork/threadNotes).
   const detailShell = useThreadShell(props.selectedThreadDetailRef);
   const asksStandInNotes = captainPlaceholder === null && detailShell?.triage != null;
+  // What came in the background since stands under the answer, not in its place.
+  const openAtLastUserMessage =
+    asksStandInNotes ||
+    (AsyncResult.isSuccess(preferences) && preferences.value.openThreadsAtLastUserMessage === true);
   const visibleChatTabs = useVisibleChatStripTabs(
     props.draftMode || captainPlaceholder !== null ? null : props.selectedThread,
   );
