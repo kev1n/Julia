@@ -55,7 +55,13 @@ import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { Captain, CrewJob, StoredCaptain, StoredCrewJob } from "./captain.ts";
-import { StoredThreadTriage, ThreadTriage, ThreadTriageStage } from "./threadTriage.ts";
+import {
+  StoredThreadNotes,
+  StoredThreadTriage,
+  ThreadNotes,
+  ThreadTriage,
+  ThreadTriageStage,
+} from "./threadTriage.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
 import {
@@ -692,6 +698,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   tags: Schema.optional(StoredThreadTags),
   /** Its agent's catalog of the thread; absent until it records one (fork). */
   triage: Schema.optional(StoredThreadTriage),
+  /** Its agent's notes for the user; not in the shell, since drafts make them long (fork). */
+  notes: Schema.optional(StoredThreadNotes),
   /** Set on a captain's own thread (fork, captain.ts). */
   captain: Schema.optional(StoredCaptain),
   /** Set on a thread a captain runs (fork, captain.ts). */
@@ -3939,6 +3947,13 @@ export const OrchestrationV2Command = Schema.Union([
       }),
     ),
     triageNudgedAt: Schema.optional(IsoDateTime),
+    /** Replace the thread's notes and, with them, what it asks (fork). Not activity. */
+    notes: Schema.optional(
+      Schema.Struct({
+        page: ThreadNotes,
+        needs: Schema.Array(Schema.Struct({ kind: Schema.String, text: Schema.String })),
+      }),
+    ),
     /** The user answered this one of the thread's asks: it goes, the others stay (fork). Not activity. */
     triageAnswered: Schema.optional(Schema.Struct({ kind: Schema.String, text: Schema.String })),
     /** Make this thread a captain, change it, or (null) make it an ordinary thread again (fork). Not activity. */

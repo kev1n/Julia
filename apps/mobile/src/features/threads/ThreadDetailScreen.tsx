@@ -231,6 +231,7 @@ import {
 } from "./pending-thread-feed";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { CaptainPill, useCaptainPlaceholder } from "../../fork/captains/CaptainChat";
+import { ThreadNotesPill } from "../../fork/threadNotes/ThreadNotes";
 import { ThreadHistoryNotice } from "../../fork/ThreadHistoryNotice";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
@@ -688,6 +689,9 @@ function ThreadDetailBody(
   const selectDetail = useSelectWorkspaceDetail();
   // Fork: a captain has one chat, and its header already names it (fork/captains).
   const captainPlaceholder = useCaptainPlaceholder(props.selectedThreadDetailRef);
+  // Fork: a thread's asks stand in its notes, above the message box (fork/threadNotes).
+  const detailShell = useThreadShell(props.selectedThreadDetailRef);
+  const asksStandInNotes = captainPlaceholder === null && detailShell?.triage != null;
   const visibleChatTabs = useVisibleChatStripTabs(
     props.draftMode || captainPlaceholder !== null ? null : props.selectedThread,
   );
@@ -1884,6 +1888,7 @@ function ThreadDetailBody(
   };
 
   const feedProps = {
+    asksStandInNotes,
     toolCallVisibility,
     windowsHost: props.serverConfig?.environment.platform.os === "windows",
     environmentId: props.environmentId,
@@ -2345,6 +2350,9 @@ function ThreadDetailBody(
                       </Animated.View>
                     ) : null}
                     <CaptainPill threadRef={props.selectedThreadDetailRef} />
+                    {asksStandInNotes ? (
+                      <ThreadNotesPill threadRef={props.selectedThreadDetailRef} />
+                    ) : null}
                   </ComposerPanels>
                 </View>
 

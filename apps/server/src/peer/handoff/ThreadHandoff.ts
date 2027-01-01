@@ -871,7 +871,8 @@ const make = Effect.gen(function* () {
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const placement: Pick<OrchestratorMcpThreadImportInput, "group" | "pin"> = {
+      const placement: Pick<OrchestratorMcpThreadImportInput, "group" | "pin" | "asks"> = {
+        ...(thread.triage ? { asks: { triage: thread.triage, notes: thread.notes ?? null } } : {}),
         ...(thread.group ? { group: thread.group } : {}),
         ...(thread.pinnedAt
           ? { pin: { pinnedAt: thread.pinnedAt, orderKey: thread.pinOrderKey ?? null } }
@@ -889,14 +890,15 @@ const make = Effect.gen(function* () {
       const sendImport = importWith({ ...importArgs, ...placement }).pipe(
         Effect.catchIf(
           (error) =>
-            (refusesArgument(error, "group") || refusesArgument(error, "pin")) &&
+            ["group", "pin", "asks"].some((name) => refusesArgument(error, name)) &&
             !refusesArgument(error, "subagentBranches"),
           (error) => {
-            const { group, pin } = placement;
+            const { group, pin, asks } = placement;
             return importWith({
               ...importArgs,
               ...(group && !refusesArgument(error, "group") ? { group } : {}),
               ...(pin && !refusesArgument(error, "pin") ? { pin } : {}),
+              ...(asks && !refusesArgument(error, "asks") ? { asks } : {}),
             });
           },
         ),

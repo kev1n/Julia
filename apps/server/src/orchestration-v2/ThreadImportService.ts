@@ -154,6 +154,7 @@ const make = Effect.gen(function* () {
             projectId: input.projectId,
             title: input.title,
             ...(input.group ? { group: input.group } : {}),
+            ...(input.asks === undefined ? {} : input.asks),
             ...(input.tags === undefined ? {} : { tags: input.tags }),
             ...(input.captain === undefined ? {} : { captain: input.captain }),
             ...movedCrew(input.crew, now),

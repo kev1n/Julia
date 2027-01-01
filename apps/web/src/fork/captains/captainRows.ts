@@ -18,9 +18,9 @@ interface CaptainChatState {
 }
 
 /** What is neither said nor work: it failed, or it waits for the user. */
-function isKept(
+export function isKept(
   row: Exclude<MessagesTimelineRow, { kind: "message" | "turn-fold" }>,
-  chat: CaptainChatState,
+  chat: Pick<CaptainChatState, "pendingApprovalRequestIds">,
 ): boolean {
   switch (row.kind) {
     case "work":

@@ -22,7 +22,7 @@ function answerText(
     ...(open.length === 0
       ? []
       : [
-          `Still waiting for an answer, so repeat them when you end your turn:\n${open
+          `Still waiting for an answer, so they stay among your open asks:\n${open
             .map(({ kind, text }) => `- Needs you (${kind}): ${text}`)
             .join("\n")}`,
         ]),

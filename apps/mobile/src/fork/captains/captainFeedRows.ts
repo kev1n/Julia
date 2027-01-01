@@ -18,7 +18,7 @@ import type { PendingThreadFeedEntry } from "../../features/threads/pending-thre
 type Row = PendingThreadFeedEntry;
 
 /** What is neither said nor work: it failed, or it asks the user something. */
-function isKept(row: Exclude<Row, { type: "message" | "run-fold" }>): boolean {
+export function isKept(row: Exclude<Row, { type: "message" | "run-fold" }>): boolean {
   switch (row.type) {
     case "activity-group":
       return row.activities.some(({ projectedItem: { item } }) => {
@@ -82,6 +82,7 @@ function say(row: Row, text: CaptainText<ThreadFeedMessage>): Row {
 }
 
 const ANSWERING = new Set(["preparing", "starting", "running"]);
+export const isAnswering = (run: ThreadFeedLatestRun) => ANSWERING.has(run.status);
 
 /** The turn to open for a message that only its work shows. */
 export function hiddenRunId(feed: ReadonlyArray<ThreadFeedEntry>, messageId: string) {
@@ -100,7 +101,7 @@ export function captainFeedRows(
 ): ReadonlyArray<Row> {
   const { latestRun, workingSince, openRunIds } = chat;
   const kept = captainRows(rows, {
-    runningRunId: latestRun && ANSWERING.has(latestRun.status) ? latestRun.runId : null,
+    runningRunId: latestRun && isAnswering(latestRun) ? latestRun.runId : null,
     openRunIds,
     roleOf,
     say,

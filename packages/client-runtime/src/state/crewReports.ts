@@ -92,7 +92,7 @@ export function crewReportLines(
 }
 
 const ANSWERED_ASK =
-  /^You asked \([^)\n]*\): (.+)\n\nThe user's answer: ([\s\S]+?)(?:\n\nStill waiting for an answer, so repeat them when you end your turn:\n[\s\S]*)?$/;
+  /^You asked \([^)\n]*\): (.+)\n\nThe user's answer: ([\s\S]+?)(?:\n\nStill waiting for an answer, so [^\n]+:\n[\s\S]*)?$/;
 
 /** The question and the answer of a message that Needs you sent (fork/captains/threadAsk.ts). */
 export function answeredAsk(

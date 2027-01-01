@@ -75,11 +75,10 @@ const asksAfter = (
     shell.latestRunCompletedAt == null ||
     run.completedAt === null ||
     millis(shell.latestRunCompletedAt) <= millis(run.completedAt);
-  return (
-    (run.status === "completed" ? closingNeeds(reply ?? "") : null) ??
-    (isLast ? shell.triage?.needs : undefined) ??
-    []
-  );
+  const stored = isLast ? shell.triage?.needs : undefined;
+  // Stored ones come first: a thread with notes keeps asks that its reply does not repeat.
+  if (stored?.length) return stored;
+  return (run.status === "completed" ? closingNeeds(reply ?? "") : null) ?? [];
 };
 
 /** Whether the thread's last run is over for its captain: nothing runs, and nothing it left does. */

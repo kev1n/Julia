@@ -145,6 +145,9 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         // gets them, and the source then loses them (Orchestrator.ts).
         captain,
         crew,
+        // Fork: what the source asks is its own, and may be newer than what is forked (fork/threadTriage).
+        notes,
+        triage,
         ...inherited
       } = input.sourceProjection.thread;
       const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);
@@ -152,7 +155,11 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         ...inherited,
         ...(input.group === undefined ? {} : { group: input.group }),
         ...(input.limitReturnTo === undefined ? {} : { limitReturnTo: input.limitReturnTo }),
-        ...(input.continuesSource === true ? { captain, crew } : {}),
+        ...(input.continuesSource === true
+          ? { captain, crew, notes, triage }
+          : triage
+            ? { triage: { ...triage, needs: [] } }
+            : {}),
         crewReportedAt: input.createdAt,
         // PR context follows the conversation; watches and review ownership stay with the source.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(

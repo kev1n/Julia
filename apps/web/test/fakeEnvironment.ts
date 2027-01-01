@@ -263,6 +263,8 @@ export interface FakeThread {
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
   /** Fork: any other field of its shell, such as `captain` and `crew`. */
   readonly shell?: Partial<OrchestrationV2ThreadShell>;
+  /** Fork: what only its detail holds. */
+  readonly notes?: OrchestrationV2ThreadProjection["thread"]["notes"];
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -379,6 +381,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       settledAt: shell.settledAt,
       lastVisitedAt: AT,
       deletedAt: thread.deleted ? AT : null,
+      ...(thread.notes === undefined ? {} : { notes: thread.notes }),
     },
     runs: [...thread.runs],
     attempts: [],

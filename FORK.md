@@ -591,8 +591,9 @@ with the same key, so it installs over the old one and keeps the pairings.
 Doing, Shipping, Done, or Waiting: nothing to do until time passes and the agent checks back, as
 while a metric collects or a deploy soaks; Waiting on you is for what needs the user). T3's own
 agent instructions, which every provider gets with the T3 tools, ask for it on a thread's first
-turn, and ask that the last reply of every turn ends with a closing line: `Needs you (<kind>):
-<sentence>` for each open ask, else `Nothing needed from you.` They say what each kind means, because
+turn, and that it keep notes (Thread notes), which hold what it asks. A captain, and an agent told by its
+project to, ends each reply with a closing line instead: `Needs you (<kind>):
+<sentence>` for each open ask, else `Nothing needed from you.` The instructions say what each kind means, because
 agents took "public" for a pull request on a public repository and stopped finished work to ask; the
 fork's `AGENTS.md` has them open that pull request, where upstream's says to wait. The agent calls the tool again only
 for Shipping or Waiting.
@@ -657,6 +658,29 @@ muted line under its title, cut to one line, with `+1` or more when there are ot
 and phone; a chat with several tabs shows the tab its stage comes from). On the web and desktop the
 hover card of a row shows every ask in full, first under the title. Such a thread leaves the Working
 shelf even while work it started goes on, as one with an open question does.
+
+**Thread notes** (`notesTool.ts` and `notesRules.ts` in `apps/server/src/fork/threadTriage/`,
+`apps/web/src/fork/threadTriage/`, `apps/mobile/src/fork/threadNotes/`,
+`packages/client-runtime/src/state/backgroundTurns.ts`). One page per thread that its agent rewrites with
+`t3_thread_notes`, in place of repeating itself in the chat: what the thread is for, what it asks, now, next
+and done. On the web and desktop it stands under the thread's details card, half the height at most going
+to the card; where the details are closed or do not fit, a line at the end of the chat says how many
+questions wait and opens them, in place in a side chat, which has no details. On the phone a pill above the message box opens it. Answers are written in
+the ordinary message box.
+
+- One list of asks: the notes' asks are the catalog's `needs`, so the thread lists, Needs you and crew
+  reports read the same ones. The rest is in the thread's `notes`, which only its detail carries, since
+  drafts are long; `details` finds the text behind an ask by the ask's own sentence.
+- In a thread with notes an ask stays until the notes are rewritten or it is answered on Needs you. A message
+  the user types takes none off, since it may answer only one, and neither does `t3_thread_triage`. A run that
+  completes leaves it Done when nothing is asked. Asks in a closing line join those in the notes, unless the
+  run wrote the notes itself. They go along when the thread moves to another machine or continues in a new
+  tab; any other fork starts without them.
+- The chat of a cataloged thread shows replies without their closing lines. Turns that no person started fold
+  into "3 background updates", all but the newest that says something, so a reply the user is reading stays
+  put. A turn with a failure, a failed helper, an approval or something made for the user never folds, and searching
+  the chat or following a link into it shows it as it was written. Captains keep their own rules, and no notes.
+- A subagent or delegated child inherits neither its parent's catalog nor its notes.
 
 **Captains** (`apps/server/src/fork/captains/`, `packages/contracts/src/captain.ts`, `crewBrief.ts`,
 `forkAsks.ts`). A captain is a standing thread with a name, a face and a role that runs a crew of
@@ -1031,6 +1055,15 @@ upstream edit is a hook (an import plus a call), marked `Fork:` where it is not 
 git diff --stat <upstream-tag>...<fork_branch> -- . ':(exclude)FORK.md' ':(exclude)fork/**' ':(glob,exclude)apps/*/src/fork/**'
 ```
 
+- Thread notes: `packages/contracts/src/orchestrationV2.ts` (the `notes` field and command),
+  `apps/server/src/orchestration-v2/Orchestrator.ts` (stores them), `apps/server/src/mcp/McpHttpServer.ts` and
+  `packages/shared/src/t3McpToolPresentation.ts` (the tool), `packages/provider-core/src/server/orchestrationInstructions.ts`
+  (asks for them), `subagentProjection.ts` (a child starts without), `ThreadForkService.ts` (so does a fork), `packages/contracts/src/orchestratorMcp.ts`,
+  `ThreadImportService.ts` and `peer/handoff/ThreadHandoff.ts` (`asks`: a move takes them along),
+  `apps/server/src/provider/agentContextBudget.json`;
+  `apps/web/src/components/`: `ChatView.tsx` and `chat/ThreadNow.tsx` (the line that leads to them), `chat/MessagesTimeline.tsx` (the folded
+  rows) and `chat/ThreadDetailsCard.tsx` (the card's place); `apps/mobile/src/features/threads/`:
+  `ThreadDetailScreen.tsx` (the pill) and `ThreadFeed.tsx` (the folded rows).
 - `packages/shared/src/assistantInsights.ts`: a reply that ends in asks (Thread triage) keeps its line
   breaks, so two asks under each other are not one paragraph; `apps/mobile/src/features/threads/ThreadFeed.tsx`
   asks the same function, which upstream only does on the web.

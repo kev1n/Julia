@@ -301,6 +301,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import { captainRefusal, crewChange, withoutAsk } from "../fork/captains/crewRules.ts";
+import { recataloged, withNotes } from "../fork/threadTriage/notesRules.ts";
 import { CLAUDE_ONLY_REFUSAL, isClaudeDriver, isClaudeOnly } from "../fork/claudeOnly.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -6645,7 +6646,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : { settleAfterRunId: command.settleAfterRunId }),
             ...(parsedTabClosedAt === undefined ? {} : { tabClosedAt: parsedTabClosedAt }),
             // Fork: fork/threadTriage. Cataloging is organization, not activity.
-            ...(command.triage === undefined ? {} : { triage: command.triage }),
+            ...(command.triage === undefined
+              ? {}
+              : { triage: recataloged(thread, command.triage) }),
+            ...(command.notes === undefined ? {} : withNotes(thread, command.notes)),
             ...(command.triageStageMove !== undefined &&
             thread.triage != null &&
             command.triageStageMove.from.includes(thread.triage.stage)
@@ -6723,6 +6727,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 command.triage !== undefined ||
                 command.triageStageMove !== undefined ||
                 command.triageNudgedAt !== undefined ||
+                command.notes !== undefined ||
                 command.captain !== undefined ||
                 command.crew !== undefined ||
                 command.crewReportedAt !== undefined ||

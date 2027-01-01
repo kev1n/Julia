@@ -30,7 +30,7 @@ interface Scene {
 const ref = (id: string) => ({ environmentId: ENVIRONMENT_ID, threadId: ThreadId.make(id) });
 const link = (id: string, title: string) => formatThreadLink(ref(id), title);
 
-function sceneThread({ id, title, ago, items = [], shell, working }: Scene): FakeThread {
+export function sceneThread({ id, title, ago, items = [], shell, working }: Scene): FakeThread {
   const threadId = ThreadId.make(id);
   const at = minutesAgo(ago);
   const runIds: string[] = [];
