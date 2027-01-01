@@ -3,7 +3,7 @@ import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
 import { toastReadAloudError } from "./ReadAloudButton";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { part as gtPart, plural, T, useGT, useMessages, Var } from "gt-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
 import {
@@ -159,6 +159,7 @@ import { CaptainTimelineRow } from "../../fork/captains/CaptainTimelineRow";
 import { captainChatToolCalls } from "@t3tools/client-runtime/state/captain-rows";
 import { CaptainIntro } from "../../fork/captains/CaptainChat";
 import { captainRows, hiddenRunId } from "../../fork/captains/captainRows";
+import { notedRows } from "../../fork/threadTriage/notedRows";
 import { useIsCaptainChat } from "../../fork/captains/captainsState";
 import { keptCardRowsAtom } from "../../fork/pages/PageCard";
 import { UserMessageRow } from "./TimelineUserMessageRow";
@@ -278,6 +279,8 @@ export interface MessagesTimelineHistoryControls {
 }
 
 interface MessagesTimelineProps {
+  /** Fork: what the thread asks stands beside the chat, so the chat leaves it out (fork/threadTriage). */
+  asksStandInNotes?: boolean;
   pendingApprovals?: ReadonlyArray<PendingApproval>;
   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
   respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
@@ -457,6 +460,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   isCompacting = false,
   awaitingUser = null,
   awaitingRequestId = null,
+  asksStandInNotes = false,
   listRef,
   timelineEntries,
   findOpen = false,
@@ -530,9 +534,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // LegendList keys its WeakMap size cache by keyExtractor; a per-mount instance lets
   // unmounted timelines and their detached DOM be collected.
   const [keyExtractor] = useState(createTimelineKeyExtractor);
-  const openAtLastUserMessage = useClientSettings(
+  const opensAtLastUserMessage = useClientSettings(
     (settings) => settings.openThreadsAtLastUserMessage,
   );
+  // Fork: what came in the background since stands under the answer, not in its place.
+  const openAtLastUserMessage = opensAtLastUserMessage || asksStandInNotes;
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
   // announces its own navigation (threadFindStore's announceOpening).
@@ -800,7 +806,22 @@ const ConversationTimeline = memo(function ConversationTimeline({
           openRunIds: expandedRunIds,
           pendingApprovalRequestIds,
         })
-      : rawRows,
+      : asksStandInNotes
+        ? notedRows(rawRows, {
+            runningRunId,
+            openRunIds: expandedRunIds,
+            pendingApprovalRequestIds,
+            showAll: findActive || revealedMessageId !== null,
+            foldLabel: (count) =>
+              gt`${plural(
+                { count },
+                {
+                  one: gtPart`${{ count }} background update`,
+                  other: gtPart`${{ count }} background updates`,
+                },
+              )}`,
+          })
+        : rawRows,
     listIdentityKey,
   );
   // A long turn can page its user message out; that thread opens at the end like any other.

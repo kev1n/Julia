@@ -307,6 +307,8 @@ import { useActiveCopyReferenceReader } from "../hooks/useActiveCopyReferenceTar
 import { WorkspaceChatTabs } from "./chat/WorkspaceChatTabs";
 import { CaptainPill } from "../fork/captains/CaptainChat";
 import { useIsCaptainChat } from "../fork/captains/captainsState";
+import { asksNowItem } from "../fork/threadTriage/asksNowItem";
+import { newestBackgroundRunId } from "../fork/threadTriage/notedRows";
 import { useChatTabs } from "../fork/chatTabs/useChatTabs";
 import { useFollowLimitFailover } from "../fork/limitFailover/useFollowLimitFailover";
 import { isChatTabDraft } from "@t3tools/shared/chatStrip";
@@ -2622,6 +2624,13 @@ export default function ChatView(props: ChatViewProps) {
     return result;
   };
 
+  // Fork: a thread's asks stand in its notes, beside the chat (fork/threadTriage).
+  const asksStandInNotes =
+    !isCaptainChat && (activeThreadShell?.triage ?? serverProjection?.thread.triage) != null;
+  const backgroundRunId = useQuietThreadVisibleTurnItemsValue(
+    asksStandInNotes ? routeThreadDetailRef : null,
+    newestBackgroundRunId,
+  );
   const {
     showScrollToBottom,
     timelineLiveFollowEnabled,
@@ -2651,6 +2660,12 @@ export default function ChatView(props: ChatViewProps) {
     activeRunningTurnId,
     timelineEntries,
     timelineAnchorMessageId,
+    // A new run can be live before the message that started it has arrived here.
+    backgroundRunId:
+      activeActivityRun?.runId === backgroundRunId &&
+      ACTIVE_RUN_STATUSES.has(activeActivityRun.status)
+        ? backgroundRunId
+        : null,
     // Fork: a captain's chat keeps its end in view, as in any messenger (fork/captains).
     setTimelineAnchor: isCaptainChat ? keepTimelineAtEnd : setTimelineAnchor,
   });
@@ -4011,7 +4026,25 @@ export default function ChatView(props: ChatViewProps) {
   ]);
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
-  const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
+  const notesInSight = !embedded && threadPanelOpen;
+  const asksNow = asksNowItem(
+    {
+      count:
+        asksStandInNotes && !notesInSight ? (activeThreadShell?.triage?.needs?.length ?? 0) : 0,
+      threadRef: activeThreadRef,
+      onShow: embedded
+        ? null
+        : () => {
+            if (activeThreadRef)
+              useRightPanelStore
+                .getState()
+                .setThreadPanelOpen(activeThreadRef, threadPanelPresentation, true);
+          },
+    },
+    messages,
+  );
+  const hasThreadNow =
+    attentionNow !== null || asksNow !== null || workNow !== null || goalNow !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
@@ -4058,7 +4091,13 @@ export default function ChatView(props: ChatViewProps) {
             <PendingMergeBackRow />
           </div>
         ) : null}
-        <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
+        <ThreadNow
+          key={routeThreadKey}
+          attention={attentionNow}
+          asks={asksNow}
+          work={workNow}
+          goal={goalNow}
+        />
         {threadStatusLine}
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (
           <GuestPendingMessages
@@ -4462,6 +4501,7 @@ export default function ChatView(props: ChatViewProps) {
                       <ThreadSyncStatus phase={shownThreadSyncPhase} loadError={threadLoadError} />
                     )
                   }
+                  asksStandInNotes={asksStandInNotes}
                   listRef={legendListRef}
                   runs={serverProjection?.runs ?? []}
                   latestRun={activeActivityRun}

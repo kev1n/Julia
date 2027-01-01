@@ -315,6 +315,7 @@
     "./state/need-queue": "./src/state/needQueue.ts",
     "./state/ask-options": "./src/state/askOptions.ts",
     "./state/ask-drafts": "./src/state/askDrafts.ts",
+    "./state/background-turns": "./src/state/backgroundTurns.ts",
     "./state/captain-rows": "./src/state/captainRows.ts",
     "./state/crew-reports": "./src/state/crewReports.ts",
     "./state/needs-you": "./src/state/needsYou.ts",

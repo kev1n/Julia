@@ -380,6 +380,7 @@ import { revealIn, type RevealInFeed } from "../../fork/pages/revealInFeed";
 import { CaptainIntro } from "../../fork/captains/CaptainChat";
 import { captainChatToolCalls, isByPerson } from "@t3tools/client-runtime/state/captain-rows";
 import { captainFeedRows, hiddenRunId } from "../../fork/captains/captainFeedRows";
+import { isBackgroundWork, notedFeedRows } from "../../fork/threadNotes/notedFeedRows";
 import { useCaptainRecordOfChat } from "../../fork/captains/captainsState";
 import { useDeferredWork } from "./useDeferredWork";
 import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
@@ -522,6 +523,8 @@ export interface ThreadFeedHistoryControls {
 }
 
 export interface ThreadFeedProps {
+  /** Fork: what the thread asks stands in its notes, so the chat leaves it out (fork/threadNotes). */
+  readonly asksStandInNotes?: boolean;
   readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
   readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
@@ -4748,6 +4751,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Fork: a captain's chat shows texts, not the work behind them (fork/captains).
   const captain = useCaptainRecordOfChat(props.detailRef);
   const isCaptainChat = captain !== null;
+  const asksStandInNotes = !isCaptainChat && props.asksStandInNotes === true;
   if (openAnchorMessageId === undefined && props.feed.length > 0) {
     const lastUserMessage =
       props.openAtLastUserMessage && !props.jumpToMessageId
@@ -4755,7 +4759,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             (entry) =>
               entry.type === "message" &&
               entry.message.role === "user" &&
-              (!isCaptainChat || isByPerson(entry.message)),
+              ((!isCaptainChat && !asksStandInNotes) || isByPerson(entry.message)),
           )
         : undefined;
     setOpenAnchorMessageId(lastUserMessage?.type === "message" ? lastUserMessage.message.id : null);
@@ -4788,7 +4792,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 workingSince: props.activeWorkStartedAt,
                 openRunIds: expandedTurnIds,
               })
-            : basePresentedFeed,
+            : asksStandInNotes
+              ? notedFeedRows(basePresentedFeed, {
+                  latestRun: props.latestRun,
+                  openRunIds: expandedTurnIds,
+                  showAll: props.jumpToMessageId != null,
+                  foldLabel: (count) =>
+                    m(
+                      msg`${plural({ count }, { one: part`${{ count }} background update`, other: part`${{ count }} background updates` })}`,
+                    ),
+                })
+              : basePresentedFeed,
           { zen: isCaptainChat || props.toolCallVisibility === "zen" },
           m,
         ),
@@ -4799,6 +4813,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       appendPendingTurn,
       basePresentedFeed,
       isCaptainChat,
+      asksStandInNotes,
+      props.jumpToMessageId,
       expandedTurnIds,
       props.latestRun,
       props.activeWorkStartedAt,
@@ -4807,6 +4823,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       guestShare,
     ],
   );
+  // Fork: work that is no answer to the user leaves what they read where it is.
+  const holdsStill = asksStandInNotes && isBackgroundWork(basePresentedFeed, props.latestRun);
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
   const jumpRunId =
@@ -5704,7 +5722,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             // A send with the keyboard open scrolls to the end once the keyboard has closed; following
             // the new row while it closes jumps the feed against the keyboard.
             maintainScrollAtEnd={
-              jumpReady || props.sendingWithKeyboard ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END
+              jumpReady || props.sendingWithKeyboard || holdsStill
+                ? false
+                : THREAD_FEED_MAINTAIN_SCROLL_AT_END
             }
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
             maintainVisibleContentPosition

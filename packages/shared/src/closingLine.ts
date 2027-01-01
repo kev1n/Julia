@@ -11,7 +11,7 @@ export interface ThreadNeed {
 const NOTHING = /^nothing needed from you\.?$/i;
 const NEEDS = /^needs you \(([^()]{1,40})\):\s*(\S.*)$/i;
 /** The thread lists get every open thread's asks, so a long one is cut. */
-const MAX_TEXT = 300;
+export const CLOSING_ASK_MAX_TEXT = 300;
 
 /** The line without the list mark, bold or code marks an agent may put around it. `__` stays: names hold it. */
 const bare = (line: string) =>
@@ -35,7 +35,7 @@ export function closingNeeds(reply: string): ReadonlyArray<ThreadNeed> | null {
   for (const line of [...lines].reverse()) {
     const [, kind, text] = NEEDS.exec(line) ?? [];
     if (kind === undefined || text === undefined) break;
-    needs.unshift({ kind: kind.trim().toLowerCase(), text: text.slice(0, MAX_TEXT) });
+    needs.unshift({ kind: kind.trim().toLowerCase(), text: text.slice(0, CLOSING_ASK_MAX_TEXT) });
   }
   return needs.length === 0 ? null : needs;
 }

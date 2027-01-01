@@ -478,6 +478,63 @@ it.layer(layerTest)("automatic triage stage", (it) => {
     }),
   );
 
+  it.effect("notes keep their asks until they are rewritten", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("auto-stage-notes");
+      yield* createThread(threadId, catalog("doing"));
+      const taste = { kind: "taste", text: "Blue or green?" };
+      const write = (id: string, needs: ReadonlyArray<typeof ask>) =>
+        Effect.gen(function* () {
+          const writtenAt = DateTime.formatIso(yield* DateTime.now);
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`notes:${id}`),
+            threadId,
+            notes: { page: { about: id, next: [], done: [], details: [], writtenAt }, needs },
+          });
+        });
+      const triageOf = readShell(threadId).pipe(Effect.map((shell) => shell?.triage));
+      const turn = (id: string, reply: string, sender = user) =>
+        Effect.gen(function* () {
+          const run = yield* endedRun(threadId, id, reply, sender);
+          yield* applyAutoTriage(run, "start");
+          yield* applyAutoTriage(run, "end");
+        });
+      const waiting = { ...catalog("waiting_on_user"), needs: [ask, taste] };
+
+      const asking = yield* liveRun(threadId, "asks");
+      yield* applyAutoTriage(asking, "start");
+      yield* write("asks", [ask, taste]);
+      yield* applyAutoTriage(yield* endRun(asking, "Two things to decide."), "end");
+      assert.deepEqual(yield* triageOf, waiting);
+
+      // Neither a wake-up, an answer to one of them nor cataloging the thread anew takes one off.
+      yield* turn("wake-up", "Nothing needed from you.", wakeUp);
+      assert.deepEqual(yield* triageOf, waiting);
+      yield* turn("answer", "Bought it.");
+      assert.deepEqual(yield* triageOf, waiting);
+      yield* agentCatalogs(threadId, "shipping", "ships");
+      assert.deepEqual(yield* triageOf, { ...catalog("shipping"), needs: [ask, taste] });
+
+      // An ask that only a reply has joins them, and the one it leaves out stays.
+      yield* turn("says-one", `Needs you (${taste.kind}): ${taste.text}`, wakeUp);
+      assert.deepEqual((yield* triageOf)?.needs, [ask, taste]);
+      yield* turn("old-habit", "Needs you (choice): Which shop?", wakeUp);
+      assert.deepEqual((yield* triageOf)?.needs, [
+        ask,
+        taste,
+        { kind: "choice", text: "Which shop?" },
+      ]);
+
+      const last = yield* liveRun(threadId, "done");
+      yield* applyAutoTriage(last, "start");
+      yield* write("done", []);
+      yield* applyAutoTriage(yield* endRun(last, "All live."), "end");
+      assert.deepEqual(yield* triageOf, { ...catalog("done"), needs: [] });
+    }),
+  );
+
   it.effect("a late update of an older run does not bring its asks back", () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("auto-stage-late-update");

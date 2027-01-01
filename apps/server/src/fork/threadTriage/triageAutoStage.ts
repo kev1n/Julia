@@ -75,16 +75,16 @@ export type StageMove = {
 const START_MOVES_FROM: ReadonlyArray<ThreadTriageStage> = ["waiting_on_user", "done", "waiting"];
 
 /**
- * What a run's start or end does to the thread's stage and to what it asks, or null to leave both
- * alone. `closing` is what the ended run's reply asks, null when it does not say. `answered` is
- * whether the user wrote since the thread asked. The orchestrator applies the move only while the
- * stage is still the one read here, and keeps the asks when the move has none.
+ * What a run's start or end does to the stage and the asks, or null to leave both. `closing`: what the
+ * ended run's reply asks, null when it does not say. `answered`: the user wrote since the thread asked.
+ * `keepsNotes`: the run completed in a thread with notes, which hold the asks, so a reply need not say.
  */
 export function autoStageMove(
   shell: OrchestrationV2ThreadShell,
   edge: RunEdge,
   closing: ReadonlyArray<ThreadNeed> | null = null,
   answered = false,
+  keepsNotes = false,
 ): StageMove | null {
   const triage = shell.triage;
   if (
@@ -117,12 +117,18 @@ export function autoStageMove(
     !backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []) &&
     !monitorHoldsWakeCompletion(shell)
   ) {
-    to = closing === null ? "waiting_on_user" : "done";
+    to = closing === null && !keepsNotes ? "waiting_on_user" : "done";
   }
   const replaces = after !== before && after.length + before.length > 0;
   if (to === stage && !replaces) return null;
   return { from: [stage], to, ...(replaces && { needs: after }) };
 }
+
+/** An ask that only a reply has joins those in the notes, which the reply need not repeat. */
+const allAsks = (noted: ReadonlyArray<ThreadNeed> = [], said: ReadonlyArray<ThreadNeed>) => [
+  ...noted,
+  ...said.filter(({ text }) => !noted.some((ask) => ask.text === text)),
+];
 
 /** What the completed run's last reply asks of the user; null when it does not say. */
 const readNeeds = Effect.fn("fork.threadTriage.readNeeds")(function* (
@@ -191,12 +197,27 @@ export const applyAutoTriage = Effect.fn("fork.threadTriage.autoStage")(function
   ) {
     return;
   }
+  const { thread } = yield* threads.getProjectThreadRecords(
+    { projectId: shell.projectId, threadId: run.threadId },
+    [],
+  );
+  const notes = thread.notes ?? null;
+  const completed = edge === "end" && run.status === "completed";
+  const said = completed ? yield* readNeeds(shell.projectId, run) : null;
+  // Notes hold the asks until they are rewritten. A reply only adds what the run left out of them.
+  const wroteNotes =
+    notes !== null &&
+    run.startedAt !== null &&
+    Date.parse(notes.writtenAt) >= DateTime.toEpochMillis(run.startedAt);
   const closing =
-    edge === "end" && run.status === "completed" ? yield* readNeeds(shell.projectId, run) : null;
+    notes === null ? said : wroteNotes || !said?.length ? null : allAsks(shell.triage.needs, said);
   // What this run asks dates from its end. An ask that was open before is older than its start.
   const since = edge === "start" ? null : closing?.length ? run.completedAt : run.startedAt;
-  const answered = (closing ?? shell.triage.needs)?.length ? yield* userTyped(run, since) : false;
-  const move = autoStageMove(shell, edge, closing, answered);
+  const answered =
+    (closing?.length || notes === null) && (closing ?? shell.triage.needs)?.length
+      ? yield* userTyped(run, since)
+      : false;
+  const move = autoStageMove(shell, edge, closing, answered, completed && notes !== null);
   if (move === null) return;
   // T3's own idle compaction is no work of the agent's, starting or ending.
   const { messages } = yield* threads.getProjectThreadRecords(

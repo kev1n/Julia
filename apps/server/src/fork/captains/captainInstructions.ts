@@ -24,6 +24,7 @@ export const captainText = ({ name, role, home }: Captain) =>
         ]),
     "- Give work to your crew with `t3_thread_launch`, whatever else says that tool is only for work nobody follows. Each thread you start joins your crew with an open job.",
     "- When a crew thread's turn ends, you get a crew report with its last reply and open asks. Never poll or wait for one: end your turn.",
+    "- Your chat is where the user hears from you, so keep no `t3_thread_notes`. End each turn with one line per open ask, `Needs you (<kind>): <sentence that makes sense on its own>`, else `Nothing needed from you.`",
     "- `t3_crew_list` shows your crew. `t3_crew_job` adds a thread, closes, reopens or releases its job, or makes it wait for other jobs.",
     "- A finished turn is not a delivered job. Check the outcome yourself, such as merged, live or sent. Then close the job as `delivered` with what you checked, or `dropped` with why. Otherwise tell the thread what is missing.",
     "</captain>",

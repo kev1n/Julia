@@ -16,7 +16,9 @@ const minutesAgo = (minutes: number) =>
 type Item =
   | { readonly from: "user"; readonly text: string }
   | { readonly from: "agent"; readonly text: string }
-  | { readonly from: "crew"; readonly text: string };
+  | { readonly from: "crew"; readonly text: string }
+  /** What T3 Code noticed, such as finished checks, which starts a turn. */
+  | { readonly from: "notice"; readonly text: string; readonly failed?: true };
 
 interface Scene {
   readonly id: string;
@@ -30,7 +32,7 @@ interface Scene {
 const ref = (id: string) => ({ environmentId: ENVIRONMENT_ID, threadId: ThreadId.make(id) });
 const link = (id: string, title: string) => formatThreadLink(ref(id), title);
 
-function sceneThread({ id, title, ago, items = [], shell, working }: Scene): FakeThread {
+export function sceneThread({ id, title, ago, items = [], shell, working }: Scene): FakeThread {
   const threadId = ThreadId.make(id);
   const at = minutesAgo(ago);
   const runIds: string[] = [];
@@ -56,6 +58,14 @@ function sceneThread({ id, title, ago, items = [], shell, working }: Scene): Fak
       updatedAt: at,
     };
     const messageId = MessageId.make(`${id}-message-${ordinal}`);
+    if (item.from === "notice")
+      return {
+        ...base,
+        type: "notification",
+        source: { kind: "monitor" },
+        outcome: item.failed ? "failed" : "completed",
+        summary: item.text,
+      };
     return item.from === "agent"
       ? { ...base, type: "assistant_message", messageId, text: item.text, streaming: false }
       : {

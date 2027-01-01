@@ -20,6 +20,7 @@ import {
 import { observeResize } from "../../lib/observeResize";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
+import { ThreadNotesCard, useThreadNotes } from "../../fork/threadTriage/ThreadNotesCard";
 
 // Environment and workspace stay visible at compact density so they remain reachable by scrolling
 // without pushing previously compact cards into essential density.
@@ -86,7 +87,10 @@ export function ThreadDetailsCard({
   });
   const contentHeights =
     measurements.key === measurementKey ? measurements.heights : { full: 0, compact: 0 };
-  const height = placement?.height ?? Math.max(0, (canvas?.container.height ?? 0) - 52);
+  // Fork: the notes stand under the details, which leave them half the height (fork/threadTriage).
+  const hasNotes = useThreadNotes(threadRef) !== null;
+  const wholeHeight = placement?.height ?? Math.max(0, (canvas?.container.height ?? 0) - 52);
+  const height = hasNotes ? wholeHeight / 2 : wholeHeight;
   const density = resolveThreadDetailsCardDensity(height, contentHeights);
   const measureDetailsCard = canvas?.measureDetailsCard;
   const cardWidth = preferredPlacement?.width;
@@ -156,7 +160,9 @@ export function ThreadDetailsCard({
       className={cn(
         "dropdown-glass isolate contain-paint grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
         mode === "popover" &&
-          "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
+          (hasNotes
+            ? "max-h-[45dvh]"
+            : "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]"),
       )}
       style={placement ? { maxHeight: height } : undefined}
       onContextMenu={onContextMenu}
@@ -202,19 +208,20 @@ export function ThreadDetailsCard({
           data-workspace-focus-key={`details:${threadRef.environmentId}:${threadRef.threadId}`}
           // Skip the return transition to avoid overlapping the rising preview.
           className={cn(
-            "absolute z-20",
+            "absolute z-20 flex flex-col gap-3 *:shrink-0",
             topInset > 0 && "transition-[top] duration-150 ease-out motion-reduce:transition-none",
           )}
           style={{
             right: placement.right,
             top: placement.y,
             width: placement.width,
-            maxHeight: height,
+            maxHeight: wholeHeight,
           }}
           data-density={density}
           data-thread-details-panel="inline"
         >
           {card}
+          <ThreadNotesCard threadRef={threadRef} className="min-h-0 shrink!" />
         </aside>
       ) : null}
       {/* Rendered in both modes: base-ui keeps a popup that unmounts mid-open
@@ -241,6 +248,7 @@ export function ThreadDetailsCard({
         {mode === "popover" ? (
           <div data-density={density} data-thread-details-panel="popover">
             {card}
+            <ThreadNotesCard threadRef={threadRef} className="mt-2 max-h-[45dvh]" />
           </div>
         ) : null}
       </PopoverPopup>

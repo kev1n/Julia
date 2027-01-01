@@ -120,6 +120,7 @@ const planFork = (
     readonly chatGroupId?: ThreadId | null;
     readonly sourceChatGroupId?: ThreadId | undefined;
     readonly keepSnoozed?: boolean;
+    readonly continuesSource?: boolean;
     readonly createdAt?: DateTime.Utc;
   } = {},
 ) =>
@@ -133,6 +134,7 @@ const planFork = (
               ...sourceProjection,
               thread: { ...sourceProjection.thread, chatGroupId: options.sourceChatGroupId },
             },
+      ...(options.continuesSource ? { continuesSource: true } : {}),
       ...(options.destination === undefined ? {} : { destination: options.destination }),
       ...(options.chatGroupId === undefined ? {} : { chatGroupId: options.chatGroupId }),
       ...(options.sideChat === undefined ? {} : { sideChat: options.sideChat }),
@@ -293,6 +295,32 @@ it.effect("does not carry the source's rollback, limit recovery, move or title j
     assert.deepEqual(
       sourceOnlyFields.filter((field) => result.targetThread[field] != null),
       [],
+    );
+  }),
+);
+
+it.effect("leaves what the source asks with it, unless the fork replaces it", () =>
+  Effect.gen(function* () {
+    const sourceRun = makeSourceRun("completed");
+    const needs = [{ kind: "money", text: "Renew the domain?" }];
+    const triage = { urgency: "low", importance: "high", stage: "waiting_on_user", needs } as const;
+    const notes = {
+      about: "Domains",
+      next: [],
+      done: [],
+      details: [],
+      writtenAt: "2026-07-24T09:00:00.000Z",
+    };
+    const projection = {
+      ...makeSourceProjection(sourceRun),
+      thread: { ...makeSourceThread(), triage, notes },
+    };
+    const fork = (yield* planFork(sourceRun, projection)).targetThread;
+    assert.deepEqual([fork.notes, fork.triage], [undefined, { ...triage, needs: [] }]);
+    const replacing = yield* planFork(sourceRun, projection, { continuesSource: true });
+    assert.deepEqual(
+      [replacing.targetThread.notes, replacing.targetThread.triage],
+      [notes, triage],
     );
   }),
 );

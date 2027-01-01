@@ -424,6 +424,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_thread_group: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
   // Fork: apps/server/src/fork/threadTriage.
   t3_thread_triage: tool(["Catalog", "Cataloging", "Cataloged", "a thread"], "thread-update"),
+  t3_thread_notes: tool(["Update", "Updating", "Updated", "the notes"], "thread-update"),
   // Fork: apps/server/src/fork/captains.
   t3_captain: tool(["Set up", "Setting up", "Set up", "a captain"], "thread-configuration"),
   t3_crew_job: tool(["Set", "Setting", "Set", "a crew job"], "thread-update"),

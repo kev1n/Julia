@@ -1,3 +1,4 @@
+import { isByPerson } from "@t3tools/client-runtime/state/captain-rows";
 import type { LegendListRef } from "@legendapp/list/react";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
 import { observeResize } from "~/lib/observeResize";
@@ -74,7 +75,10 @@ function rowTargetOffset(
 }
 
 export const lastUserMessageRowIndex = (rows: ReadonlyArray<MessagesTimelineRow>) =>
-  rows.findLastIndex((row) => row.kind === "message" && row.message.role === "user");
+  rows.findLastIndex(
+    // Fork: agents and schedules write as the user too, and nobody looks for their message.
+    (row) => row.kind === "message" && row.message.role === "user" && isByPerson(row.message),
+  );
 
 /**
  * Where a thread opens: the remembered reading position, else (when enabled)

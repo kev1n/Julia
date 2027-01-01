@@ -579,6 +579,21 @@ it.live.each([
           threadId,
           orderKey: "gm",
         });
+        // What it asks is only in its notes, so they have to come along.
+        const needs = [{ kind: "money", text: "Renew the domain?" }];
+        const notes = {
+          about: "Fix the login",
+          next: [],
+          done: [],
+          details: [{ ask: needs[0]!.text, text: "It ends on Friday." }],
+          writtenAt: "2026-01-01T00:00:00.000Z",
+        };
+        yield* a.orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:notes:laptop-login"),
+          threadId,
+          notes: { page: notes, needs },
+        });
         const { pinnedAt } = (yield* a.orchestrator.getThreadProjection(threadId)).thread;
 
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
@@ -624,7 +639,8 @@ it.live.each([
         const there = yield* idle(b.orchestrator, moved.threadId);
         expect(there.thread.historyOrigin).toBe("v1_import");
         expect(pinnedAt).toBeDefined();
-        expect(there.thread).toMatchObject({ pinnedAt, pinOrderKey: "gm" });
+        expect(there.thread).toMatchObject({ pinnedAt, pinOrderKey: "gm", notes });
+        expect(there.thread.triage?.needs).toEqual(needs);
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );

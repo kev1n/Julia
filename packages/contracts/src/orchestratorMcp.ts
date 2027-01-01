@@ -41,7 +41,7 @@ import {
 import { secretRequestPageUrl } from "./secretRequest.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
-import { ThreadTriage } from "./threadTriage.ts";
+import { ThreadNotes, ThreadTriage } from "./threadTriage.ts";
 import {
   ThreadGroup,
   OrchestrationV2Actor,
@@ -937,6 +937,8 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
       orderKey: Schema.NullOr(TrimmedNonEmptyString),
     }),
   ),
+  /** What the thread asks and its notes, which its messages do not repeat (fork). */
+  asks: Schema.optional(Schema.Struct({ triage: ThreadTriage, notes: Schema.NullOr(ThreadNotes) })),
   /** The rules the thread keeps where it lands, such as `claude-only` (fork). */
   tags: Schema.optional(Schema.Array(ThreadTag)),
   /** The thread stays the captain, or keeps the crew job, that it was (fork, captain.ts). */
