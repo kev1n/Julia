@@ -39,6 +39,18 @@ export const THREAD_TRIAGE_GROUP_LABEL: Record<ThreadTriageGroup, string> = {
   waiting: "Waiting",
 };
 
+/** The switch between stage groups and one list by the user's last message. English as above. */
+export const THREAD_ORDER_LABEL = {
+  byStage: "Group by stage",
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- English in every language, as the stage headings
+  byLastMessage: "Sort by last message",
+  byLastMessageShort: "By last message",
+} as const;
+
+/** What the switch does next. */
+export const threadOrderSwitchLabel = (sortByLastMessage: boolean) =>
+  sortByLastMessage ? THREAD_ORDER_LABEL.byStage : THREAD_ORDER_LABEL.byLastMessage;
+
 type Triaged = ThreadTriage | null | undefined;
 export type TriageOf<T> = (thread: T) => Triaged;
 

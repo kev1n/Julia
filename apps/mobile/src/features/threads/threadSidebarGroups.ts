@@ -39,6 +39,8 @@ export function groupThreadSidebarItems(input: {
   scopes: readonly HomeProjectScope[];
   collapsedKeys: ReadonlySet<string>;
   selectedThreadKey: string | null;
+  /** Fork: the open threads stay one list, as when they sort by the user's last message. */
+  flatActive?: boolean;
 }): GroupedSidebarRow[] {
   const scopeByRef = new Map(
     input.scopes.flatMap((scope) =>
@@ -103,6 +105,8 @@ export function groupThreadSidebarItems(input: {
     // Rows in upstream's thread groups stay under their group heading.
     if (row.type === "list-stage") {
       stage = row.stage;
+    } else if (input.flatActive && section === "active" && row.type === "list-thread") {
+      output.push(row);
     } else if (row.type === "list-thread" && !row.item.pinned && row.item.outline === undefined) {
       stageOf.set(row, stage);
       block.push(row);

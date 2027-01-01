@@ -328,7 +328,7 @@ export function SidebarTabSessionRow(props: SidebarTabSessionRowProps) {
               >
                 {trailingLabel}
               </span>
-              <AskLine asks={props.asks} />
+              <AskLine asks={props.asks} afterProjectIcon={props.projectIcon != null} />
             </TooltipTrigger>
             <TooltipPopup>
               <T>

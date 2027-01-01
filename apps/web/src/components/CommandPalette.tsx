@@ -1,3 +1,4 @@
+import { threadOrderSwitchLabel } from "@t3tools/client-runtime/state/thread-triage-order";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -69,6 +70,7 @@ import {
   GiftIcon,
   CheckIcon,
   ChevronRightIcon,
+  ClockArrowDownIcon,
   CornerLeftUpIcon,
   FileSearchIcon,
   FolderGit2Icon,
@@ -593,6 +595,9 @@ function OpenCommandPaletteDialog(props: {
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
+  const sidebarSortByLastMessage = useClientSettings(
+    (settings) => settings.sidebarSortByLastMessage,
+  );
   const moveWorkspace = useAtomCommand(projectEnvironment.moveThreadWorkspace, {
     reportFailure: false,
   });
@@ -2105,6 +2110,16 @@ function OpenCommandPaletteDialog(props: {
     ],
     icon: <FolderIcon className={ITEM_ICON_CLASS} />,
     run: () => updateClientSettings({ boringSidebarEnabled: !boringSidebarEnabled }),
+  });
+
+  // Fork: the button on the Threads heading (fork/threadTriage/SidebarOrderToggle.tsx).
+  actionItems.push({
+    kind: "action",
+    value: "action:toggle-sidebar-order",
+    title: threadOrderSwitchLabel(sidebarSortByLastMessage),
+    searchTerms: ["sidebar order", "sort threads", "last message", "recent", "waiting on you"],
+    icon: <ClockArrowDownIcon className={ITEM_ICON_CLASS} />,
+    run: () => updateClientSettings({ sidebarSortByLastMessage: !sidebarSortByLastMessage }),
   });
 
   if (environments.some((environment) => environment.serverConfig !== null)) {

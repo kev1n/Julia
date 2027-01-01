@@ -214,6 +214,8 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly workingShelfEnabled?: boolean | undefined;
   /** Boring mode: sort active threads by user's latest message instead of order key. */
   readonly sortActiveBySend?: boolean | undefined;
+  /** Fork: active threads by the user's latest message alone, without the stage order. */
+  readonly sortByLastMessage?: boolean | undefined;
   readonly isWorking?: ((thread: T) => boolean) | undefined;
   readonly inboxReturnAt?: ((thread: T) => number | undefined) | undefined;
   readonly sortSettled?: ((threads: readonly T[]) => readonly T[]) | undefined;
@@ -247,7 +249,8 @@ export function partitionThreadList<T extends PartitionableThread>(
     scopedProjectKeys: input.scopedProjectKeys,
     delegatedUnderParent: input.delegatedUnderParent,
   });
-  const workingShelfEnabled = input.workingShelfEnabled === true;
+  // Fork: a thread just written to is working, and belongs on top of the list by last message.
+  const workingShelfEnabled = input.workingShelfEnabled === true && !input.sortByLastMessage;
   const checkWorking = input.isWorking ?? isThreadWorking;
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const pinned: T[] = [];
@@ -296,18 +299,20 @@ export function partitionThreadList<T extends PartitionableThread>(
   );
   // Project folders show flat rows, so hidden groups must not change send order.
   // Fork: stage groups, then urgency and importance, outrank every other order.
-  const activeThreads = orderByThreadTriage(
-    input.sortActiveBySend
-      ? sortWorkingThreadsBySend(active)
-      : adjacentGroupMembers(
-          workingShelfEnabled
-            ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
-            : (input.sortSections?.active(active, visibleThreads) ??
-                sortActiveThreadsByOrderKey(active, undefined, visibleThreads)),
-          true,
-        ),
-    input.triageOf ?? stripTriageOf(visibleThreads),
-  );
+  const activeThreads = input.sortByLastMessage
+    ? sortWorkingThreadsBySend(active)
+    : orderByThreadTriage(
+        input.sortActiveBySend
+          ? sortWorkingThreadsBySend(active)
+          : adjacentGroupMembers(
+              workingShelfEnabled
+                ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
+                : (input.sortSections?.active(active, visibleThreads) ??
+                    sortActiveThreadsByOrderKey(active, undefined, visibleThreads)),
+              true,
+            ),
+        input.triageOf ?? stripTriageOf(visibleThreads),
+      );
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
   const snoozedByWake = sortSnoozedThreads(snoozed);
   const snoozedThreads = adjacentGroupMembers(snoozedByWake, true);

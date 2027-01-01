@@ -1239,3 +1239,62 @@ describe("sidebar triage marker", () => {
     );
   });
 });
+
+describe("sidebar order button", () => {
+  it("switches between stage groups and one list by the user's last message", async () => {
+    const previousSettings = getClientSettings();
+    using stack = new DisposableStack();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const web = project("web");
+    const api = project("api");
+    const shell = (
+      id: string,
+      index: number,
+      stage: "waiting_on_user" | "doing",
+      sentAt: string,
+    ): EnvironmentThreadShell => ({
+      ...threadShell(ProjectId.make(id), index),
+      latestUserMessageAt: sentAt,
+      latestUserAuthoredMessageAt: sentAt,
+      triage: { urgency: "high", importance: "high", stage },
+    });
+    vi.mocked(useProjects).mockReturnValue([web, api]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      shell("web", 0, "waiting_on_user", "2026-02-01T00:00:00.000Z"),
+      shell("web", 1, "doing", "2026-02-03T00:00:00.000Z"),
+      shell("api", 2, "waiting_on_user", "2026-02-02T00:00:00.000Z"),
+    ]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const titles = () =>
+      [...screen.container.querySelectorAll('[data-testid="sidebar-row-slim"]')].map(
+        (row) => /Thread \d/.exec(row.textContent)?.[0],
+      );
+    const stages = () => screen.container.querySelectorAll('[data-testid^="sidebar-stage-"]');
+
+    await vi.waitFor(() => expect(stages()).toHaveLength(3));
+    const byStage = titles();
+    await screen.getByRole("button", { name: "Sort by last message" }).click();
+    await vi.waitFor(() => expect(titles()).toEqual(["Thread 1", "Thread 2", "Thread 0"]));
+    expect(stages()).toHaveLength(0);
+
+    await screen.getByRole("button", { name: "Group by stage" }).click();
+    await vi.waitFor(() => expect(stages()).toHaveLength(3));
+    expect(titles()).toEqual(byStage);
+  });
+});

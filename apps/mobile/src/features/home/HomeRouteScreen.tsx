@@ -55,6 +55,7 @@ import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
+import { useThreadListShelfPreferences } from "../threads/use-thread-list-shelf-preferences";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
 import { NewAppNotice } from "../../fork/NewAppNotice";
 
@@ -126,6 +127,7 @@ export function HomeRouteScreen() {
     });
   };
 
+  const { sortByLastMessage, toggleSortByLastMessage } = useThreadListShelfPreferences();
   const threadListActions = useThreadListActions();
   const {
     archiveThread,
@@ -232,6 +234,8 @@ export function HomeRouteScreen() {
               selectedProjectKey,
               onEnvironmentChange: setSelectedEnvironmentId,
               onProjectChange: setSelectedProjectKey,
+              sortByLastMessage,
+              onToggleSortByLastMessage: toggleSortByLastMessage,
               ...(hasSelectableThreads && !effectiveSelection.active
                 ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
                 : {}),

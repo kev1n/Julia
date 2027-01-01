@@ -1812,6 +1812,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     reservesWrappedTitle: titleWraps && !titleGrows,
   })}rem`;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
+  const leadsWithProjectIcon =
+    props.showProjectIcon === true && props.project !== null && shows("projectIcon");
 
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
@@ -1872,7 +1874,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         >
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
-            {props.showProjectIcon && props.project && shows("projectIcon") ? (
+            {leadsWithProjectIcon && props.project ? (
               <span
                 aria-label={props.projectDisplayName ?? props.project.title}
                 data-testid="pinned-project-icon"
@@ -2086,7 +2088,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {props.sweepAction !== null ? dragDestination : null}
           </div>
           {multiline ? metaLine : null}
-          <AskLine asks={props.asks} />
+          <AskLine asks={props.asks} afterProjectIcon={leadsWithProjectIcon} />
         </ThreadHoverCardTrigger>
         {childRows}
       </li>

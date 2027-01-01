@@ -493,6 +493,8 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
+    sortByLastMessage,
+    toggleSortByLastMessage,
     collapsedProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
@@ -592,6 +594,7 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
+    sortByLastMessage,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
@@ -652,6 +655,7 @@ export function HomeScreen(props: HomeScreenProps) {
         scopes: projectScopes,
         collapsedKeys: collapsedProjectKeys,
         selectedThreadKey,
+        flatActive: sortByLastMessage,
       });
   // Fork: collapsed stage groups, kept with the project headers' state (fork/threadListStages.ts).
   const stagedListItems = collapseStageRows(
@@ -902,6 +906,9 @@ export function HomeScreen(props: HomeScreenProps) {
       : undefined;
     const rowPermissions =
       rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
+    // Fork: open threads by last message sit under no project header (variant "card" is open).
+    const underProjectHeader =
+      groupedByProject && !item.item.pinned && !(sortByLastMessage && item.item.variant === "card");
     return (
       <ThreadListRow
         threadSwipes={threadSwipes}
@@ -935,12 +942,12 @@ export function HomeScreen(props: HomeScreenProps) {
         showTrailingDivider={item.showTrailingDivider}
         // A project header already names grouped rows; pins sit outside the groups.
         project={
-          groupedByProject && !item.item.pinned
+          underProjectHeader
             ? null
             : (projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null)
         }
         projectDisplayName={
-          groupedByProject && !item.item.pinned
+          underProjectHeader
             ? null
             : (projectDisplayNameByKey.get(
                 scopedProjectKey(thread.environmentId, thread.projectId),
@@ -1025,6 +1032,7 @@ export function HomeScreen(props: HomeScreenProps) {
     rowLayout,
     threadSwipes,
     groupedByProject,
+    sortByLastMessage,
   };
 
   // A hidden list gets no layout, so it never reports its rows as laid out.
@@ -1152,6 +1160,8 @@ export function HomeScreen(props: HomeScreenProps) {
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
+          sortByLastMessage={sortByLastMessage}
+          onToggleSortByLastMessage={toggleSortByLastMessage}
           selectionActive={selectionMode}
           onToggleSelectionMode={
             visibleThreads.length > 0 || selectionMode

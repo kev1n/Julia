@@ -15,10 +15,14 @@ export function useThreadListShelfPreferences() {
     loaded && preferencesResult.value.threadListSnoozedShelfExpanded === true;
   const settledShelfExpanded =
     loaded && preferencesResult.value.threadListSettledShelfExpanded === true;
-  const workingShelfEnabled = loaded && preferencesResult.value.workingShelfEnabled !== false;
+  // Fork: one flat list by the user's last message, so no Working shelf or project folders.
+  const sortByLastMessage = loaded && preferencesResult.value.sidebarSortByLastMessage === true;
+  const workingShelfEnabled =
+    loaded && preferencesResult.value.workingShelfEnabled !== false && !sortByLastMessage;
   const workingShelfExpanded =
     loaded && preferencesResult.value.threadListWorkingShelfExpanded === true;
-  const boringSidebarEnabled = loaded && preferencesResult.value.boringSidebarEnabled === true;
+  const boringSidebarEnabled =
+    loaded && preferencesResult.value.boringSidebarEnabled === true && !sortByLastMessage;
   const collapsedFolders = loaded
     ? preferencesResult.value.threadListCollapsedProjectFolders
     : null;
@@ -54,6 +58,14 @@ export function useThreadListShelfPreferences() {
       }),
     });
   };
+  const toggleSortByLastMessage = () => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => ({
+        sidebarSortByLastMessage: current.sidebarSortByLastMessage !== true,
+      }),
+    });
+  };
   const toggleProjectFolder = (folderKey: string) => {
     if (!loaded) return;
     void savePreferences({
@@ -85,6 +97,8 @@ export function useThreadListShelfPreferences() {
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
+    sortByLastMessage,
+    toggleSortByLastMessage,
     collapsedProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,

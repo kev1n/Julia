@@ -1,3 +1,4 @@
+import { threadOrderSwitchLabel } from "@t3tools/client-runtime/state/thread-triage-order";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
@@ -262,6 +263,9 @@ export function CommandPalette(props: {
   const activeThread = useQuietThreadShell(activeThreadRef);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const savePreferences = useAtomCommand(saveMobilePreferences);
+  const sortByLastMessage = useAtomValue(mobilePreferencesAtom, (prefs) =>
+    AsyncResult.isSuccess(prefs) ? prefs.value.sidebarSortByLastMessage === true : null,
+  );
   const boringSidebarEnabled = useAtomValue(mobilePreferencesAtom, (prefs) =>
     AsyncResult.isSuccess(prefs) ? prefs.value.boringSidebarEnabled === true : null,
   );
@@ -437,6 +441,16 @@ export function CommandPalette(props: {
         run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
       });
     }
+    // Fork: open threads by the user's last message instead of by stage.
+    if (sortByLastMessage !== null) {
+      actions.push({
+        key: "toggleThreadOrder",
+        kind: "action",
+        title: threadOrderSwitchLabel(sortByLastMessage),
+        searchTerms: ["sort threads", "last message", "recent", "waiting on you"],
+        run: () => void savePreferences({ sidebarSortByLastMessage: !sortByLastMessage }),
+      });
+    }
     if (canTriage) {
       const triageEnvironmentLabel = savedConnectionsById[triageEnvironmentId]?.environmentLabel;
       actions.push({
@@ -603,6 +617,7 @@ export function CommandPalette(props: {
     activeThread,
     activeThreadRef,
     boringSidebarEnabled,
+    sortByLastMessage,
     savePreferences,
     environments.length,
     canTriage,

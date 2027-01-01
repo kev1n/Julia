@@ -183,6 +183,8 @@ export function useThreadList(input: {
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
   readonly projectFolders?: ThreadListProjectFolders | null;
+  /** Fork: open threads as one list by the user's last message. */
+  readonly sortByLastMessage?: boolean;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
@@ -191,8 +193,8 @@ export function useThreadList(input: {
 }) {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
-  const { threads, workingShelfEnabled, projectFolders = null } = input;
-  const activeReorderDisabled = workingShelfEnabled || projectFolders !== null;
+  const { threads, workingShelfEnabled, projectFolders = null, sortByLastMessage = false } = input;
+  const activeReorderDisabled = workingShelfEnabled || projectFolders !== null || sortByLastMessage;
   const layoutTime = useMemo(
     () => threadListLayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],
@@ -204,8 +206,12 @@ export function useThreadList(input: {
   );
   const inbox = useMemo(
     () =>
-      observeInbox(workingShelfEnabled && projectFolders === null ? threads : null, inboxVersion),
-    [threads, workingShelfEnabled, projectFolders, inboxVersion],
+      // Fork: the list by last message keeps observing, so switching back finds the same order.
+      observeInbox(
+        (workingShelfEnabled || sortByLastMessage) && projectFolders === null ? threads : null,
+        inboxVersion,
+      ),
+    [threads, workingShelfEnabled, sortByLastMessage, projectFolders, inboxVersion],
   );
   // Section order does not depend on reorder permissions, so host readiness updates skip re-sorting.
   const orderedReorderSections = useMemo(
@@ -315,6 +321,7 @@ export function useThreadList(input: {
         workingShelfEnabled,
         workingShelfExpanded: input.workingShelfExpanded,
         projectFolders,
+        sortByLastMessage,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
@@ -349,6 +356,7 @@ export function useThreadList(input: {
       workingShelfEnabled,
       input.workingShelfExpanded,
       projectFolders,
+      sortByLastMessage,
       inbox.returnedAt,
       inbox.isWorking,
       input.snoozedShelfExpanded,
